@@ -338,7 +338,7 @@ or one test launch with a candidate key and a check of whether the request lands
 
 ---
 
-### `coordinator-local-control-routes-public` · PROBABLE · **closed behind NOVA_PUBLIC=1 (deploy pending)** · *found by nova-doctor 2026-11-08*
+### `coordinator-local-control-routes-public` · CONFIRMED · **closed behind NOVA_PUBLIC=1, deployed + probed 2026-11-08 09:21 UTC** (diagnostics/local still open, see below) · *found by nova-doctor 2026-11-08*
 
 Several Nova API routes that change state or expose cross-player data have no authentication, on
 the understanding that they are "reachable only from the local machine" (the comment on
@@ -799,9 +799,12 @@ to Athena.
 **What the earlier analyses got right and wrong, kept for the record:**
 - 1.9.6 (quickbar gate `< 7.4`): a real bug that 7.40 needed fixed (the pickaxe now reaches the
   quickbar), but not the hang.
-- The XMPP correlation: real (XMPP online suppresses rich presence), but not the cause. The
-  dead-port setting on the coordinator is still in place; ROADMAP Phase 1 step 0 retests XMPP online
-  with this fix and restores 3551 if the loading screen still drops.
+- The XMPP correlation: real (XMPP online suppresses rich presence), but not the cause.
+  **XMPP restored to 3551 on the coordinator 2026-11-08 09:22 UTC** (with the chat/friends fixes
+  deployed a minute earlier). Not yet verified in play with XMPP online. If the loading screen comes
+  back, revert in `~/nova-backend/data/cloudstorage`:
+  `cp DefaultEngine.ini.bak-xmpp-offline-20261108-092244 DefaultEngine.ini` (served per request,
+  no restart).
 - EnterAircraft/ExitAircraft in a log say nothing about the screen: the server drives the controller.
 
 **Earlier analyses follow, kept for the record.**
