@@ -84,6 +84,9 @@ before(async () => {
   ({ authRoutes } = await import('../auth/auth.routes') as any);
 
   await initDatabase();
+  // A friend request to an account that does not exist is now a 404, so OTHER must be real.
+  const { ensureAccount } = (await import('../../database')) as any;
+  ensureAccount(OTHER, 'OtherPlayer');
   app = Fastify({ logger: false });
   await app.register(formbody);
   await app.register(authRoutes as any);

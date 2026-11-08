@@ -826,9 +826,13 @@ export function acceptFriend(accountId: string, friendId: string): void {
   saveDb();
 }
 
+/** End a friendship or pending request, both sides. NEVER touches a block: a block row lives in the
+ *  same table, and deleting both directions unconditionally meant that a blocked player removing
+ *  the blocker as a friend, or the blocker blocking/unblocking, silently erased the other side's
+ *  block. */
 export function removeFriend(accountId: string, friendId: string): void {
-  db.run("DELETE FROM friends WHERE account_id = ? AND friend_id = ?", [accountId, friendId]);
-  db.run("DELETE FROM friends WHERE account_id = ? AND friend_id = ?", [friendId, accountId]);
+  db.run("DELETE FROM friends WHERE account_id = ? AND friend_id = ? AND status != 'blocked'", [accountId, friendId]);
+  db.run("DELETE FROM friends WHERE account_id = ? AND friend_id = ? AND status != 'blocked'", [friendId, accountId]);
   saveDb();
 }
 
@@ -836,6 +840,12 @@ export function blockUser(accountId: string, blockedId: string): void {
   removeFriend(accountId, blockedId); // Remove friendship first
   db.run("INSERT OR REPLACE INTO friends (account_id, friend_id, status, direction) VALUES (?, ?, 'blocked', 'outgoing')",
     [accountId, blockedId]);
+  saveDb();
+}
+
+/** Lift only the caller's own block. The other side may have blocked them too; that stays. */
+export function unblockUser(accountId: string, blockedId: string): void {
+  db.run("DELETE FROM friends WHERE account_id = ? AND friend_id = ? AND status = 'blocked'", [accountId, blockedId]);
   saveDb();
 }
 

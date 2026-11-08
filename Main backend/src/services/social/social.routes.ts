@@ -1,10 +1,11 @@
 import { FastifyInstance } from 'fastify';
 import { generateUUID } from '../../utils/uuid';
-import { getFriends, addFriend, acceptFriend, removeFriend, blockUser, getAccount, logTelemetry } from '../../database';
+import { getFriends, logTelemetry } from '../../database';
 import { Config } from '../../config';
 import { requireAuth } from '../../middleware/auth.middleware';
-import { Errors } from '../../utils/error-handler';
+import { Errors, sendEpicError } from '../../utils/error-handler';
 import { MUCs } from '../xmpp/xmpp.server';
+import { requestFriendship, endFriendship, blockAccount as blockFriend, unblockAccount as unblockFriend, isoTime, epicDirection } from './friends';
 
 /** The one global chat room every player shares (see reserveGeneralChatRooms). */
 export const GLOBAL_CHAT_ROOM = 'Fortnite_Nova_global';
@@ -28,22 +29,22 @@ export async function socialRoutes(fastify: FastifyInstance): Promise<void> {
       alias: '',
       note: '',
       favorite: false,
-      created: f.created_at,
+      created: isoTime(f.created_at),
     }));
 
     const incoming = allFriends.filter(f => f.status === 'pending' && f.direction === 'incoming').map(f => ({
       accountId: f.friend_id,
-      created: f.created_at,
+      created: isoTime(f.created_at),
     }));
 
     const outgoing = allFriends.filter(f => f.status === 'pending' && f.direction === 'outgoing').map(f => ({
       accountId: f.friend_id,
-      created: f.created_at,
+      created: isoTime(f.created_at),
     }));
 
     const blocklist = allFriends.filter(f => f.status === 'blocked').map(f => ({
       accountId: f.friend_id,
-      created: f.created_at,
+      created: isoTime(f.created_at),
     }));
 
     return reply.send({
@@ -56,32 +57,35 @@ export async function socialRoutes(fastify: FastifyInstance): Promise<void> {
     });
   });
 
+  /**
+   * The friends list 7.40 fetches — always as `?includePending=true` (174 of 174 calls on the
+   * coordinator). Pending rows used to be filtered out regardless, so a recipient never saw an
+   * incoming request and accepting one from the UI was impossible (report 01 §E).
+   */
+  function friendsList(accountId: string, includePending: boolean) {
+    return getFriends(accountId)
+      .filter(f => f.status === 'accepted' || (includePending && f.status === 'pending'))
+      .map(f => ({
+        accountId: f.friend_id,
+        status: f.status === 'accepted' ? 'ACCEPTED' : 'PENDING',
+        // Epic's enum is INBOUND/OUTBOUND. The DB stores 'incoming'/'outgoing', so toUpperCase()
+        // emitted INCOMING/OUTGOING, which the client's friend deserialiser does not recognise.
+        direction: epicDirection(f.direction),
+        created: isoTime(f.created_at),
+        favorite: false,
+      }));
+  }
+
   fastify.get('/friends/api/public/friends/:accountId', async (request, reply) => {
     const { accountId } = request.params as { accountId: string };
-    const allFriends = getFriends(accountId);
-    return reply.send(allFriends.filter(f => f.status === 'accepted').map(f => ({
-      accountId: f.friend_id,
-      status: 'ACCEPTED',
-      // Epic's enum is INBOUND/OUTBOUND. The DB stores 'incoming'/'outgoing', so toUpperCase()
-      // emitted INCOMING/OUTGOING, which the client's friend deserialiser does not recognise.
-      direction: f.direction === 'incoming' ? 'INBOUND' : 'OUTBOUND',
-      created: f.created_at,
-      favorite: false,
-    })));
+    const { includePending } = (request.query || {}) as { includePending?: string };
+    return reply.send(friendsList(accountId, includePending === 'true'));
   });
 
   fastify.get('/friends/api/v1/:accountId/friends', async (request, reply) => {
     const { accountId } = request.params as { accountId: string };
-    const allFriends = getFriends(accountId);
-    return reply.send(allFriends.filter(f => f.status === 'accepted').map(f => ({
-      accountId: f.friend_id,
-      status: 'ACCEPTED',
-      // Epic's enum is INBOUND/OUTBOUND. The DB stores 'incoming'/'outgoing', so toUpperCase()
-      // emitted INCOMING/OUTGOING, which the client's friend deserialiser does not recognise.
-      direction: f.direction === 'incoming' ? 'INBOUND' : 'OUTBOUND',
-      created: f.created_at,
-      favorite: false,
-    })));
+    const { includePending } = (request.query || {}) as { includePending?: string };
+    return reply.send(friendsList(accountId, includePending === 'true'));
   });
 
   fastify.get('/friends/api/public/blocklist/:accountId', async (request, reply) => {
@@ -97,7 +101,7 @@ export async function socialRoutes(fastify: FastifyInstance): Promise<void> {
     const allFriends = getFriends(accountId);
     return reply.send(allFriends.filter(f => f.status === 'blocked').map(f => ({
       accountId: f.friend_id,
-      created: f.created_at,
+      created: isoTime(f.created_at),
     })));
   });
 
@@ -166,42 +170,47 @@ export async function socialRoutes(fastify: FastifyInstance): Promise<void> {
     return true;
   }
 
+  // The rules (consent, blocks, XMPP pushes) live in ./friends.ts, shared with the EOS routes.
   async function sendFriendRequest(request: any, reply: any) {
     const { accountId, friendId } = request.params as { accountId: string; friendId: string };
     if (!(await ownsAccount(request, reply, accountId))) return;
-    // Check if the other side already sent a request (auto-accept)
-    const theirFriends = getFriends(friendId);
-    const existingRequest = theirFriends.find(f => f.friend_id === accountId && f.status === 'pending');
-    if (existingRequest) {
-      acceptFriend(accountId, friendId);
-      console.log(`[Friends] ${accountId} accepted friend request from ${friendId}`);
-    } else {
-      addFriend(accountId, friendId, 'pending');
-      console.log(`[Friends] ${accountId} sent friend request to ${friendId}`);
+    const outcome = requestFriendship(accountId, friendId);
+    console.log(`[Friends] ${accountId} -> ${friendId}: ${outcome}`);
+    switch (outcome) {
+      case 'self':
+        return sendEpicError(reply, 400, 'errors.com.epicgames.friends.self_friendship', 'You cannot be friends with yourself.');
+      case 'no-such-account':
+        return sendEpicError(reply, 404, 'errors.com.epicgames.friends.account_not_found', `Account ${friendId} does not exist.`);
+      case 'already-friends':
+        return sendEpicError(reply, 409, 'errors.com.epicgames.friends.duplicate_friendship', `You are already friends with ${friendId}.`);
+      case 'you-blocked-them':
+        // Not a code seen in a capture; the client shows a generic failure for any 4xx here.
+        return sendEpicError(reply, 409, 'errors.com.epicgames.friends.blocked_by_you', `Unblock ${friendId} before sending a friend request.`);
+      default:
+        // requested, accepted, already-requested, and dropped (blocked by the recipient: answered
+        // the same way so the block is not revealed).
+        return reply.status(204).send();
     }
-    return reply.status(204).send();
   }
 
   async function deleteFriend(request: any, reply: any) {
     const { accountId, friendId } = request.params as { accountId: string; friendId: string };
     if (!(await ownsAccount(request, reply, accountId))) return;
-    removeFriend(accountId, friendId);
-    console.log(`[Friends] ${accountId} removed ${friendId}`);
+    if (endFriendship(accountId, friendId)) console.log(`[Friends] ${accountId} removed ${friendId}`);
     return reply.status(204).send();
   }
 
   async function blockAccount(request: any, reply: any) {
     const { accountId, blockedId } = request.params as { accountId: string; blockedId: string };
     if (!(await ownsAccount(request, reply, accountId))) return;
-    blockUser(accountId, blockedId);
-    console.log(`[Friends] ${accountId} blocked ${blockedId}`);
+    if (blockFriend(accountId, blockedId)) console.log(`[Friends] ${accountId} blocked ${blockedId}`);
     return reply.status(204).send();
   }
 
   async function unblockAccount(request: any, reply: any) {
     const { accountId, blockedId } = request.params as { accountId: string; blockedId: string };
     if (!(await ownsAccount(request, reply, accountId))) return;
-    removeFriend(accountId, blockedId); // Unblock = remove the blocked entry
+    if (unblockFriend(accountId, blockedId)) console.log(`[Friends] ${accountId} unblocked ${blockedId}`);
     return reply.status(204).send();
   }
 

@@ -3,9 +3,10 @@ import { generateUUID, generateHex } from '../../utils/uuid';
 import {
   ensureAccount, getAccount, getPlayerStats, seedDefaultStats, setPlayerStat,
   incrementPlayerStat, getLeaderboard, getAchievements, unlockAchievement,
-  getFriends, addFriend, acceptFriend, removeFriend, blockUser,
+  getFriends,
   getCurrency, getInventory, storeToken, validateToken,
 } from '../../database';
+import { requestFriendship, endFriendship, blockAccount } from '../social/friends';
 import { generateAccessToken, verifyToken } from '../auth/token.service';
 import { Errors } from '../../utils/error-handler';
 import { Config } from '../../config';
@@ -724,14 +725,11 @@ export async function eosRoutes(fastify: FastifyInstance): Promise<void> {
     const friendAccountId = productUserMap.get(friendId) || friendId;
     if (!eosOwnsAccount(request, reply, accountId)) return;
 
-    const theirFriends = getFriends(friendAccountId);
-    const existing = theirFriends.find(f => f.friend_id === accountId && f.status === 'pending');
-    if (existing) {
-      acceptFriend(accountId, friendAccountId);
-    } else {
-      addFriend(accountId, friendAccountId, 'pending');
-    }
-
+    // Same rules as the legacy path (social/friends.ts). The old inline check accepted on the other
+    // player's behalf when the caller simply re-sent their own request.
+    const outcome = requestFriendship(accountId, friendAccountId);
+    if (outcome === 'self') return Errors.invalidRequest(reply, 'You cannot be friends with yourself.');
+    if (outcome === 'no-such-account') return Errors.notFound(reply, `Account ${friendAccountId} does not exist.`);
     return reply.status(204).send();
   });
 
@@ -740,7 +738,7 @@ export async function eosRoutes(fastify: FastifyInstance): Promise<void> {
     const accountId = productUserMap.get(userId) || userId;
     const friendAccountId = productUserMap.get(friendId) || friendId;
     if (!eosOwnsAccount(request, reply, accountId)) return;
-    removeFriend(accountId, friendAccountId);
+    endFriendship(accountId, friendAccountId);
     return reply.status(204).send();
   });
 
@@ -761,7 +759,7 @@ export async function eosRoutes(fastify: FastifyInstance): Promise<void> {
     const accountId = productUserMap.get(userId) || userId;
     const blockedAccountId = productUserMap.get(blockedId) || blockedId;
     if (!eosOwnsAccount(request, reply, accountId)) return;
-    blockUser(accountId, blockedAccountId);
+    blockAccount(accountId, blockedAccountId);
     return reply.status(204).send();
   });
 

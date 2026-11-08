@@ -829,3 +829,55 @@ export function broadcastPresence(fromAccountId: string, presenceType: string = 
     } catch { }
   }
 }
+
+/**
+ * A friends-service push: what Epic's friends service sends when a request arrives, is accepted,
+ * is removed, or a block changes. 7.40 has the types in its binary
+ * (`com.epicgames.friends.core.apiobjects.Friend`, `…FriendRemoval`, `…BlockListEntryAdded`) and,
+ * without them, fetched the friends list only about once per login — so a request was invisible to
+ * its recipient until a relog (research report 01 §E).
+ *
+ * The shape follows LawinServer's `sendXmppMessageToId` (a working reference on real clients):
+ * `from` is the admin JID, there is no `type` attribute, and the body is the JSON object
+ * `{ payload, type, timestamp }`. Only `& < >` are escaped in the body, as xmlbuilder does for text
+ * there; quotes stay literal.
+ *
+ * Goes to EVERY session of the account. A hosting player has two (the client and the headless
+ * server, same account, different resources) and there is no reliable way to tell which is the
+ * client; the server ignores friend pushes. Returns how many sessions it reached.
+ */
+export function sendFriendsServiceMessage(toAccountId: string, type: string, payload: Record<string, unknown>): number {
+  const body = JSON.stringify({ payload, type, timestamp: new Date().toISOString() })
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  let sent = 0;
+  for (const c of Clients) {
+    if (c.accountId !== toAccountId || !c.authenticated) continue;
+    try {
+      c.ws.send(`<message from="xmpp-admin@${XMPP_DOMAIN}" to="${c.jid}" xmlns="jabber:client"><body>${body}</body></message>`);
+      sent++;
+    } catch { }
+  }
+  return sent;
+}
+
+/**
+ * Send each account's CURRENT presence to the other's sessions. Called when a friendship starts:
+ * the client tracks presence for friends only, so the presence it received while the two were still
+ * strangers did not count, and the new friend showed offline until their next status change or a
+ * relog (Lawin calls getPresenceFromUser both ways on accept). Status is re-sent raw, as everywhere
+ * else in this file.
+ */
+export function exchangePresence(a: string, b: string): void {
+  for (const [from, to] of [[a, b], [b, a]]) {
+    const receivers = Clients.filter(c => c.accountId === to && c.authenticated);
+    for (const s of Clients) {
+      if (s.accountId !== from || !s.authenticated) continue;
+      const show = s.lastPresenceUpdate.away ? '<show>away</show>' : '';
+      for (const r of receivers) {
+        try {
+          r.ws.send(`<presence from="${s.jid}" to="${r.jid}" xmlns="jabber:client" type="available">${show}<status>${s.lastPresenceUpdate.status || '{}'}</status></presence>`);
+        } catch { }
+      }
+    }
+  }
+}
