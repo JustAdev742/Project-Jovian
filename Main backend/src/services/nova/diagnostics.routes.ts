@@ -114,6 +114,25 @@ export function adminOk(request: any): boolean {
 
 const ADMIN_COOKIE = 'nova_admin';
 
+/**
+ * Refuse a LOCAL-MACHINE route when this backend is public (Config.PUBLIC, i.e. the coordinator),
+ * unless the caller holds the admin secret. Returns true once a response has been sent.
+ *
+ * These routes serve the machine they run on: the launcher's Logs tab, the host agent's controls,
+ * the diagnostics hand-off. On a player's PC nova-proxy keeps them on loopback. On the coordinator
+ * Tailscale Funnel publishes every path and its traffic arrives from 127.0.0.1, so "only the local
+ * machine can reach this" was false there (KNOWN_ISSUES coordinator-local-control-routes-public).
+ * A player's agent does not set NOVA_PUBLIC, so nothing changes for the launcher.
+ */
+export function refuseOnPublicBackend(request: any, reply: any): boolean {
+  if (!Config.PUBLIC || adminOk(request)) return false;
+  reply.status(403).send({
+    error: 'local-machine route',
+    detail: 'This backend is public (NOVA_PUBLIC=1); this route serves the machine it runs on. Send x-nova-admin to use it here.',
+  });
+  return true;
+}
+
 function adminRefused(reply: any) {
   return reply.status(403).send({
     error: 'diagnostics admin access is not configured',
@@ -306,7 +325,10 @@ export async function diagnosticsRoutes(fastify: FastifyInstance): Promise<void>
    * Unauthenticated for the same reason as the local ingest — localhost only, kept local by
    * nova-proxy's LOCAL_PREFIXES. It returns no account id because it never had one.
    */
-  fastify.get('/nova/api/diagnostics/pending', async (_request, reply) => {
+  fastify.get('/nova/api/diagnostics/pending', async (request, reply) => {
+    // Draining is destructive; on the coordinator nobody legitimate calls this (the launcher drains
+    // its LOCAL agent).
+    if (refuseOnPublicBackend(request, reply)) return reply;
     const events = forwardQueue.splice(0, forwardQueue.length);
     const dropped = forwardDropped;
     forwardDropped = 0;

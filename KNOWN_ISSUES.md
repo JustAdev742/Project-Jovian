@@ -338,7 +338,7 @@ or one test launch with a candidate key and a check of whether the request lands
 
 ---
 
-### `coordinator-local-control-routes-public` · PROBABLE · **open** · *found by nova-doctor 2026-11-08*
+### `coordinator-local-control-routes-public` · PROBABLE · **closed behind NOVA_PUBLIC=1 (deploy pending)** · *found by nova-doctor 2026-11-08*
 
 Several Nova API routes that change state or expose cross-player data have no authentication, on
 the understanding that they are "reachable only from the local machine" (the comment on
@@ -376,6 +376,24 @@ tests passed on the box before the swap). Verified from outside, through the pub
 after the doctor's drift check showed the box matching the repo (0 of 50 files differing):
 anonymous `DELETE /nova/api/logs` → **403**, `DELETE /nova/api/diagnostics` → **403**; controls
 `GET /nova/api/info` and `GET /nova/api/logs` → 200.
+
+**2026-11-08 (later): the rest are closed behind `NOVA_PUBLIC=1`** (`Config.PUBLIC`, set on the
+coordinator only; `refuseOnPublicBackend` in diagnostics.routes.ts). Under it, `GET /nova/api/logs`,
+`POST /nova/api/logs/ingest`, `GET /nova/api/components`, `GET /nova/api/diagnostics`,
+`GET /nova/api/diagnostics/pending`, `POST /nova/api/host/config`, `GET /nova/api/host/status` and
+`POST /nova/api/host/ready` need the admin secret. A player's agent never sets the flag, so the
+launcher's local calls are unchanged (tested both ways in `nova-routes-auth.test.ts`). Callers were
+mapped first: the launcher only ever calls the host routes and the log reads on its own agent.
+
+Deliberately still open on the coordinator, because remote clients call them there:
+`GET /nova/api/host/should-i-serve` (every host agent's poll) and `POST /nova/api/mesh/announce`
+(launchers offering to host; tailnet-checked). And `POST /nova/api/diagnostics/local`, for a reason
+found while mapping: Cobalt and Reboot post it to 127.0.0.1:3551. The nova-proxy SOURCE keeps it
+local, but the copy the launcher actually ships (`resources/nova-proxy`, gitignored, never
+restaged) predated that, so in-game diagnostics have been going straight to the coordinator
+anonymously instead of through the agent and the launcher's token-attributed forwarder. The payload
+is restaged and now has a gate (`tools/stage-proxy.mjs --check`, also run by the doctor's release
+scan); the route can be closed on the coordinator once launchers 1.9.8+ are the norm.
 
 ### `jwt-secret-public` · CONFIRMED · **FIXED ON THE COORDINATOR 2026-11-08 08:37 UTC** · *found 2026-11-08 by the voice-chat research*
 

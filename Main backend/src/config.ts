@@ -99,6 +99,14 @@ export const Config = {
   HOST_AGENT_POLL_MS: parseInt(process.env.NOVA_HOST_AGENT_POLL_MS || '3000', 10),
   /** Bring a server up while players are in the lobby, before anyone presses Play (should-i-serve). On unless NOVA_PREWARM=0. */
   PREWARM: process.env.NOVA_PREWARM !== '0',
+  /**
+   * This backend is reachable from the internet (the coordinator, behind Tailscale Funnel). Routes
+   * that exist to serve the LOCAL machine — the launcher's log/diagnostic reads, log ingest, the host
+   * agent's controls — then require the admin secret. Funnel traffic arrives from 127.0.0.1, so the
+   * peer address cannot tell the internet from the machine; this has to be said explicitly. Set
+   * NOVA_PUBLIC=1 on the coordinator only. A player's agent never sets it.
+   */
+  PUBLIC: process.env.NOVA_PUBLIC === '1',
 
   /** How long (ms) after its first player a match still accepts new joiners. Past this the server
    *  is treated as "in progress" and the next player to press Play hosts a FRESH match instead of

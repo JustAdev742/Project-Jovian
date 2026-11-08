@@ -8,7 +8,7 @@ import { getLeaderboard, getAccount, getAccountIdByDisplayName } from '../../dat
 import { getEquippedCharacterId, getEquippedCosmetics } from '../mcp/profiles/athena';
 import { noteServerOutput } from '../matchmaking/hostRunner';
 import { Config } from '../../config';
-import { adminOk } from './diagnostics.routes';
+import { adminOk, refuseOnPublicBackend } from './diagnostics.routes';
 
 /**
  * Destructive routes are admin-only. They used to be open on the theory that only the local machine
@@ -32,6 +32,7 @@ const START_TIME = Date.now();
 export async function novaRoutes(fastify: FastifyInstance): Promise<void> {
   // Live backend log stream for the launcher's log viewer.
   fastify.get('/nova/api/logs', async (request, reply) => {
+    if (refuseOnPublicBackend(request, reply)) return reply;
     const limit = parseInt((request.query as any)?.limit || '250', 10);
     return reply.send({ logs: getLogs(isNaN(limit) ? 250 : limit), statuses: getComponentStatuses() });
   });
@@ -48,6 +49,7 @@ export async function novaRoutes(fastify: FastifyInstance): Promise<void> {
    * size, truncated messages) so it cannot be used to exhaust memory.
    */
   fastify.post('/nova/api/logs/ingest', async (request, reply) => {
+    if (refuseOnPublicBackend(request, reply)) return reply;
     const body = (request.body || {}) as any;
     const entries = body.entries || [];
     const accepted = ingestLogs(body.source, entries, body.status);
@@ -99,7 +101,8 @@ export async function novaRoutes(fastify: FastifyInstance): Promise<void> {
     });
   });
 
-  fastify.get('/nova/api/components', async (_request, reply) => {
+  fastify.get('/nova/api/components', async (request, reply) => {
+    if (refuseOnPublicBackend(request, reply)) return reply;
     return reply.send({ components: getComponentStatuses() });
   });
 
@@ -122,6 +125,9 @@ export async function novaRoutes(fastify: FastifyInstance): Promise<void> {
    * response cannot leak one even though (like the rest of /nova/api/*) it carries no auth.
    */
   fastify.get('/nova/api/diagnostics', async (request, reply) => {
+    // Cross-player failures on the coordinator: admin-only there ("a player may not read",
+    // DIAGNOSTICS_ARCHITECTURE §3). The coordinator's own dashboard already uses the admin routes.
+    if (refuseOnPublicBackend(request, reply)) return reply;
     const q = (request.query || {}) as Record<string, string>;
     const summary = getDiagnosticsSummary();
     if (q.summary === '1') return reply.send({ summary });

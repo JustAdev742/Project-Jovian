@@ -111,7 +111,7 @@ The remaining artefacts are still manual. Copy them into `Launcher/src-tauri/res
 | ~~`resources/Project Reboot.dll`~~ | **scripted: `node tools/stage-cobalt.mjs reboot`** — built from `Project-Reboot-DLL/` in this repo, never the out-of-repo `backends/_extracted` tree (KNOWN_ISSUES `reboot-authoritative-tree-was-not-the-one-referenced`) |
 | ~~`resources/Cobalt.dll`~~ | **scripted: `node tools/stage-cobalt.mjs`** |
 | ~~`resources/Backend-Coordinator/dist`~~ | **scripted above — do not copy by hand** |
-| `resources/nova-proxy/` | `nova-proxy/` (proxy.js + node_modules) |
+| ~~`resources/nova-proxy/`~~ | **scripted: `node tools/stage-proxy.mjs`** (`--check` before every release). It was the fourth component caught by the gap: on 2026-11-08 the shipped proxy lacked the `diagnostics/local` and `/pending` local routes the source had, so in-game diagnostics went to the coordinator unattributed. node_modules stays installed in the payload (`npm ci` there). |
 | `resources/node/node.exe` | your installed Node |
 
 `Backend-Coordinator/node_modules` is a **production-only** install:

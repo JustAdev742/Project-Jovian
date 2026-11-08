@@ -81,13 +81,14 @@ function checkVersions(ctx, F, cov) {
   cov.push({ area: 'installed launcher version', status: installed ? 'checked' : 'skipped', detail: installed ? `installed ${installed}, latest.json ${latest}` : 'no installed launcher found' });
 }
 
-/** The three staging gates RELEASING.md calls "the only thing between fixed in source and fixed for players". */
+/** The staging gates RELEASING.md calls "the only thing between fixed in source and fixed for players". */
 function checkStaging(ctx, F, cov) {
   const gates = [
     ['backend payload', ['tools/stage-backend.mjs', '--check']],
     ['Cobalt.dll copies', ['tools/stage-cobalt.mjs', '--check']],
     ['Project Reboot.dll copies', ['tools/stage-cobalt.mjs', 'reboot', '--check']],
     ['doctor payload', ['tools/stage-doctor.mjs', '--check']],
+    ['nova-proxy payload', ['tools/stage-proxy.mjs', '--check']],
   ];
   for (const [name, args] of gates) {
     if (!exists(path.join(ctx.repo, args[0]))) { cov.push({ area: `staging: ${name}`, status: 'skipped', detail: `${args[0]} missing` }); continue; }
@@ -96,7 +97,7 @@ function checkStaging(ctx, F, cov) {
     if (!r.ok) {
       F.add({
         id: 'scanner.staging-stale', key: `scanner.staging-stale:${name}`, module: M,
-        component: name.startsWith('backend') ? 'backend' : name.startsWith('Cobalt') ? 'cobalt' : name.startsWith('doctor') ? 'doctor' : 'reboot',
+        component: name.startsWith('backend') ? 'backend' : name.startsWith('Cobalt') ? 'cobalt' : name.startsWith('doctor') ? 'doctor' : name.startsWith('nova-proxy') ? 'proxy' : 'reboot',
         category: 'release', severity: 'P1', confidence: 'CONFIRMED',
         title: `Staged ${name} differ from the build — a release now would ship stale code`,
         explain: 'Same failure as NOVA-AUDIT-013 and cobalt-dll-three-live-copies: the build writes one path and the installer bundles another.',

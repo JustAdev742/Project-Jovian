@@ -6,6 +6,7 @@ import { Config } from '../../config';
 import { setHostSpec, hostStatus, stopServer, markServerInjected } from './hostRunner';
 import { lobbyProximityScore, regionLabel } from './regions';
 import { classifyRegistration, issuedRegisterSecret, registerGateRefuses } from './registerSecret';
+import { refuseOnPublicBackend } from '../nova/diagnostics.routes';
 
 // ═══════════════════════════════════════════════════════════════════════════
 //  NOVA MATCHMAKING  —  gameserver routing table + P2P host registry
@@ -1150,6 +1151,9 @@ export async function matchmakingRoutes(fastify: FastifyInstance): Promise<void>
    * Body: { exe, cwd, args[], env?[], port?, playlist?, region?, address? }  — send null to clear.
    */
   fastify.post('/nova/api/host/config', async (request, reply) => {
+    // Host-agent controls are for the launcher on THIS machine (it calls its agent on :3552). On the
+    // coordinator they were open to the internet: host/config sets the command a host spawns.
+    if (refuseOnPublicBackend(request, reply)) return reply;
     const body = request.body as any;
     if (body === null || body?.clear === true) {
       // Stop BEFORE clearing. The spec holds the address and port this machine published, so
@@ -1166,7 +1170,8 @@ export async function matchmakingRoutes(fastify: FastifyInstance): Promise<void>
   });
 
   /** GET /nova/api/host/status — is this machine hosting, and since when. */
-  fastify.get('/nova/api/host/status', async (_request, reply) => {
+  fastify.get('/nova/api/host/status', async (request, reply) => {
+    if (refuseOnPublicBackend(request, reply)) return reply;
     return reply.send(hostStatus());
   });
 
@@ -1178,7 +1183,8 @@ export async function matchmakingRoutes(fastify: FastifyInstance): Promise<void>
    * in hostRunner); treating injection as readiness dropped players into a world that did not exist
    * yet, at hardcoded fallback coordinates on the main island.
    */
-  fastify.post('/nova/api/host/ready', async (_request, reply) => {
+  fastify.post('/nova/api/host/ready', async (request, reply) => {
+    if (refuseOnPublicBackend(request, reply)) return reply;
     return reply.send(markServerInjected());
   });
 
