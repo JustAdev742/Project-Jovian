@@ -440,17 +440,30 @@ function handleXmppConnection(ws: WebSocket, req: http.IncomingMessage): void {
         if (!clientExists) return;
         if (msg.root.attributes.type === 'unavailable') {
           const to = msg.root.attributes.to || '';
-          if (to.includes(`@${MUC_DOMAIN}`) && to.toLowerCase().startsWith('party-')) {
+          // EVERY room leave is answered, not only party rooms. The global-chat leave used to fall
+          // through unanswered (a rule inherited from LawinServer), so the client's leave never
+          // completed and its rejoin minutes later failed with "MUC: JoinPublicRoom failed. Another
+          // operation already pending" (report 01 #3; seen in every 2026-11-08 session). A leave for
+          // a room that no longer exists is answered too: the client is waiting either way.
+          if (to.includes(`@${MUC_DOMAIN}`)) {
             const roomName = to.split('@')[0];
-            if (!MUCs[roomName]) return;
-            const idx = MUCs[roomName].members.findIndex(m => sameOccupant(m, accountId, resource));
-            if (idx !== -1) {
-              MUCs[roomName].members.splice(idx, 1);
+            const room = MUCs[roomName];
+            const idx = room ? room.members.findIndex(m => sameOccupant(m, accountId, resource)) : -1;
+            if (room && idx !== -1) {
+              room.members.splice(idx, 1);
               // splice(-1, 1) would delete the LAST element — i.e. drop an unrelated room the
               // client is still in — so guard the indexOf miss explicitly.
               const ji = joinedMUCs.indexOf(roomName);
               if (ji !== -1) joinedMUCs.splice(ji, 1);
-              if (MUCs[roomName].members.length === 0) delete MUCs[roomName]; // don't leak empty rooms
+              // Tell the occupants still in the room that this one left.
+              for (const member of room.members) {
+                const cd = Clients.find(c => c.accountId === member.accountId && c.resource === member.resource);
+                if (!cd || (cd.accountId === accountId && cd.resource === resource)) continue;
+                try {
+                  cd.ws.send(`<presence from="${getMUCmember(roomName, displayName, accountId, resource)}" to="${cd.jid}" xmlns="jabber:client" type="unavailable"><x xmlns="http://jabber.org/protocol/muc#user"><item nick="${encodeURIComponent(displayName)}:${accountId}:${resource}" jid="${jid}" role="none"/></x></presence>`);
+                } catch { }
+              }
+              if (room.members.length === 0) delete MUCs[roomName]; // don't leak empty rooms
             }
             ws.send(
               `<presence to="${jid}" from="${getMUCmember(roomName, displayName, accountId, resource)}" xmlns="jabber:client" type="unavailable">` +

@@ -220,7 +220,7 @@ describe('joining a chat room', () => {
       await gameserver.waitFor(new RegExp(`<presence[^>]*from="${ROOM}@`));
       assert.equal(MUCs[ROOM].members.length, 2);
 
-      // Only party rooms take the explicit unavailable path, so use one for this.
+      // A party room, so this also covers the non-global path.
       const partyRoom = 'party-abc123';
       joinRoom(client, 'client-1', partyRoom);
       joinRoom(gameserver, 'server-1', partyRoom);
@@ -253,5 +253,73 @@ describe('joining a chat room', () => {
         'a new session could not join after the previous one dropped',
       );
     } finally { second.close(); }
+  });
+});
+
+describe('leaving a chat room', () => {
+  // Report 01 #3: a GLOBAL-chat leave used to fall through unanswered (only party rooms were
+  // handled, a rule inherited from LawinServer). The client's leave never completed, so its rejoin
+  // minutes later failed with "MUC: JoinPublicRoom failed. Another operation already pending" —
+  // seen in every 2026-11-08 session log.
+  const leave = (s: Session, resource: string, room = ROOM) =>
+    s.ws.send(
+      `<presence to="${room}@${MUC_HOST}/MucTester:${ACCOUNT}:${resource}" type="unavailable" xmlns="jabber:client"/>`,
+    );
+  const leftFrom = (room: string) => new RegExp(`<presence[^>]*from="${room}@[^"]*"[^>]*type="unavailable"`);
+
+  test('THE REGRESSION: a global-room leave is answered and the others are told', async () => {
+    const client = await signIn('client-1');
+    const gameserver = await signIn('server-1');
+    try {
+      joinRoom(client, 'client-1');
+      assert.ok(await client.waitFor(new RegExp(`<presence[^>]*from="${ROOM}@`)), 'client did not get in');
+      joinRoom(gameserver, 'server-1');
+      assert.ok(await gameserver.waitFor(new RegExp(`<presence[^>]*from="${ROOM}@`)), 'server did not get in');
+
+      const seenByOther = gameserver.received.length;
+      leave(client, 'client-1');
+      assert.ok(
+        await client.waitFor(leftFrom(ROOM)),
+        'a global-room leave was answered with SILENCE — the next join will say "already pending"',
+      );
+      assert.equal(MUCs[ROOM].members.length, 1, 'the leave did not remove the occupant');
+      assert.equal(MUCs[ROOM].members[0].resource, 'server-1');
+      await sleep(200);
+      assert.ok(
+        gameserver.received.slice(seenByOther).some((m) => leftFrom(ROOM).test(m)),
+        'the occupant still in the room was not told who left',
+      );
+    } finally { client.close(); gameserver.close(); }
+  });
+
+  test('a leave for a room that does not exist is still answered', async () => {
+    // A restart empties MUCs while clients still think they are in rooms; they are waiting on the
+    // reply either way.
+    const s = await signIn('client-1');
+    try {
+      leave(s, 'client-1', 'Fortnite_Nova_global_gone');
+      assert.ok(await s.waitFor(leftFrom('Fortnite_Nova_global_gone')), 'leave of an unknown room went unanswered');
+      assert.equal(MUCs['Fortnite_Nova_global_gone'], undefined, 'answering a leave must not create the room');
+    } finally { s.close(); }
+  });
+
+  test('the last one out removes the room, and the next join recreates it', async () => {
+    const s = await signIn('client-1');
+    try {
+      joinRoom(s, 'client-1');
+      assert.ok(await s.waitFor(new RegExp(`<presence[^>]*from="${ROOM}@`)));
+      leave(s, 'client-1');
+      assert.ok(await s.waitFor(leftFrom(ROOM)));
+      assert.ok(!(ROOM in MUCs), 'an empty room was leaked');
+
+      const before = s.received.length;
+      joinRoom(s, 'client-1');
+      await sleep(400);
+      assert.ok(
+        s.received.slice(before).some((m) => new RegExp(`<presence[^>]*from="${ROOM}@`).test(m)),
+        'rejoining after a leave was not answered',
+      );
+      assert.equal(MUCs[ROOM]?.members.length, 1);
+    } finally { s.close(); }
   });
 });

@@ -4,6 +4,10 @@ import { getFriends, addFriend, acceptFriend, removeFriend, blockUser, getAccoun
 import { Config } from '../../config';
 import { requireAuth } from '../../middleware/auth.middleware';
 import { Errors } from '../../utils/error-handler';
+import { MUCs } from '../xmpp/xmpp.server';
+
+/** The one global chat room every player shares (see reserveGeneralChatRooms). */
+export const GLOBAL_CHAT_ROOM = 'Fortnite_Nova_global';
 
 /** Friends, Party, Social, and miscellaneous gameplay routes */
 export async function socialRoutes(fastify: FastifyInstance): Promise<void> {
@@ -488,16 +492,27 @@ export async function socialRoutes(fastify: FastifyInstance): Promise<void> {
       _activeDate: now,
       lastModified: now,
       _locale: 'en-US',
+      // 7.40 reads news.messages (and platform_messages); `motds` is a later-season key the 7.40
+      // binary does not even contain, so the BR news panel was empty (report 01 #7). Both are sent:
+      // each build reads its own key and ignores the other. Shape matches LawinServer's 7.x pages.
       battleroyalenews: {
         news: {
           _type: 'Battle Royale News',
+          messages: [{
+            image: '', hidden: false, _type: 'CommonUI Simple Message Base',
+            adspace: 'NOVA', title: 'Welcome to Project Nova', body: 'Chapter 1 Season 7. Drop in with friends!',
+            spotlight: false,
+          }],
+          platform_messages: [],
           motds: [{
             entryType: 'Text', image: '', tileImage: '', hidden: false,
             tabTitleOverride: 'Nova', _type: 'CommonUI Simple Message MOTD',
-            title: 'Welcome to Project Nova', body: 'Chapter 1 Season 7/8 Backend Emulator',
+            title: 'Welcome to Project Nova', body: 'Chapter 1 Season 7. Drop in with friends!',
             spotlight: false, id: 'nova-motd-1',
           }],
         },
+        _title: 'battleroyalenews', header: '', style: 'None', _noIndex: false, alwaysShow: false,
+        _activeDate: '2018-08-17T16:00:00.000Z', lastModified: '2026-11-08T00:00:00.000Z', _locale: 'en-US',
       },
       emergencynotice: { news: { _type: 'CommonUI Simple Message Base', messages: [] } },
       emergencynoticeoverride: {},
@@ -721,12 +736,18 @@ export async function socialRoutes(fastify: FastifyInstance): Promise<void> {
     url: '/fortnite/api/game/v2/chat/:accountId/reserveGeneralChatRooms/:subGame/:platform',
     handler: async (request, reply) => {
       const { accountId } = request.params as { accountId: string };
+      // ONE room for everyone. It used to be named after the caller's own account id, so every player
+      // was alone in a private "global" room (report 01 #2). The key 7.40 knows is FounderChatRooms
+      // (case-insensitive); the five flags below are all in the 7.40 binary and were omitted, which
+      // left NeedsPaidAccess unset and sent the client into a re-reserve loop every few minutes
+      // (report 01 §H). Founder chat is off: it is a Save-the-World founders' perk Nova has no use for.
+      const room = GLOBAL_CHAT_ROOM;
       return reply.send({
         globalChatRooms: [
           {
-            roomName: `Fortnite_Nova_global_${accountId.substring(0, 8)}`,
-            currentMembersCount: 1,
-            maxMembersCount: 100,
+            roomName: room,
+            currentMembersCount: MUCs[room]?.members.length ?? 0,
+            maxMembersCount: 1000,
             publicFacingShortName: 'Nova Global',
             ownerAccountId: accountId,
             locale: 'en',
@@ -734,7 +755,12 @@ export async function socialRoutes(fastify: FastifyInstance): Promise<void> {
             members: [],
           },
         ],
-        foundationChatRooms: [],
+        founderChatRooms: [],
+        bNeedsPaidAccessForGlobalChat: false,
+        bNeedsPaidAccessForFounderChat: true,
+        bIsGlobalChatDisabled: false,
+        bIsFounderChatDisabled: true,
+        bIsSubGameGlobalChatDisabled: false,
       });
     },
   });

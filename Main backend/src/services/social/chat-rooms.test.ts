@@ -64,4 +64,50 @@ describe('reserveGeneralChatRooms', () => {
     const res = await app.inject({ method: 'DELETE', url: URL });
     assert.notEqual(res.statusCode, 200);
   });
+
+  test('THE REGRESSION: every player is handed the SAME room', async () => {
+    // Report 01 #2: the room used to be named after the caller's own account id, so each player sat
+    // alone in a private "global" room and global chat could never reach anyone.
+    const other = 'b'.repeat(32);
+    const a = (await app.inject({ method: 'GET', url: URL })).json();
+    const b = (await app.inject({
+      method: 'GET', url: `/fortnite/api/game/v2/chat/${other}/reserveGeneralChatRooms/Athena/pc`,
+    })).json();
+    assert.equal(a.globalChatRooms[0].roomName, b.globalChatRooms[0].roomName, 'two players got different rooms');
+    assert.ok(!a.globalChatRooms[0].roomName.includes(ACCT), 'the room is still named after the caller');
+  });
+
+  test('the member count is the live room, not a constant', async () => {
+    const { MUCs } = (await import('../xmpp/xmpp.server')) as any;
+    const { GLOBAL_CHAT_ROOM } = (await import('./social.routes')) as any;
+    MUCs[GLOBAL_CHAT_ROOM] = { members: [{ accountId: ACCT, resource: 'r1' }, { accountId: 'c'.repeat(32), resource: 'r2' }] };
+    try {
+      const body = (await app.inject({ method: 'GET', url: URL })).json();
+      assert.equal(body.globalChatRooms[0].currentMembersCount, 2);
+    } finally { delete MUCs[GLOBAL_CHAT_ROOM]; }
+  });
+
+  test('the access flags 7.40 reads are all present', async () => {
+    // Report 01 §H: with NeedsPaidAccess unset the client re-reserved every few minutes.
+    const body = (await app.inject({ method: 'GET', url: URL })).json();
+    assert.ok(Array.isArray(body.founderChatRooms), 'founderChatRooms missing');
+    for (const k of ['bNeedsPaidAccessForGlobalChat', 'bNeedsPaidAccessForFounderChat', 'bIsGlobalChatDisabled',
+      'bIsFounderChatDisabled', 'bIsSubGameGlobalChatDisabled']) {
+      assert.equal(typeof body[k], 'boolean', `${k} missing`);
+    }
+    assert.equal(body.bNeedsPaidAccessForGlobalChat, false);
+    assert.equal(body.bIsGlobalChatDisabled, false);
+  });
+});
+
+describe('in-game news', () => {
+  test('battle royale news is under the key 7.40 reads (messages), not only motds', async () => {
+    // Report 01: 7.40 reads battleroyalenews.news.messages; Nova only sent motds, so the news tab
+    // was empty.
+    const res = await app.inject({ method: 'GET', url: '/content/api/pages/fortnite-game' });
+    assert.equal(res.statusCode, 200);
+    const msgs = res.json().battleroyalenews?.news?.messages;
+    assert.ok(Array.isArray(msgs) && msgs.length > 0, 'battleroyalenews.news.messages is empty or missing');
+    assert.ok(msgs[0].title && msgs[0].body, 'the first message has no title/body');
+  });
 });
