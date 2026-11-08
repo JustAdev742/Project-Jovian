@@ -152,15 +152,59 @@ export function existsByEra(id: string, chapter: number, season: number): boolea
 }
 `;
 
+// ── The shop: which granted items were SOLD (not battle-pass rewards), and at what rarity ──────────
+//
+// `shop_appearances` lists the item-shop dates the corpus recorded. A battle-pass reward never
+// appears there (Ice King and Lynx: 0; Skull Trooper: 10), so a non-empty list is the shop signal.
+// The window is recent, so a 2018 shop item that never returned is missed — the shop just has fewer
+// to rotate, it never sells something that was not a shop item. Rarity drives the price. The corpus
+// also has later "Series" labels (Icon, DARK, Frozen…), which are re-skins of the rarity display, not
+// Chapter 1 rarities; they price as Epic. Backpacks are left out (they shipped bundled with skins).
+const SHOP_TARGET = path.join(ROOT, 'Main backend', 'src', 'version', 'shop-740.ts');
+const SHOP_TYPES = /^(AthenaCharacter|AthenaPickaxe|AthenaGlider|AthenaItemWrap):|^AthenaDance:EID_/;
+const lockerSrc = fs.readFileSync(path.join(ROOT, 'Main backend', 'src', 'version', 'locker-740.ts'), 'utf8');
+const shopRows = [];
+for (const m of lockerSrc.matchAll(/"(Athena[A-Za-z]+:[^"]+)"/g)) {
+  const templateId = m[1];
+  if (!SHOP_TYPES.test(templateId)) continue;
+  const id = templateId.split(':')[1];
+  const r = reg[id] || regByLower.get(id.toLowerCase());
+  if (!r || !Array.isArray(r.shop_appearances) || r.shop_appearances.length === 0) continue;
+  const raw = String(r.rarity || '');
+  const rarity = raw === 'Common' ? 'Uncommon' : ['Uncommon', 'Rare', 'Epic', 'Legendary'].includes(raw) ? raw : 'Epic';
+  shopRows.push([templateId, rarity]);
+}
+const shopCounts = {};
+for (const [t] of shopRows) shopCounts[t.split(':')[0]] = (shopCounts[t.split(':')[0]] || 0) + 1;
+console.log(`[cosmetics-registry] shop: ${shopRows.length} sold items ${JSON.stringify(shopCounts)}`);
+
+const shopOut = `/**
+ * The 7.40 cosmetics that were SOLD in the item shop (not battle-pass rewards), with their rarity.
+ *
+ * GENERATED — do not edit by hand. Regenerate with tools/cosmetics-registry.mjs (same run as
+ * cosmetics.ts). Every id is also in locker-740.ts, so everything the shop shows exists in the build.
+ * Source: the Fortnite-Datamining corpus's \`shop_appearances\` (non-empty = sold) and \`rarity\`.
+ *
+ * ${shopRows.length} items: ${Object.entries(shopCounts).map(([k, v]) => `${k} ${v}`).join(', ')}.
+ */
+export type ShopRarity = 'Uncommon' | 'Rare' | 'Epic' | 'Legendary';
+
+export const SHOP_740: ReadonlyArray<readonly [string, ShopRarity]> = [
+${shopRows.map(([t, r]) => `  [${JSON.stringify(t)}, ${JSON.stringify(r)}],`).join('\n')}
+];
+`;
+
 if (checkOnly) {
-  const current = fs.existsSync(TARGET) ? fs.readFileSync(TARGET, 'utf8').replace(/\r\n/g, '\n') : '';
-  if (current !== out) {
-    console.error('[cosmetics-registry] cosmetics.ts is OUT OF DATE. Run without --check.');
-    process.exit(1);
+  let stale = false;
+  for (const [file, want] of [[TARGET, out], [SHOP_TARGET, shopOut]]) {
+    const current = fs.existsSync(file) ? fs.readFileSync(file, 'utf8').replace(/\r\n/g, '\n') : '';
+    if (current !== want) { console.error(`[cosmetics-registry] ${path.basename(file)} is OUT OF DATE. Run without --check.`); stale = true; }
   }
-  console.log('[cosmetics-registry] cosmetics.ts matches the corpus');
+  if (stale) process.exit(1);
+  console.log('[cosmetics-registry] cosmetics.ts and shop-740.ts match the corpus');
   process.exit(0);
 }
 
 fs.writeFileSync(TARGET, out);
-console.log(`[cosmetics-registry] wrote ${path.relative(ROOT, TARGET).replace(/\\/g, '/')}`);
+fs.writeFileSync(SHOP_TARGET, shopOut);
+console.log(`[cosmetics-registry] wrote ${path.relative(ROOT, TARGET).replace(/\\/g, '/')} and ${path.relative(ROOT, SHOP_TARGET).replace(/\\/g, '/')}`);

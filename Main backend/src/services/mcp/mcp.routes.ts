@@ -12,7 +12,7 @@ import {
   grantAthenaItems,
 } from './profiles/athena';
 import { findCatalogOffer } from '../storefront/storefront.routes';
-import { Errors } from '../../utils/error-handler';
+import { Errors, sendEpicError } from '../../utils/error-handler';
 import { getCurrency, updateCurrency } from '../../database';
 import { buildDeterministicGuid } from '../../utils/uuid';
 
@@ -129,7 +129,13 @@ export async function mcpRoutes(fastify: FastifyInstance): Promise<void> {
           // it costs. The client's PurchaseCatalogEntry payload carries only offerId/quantity/price;
           // it never sends itemGrants, and its expectedTotalPrice must not be trusted as the charge.
           const offer = findCatalogOffer(offerId);
-          const purchasePrice = offer ? offer.finalPrice * quantity : (Number(body.expectedTotalPrice) || 0);
+          // An offer that is not in today's (or yesterday's) shop used to be charged the client's
+          // expectedTotalPrice and grant nothing. Refuse it; the client refreshes its catalog.
+          if (!offer) {
+            console.warn(`[MCP] Refused purchase of unknown offer ${offerId || '(none)'} from ${accountId}`);
+            return sendEpicError(reply, 400, 'errors.com.epicgames.modules.gamesubcatalog.catalog_out_of_date', `Offer ${offerId} is not in the current shop.`);
+          }
+          const purchasePrice = offer.finalPrice * quantity;
           const currency = getCurrency(accountId);
           const totalMtx = currency.mtx_purchased + currency.mtx_earned;
           const baseRvn = rvn > 0 ? rvn : 1;
@@ -198,31 +204,19 @@ export async function mcpRoutes(fastify: FastifyInstance): Promise<void> {
           break;
         }
 
-        case 'RefundMtxPurchase': {
-          // Credit V-Bucks back (simplified — no real purchase history tracking yet)
-          // Refund only what the request actually states. `|| 1500` credited a flat 1500 V-Bucks on
-          // every refund regardless of the item's price, so refunding an 800 V-Buck item netted +700.
-          const refundAmount = Math.max(0, Number(body.expectedTotalPrice) || 0);
-          updateCurrency(accountId, refundAmount);
-          const newCurrencyAfterRefund = getCurrency(accountId);
-          const refundMtxGuid = buildDeterministicGuid(`${accountId}:Currency:MtxPurchased`);
+        case 'RefundMtxPurchase':
+          // REFUSED. Nothing records a purchase, so there is nothing to refund against: the old
+          // handler credited whatever `expectedTotalPrice` the CLIENT named and never took the item
+          // back, i.e. it minted V-Bucks on request (report 01 §C). The client only offers refunds
+          // from purchase history, which Nova keeps empty, and every shop offer is refundable:false.
+          console.warn(`[MCP] Refused RefundMtxPurchase from ${accountId}: no purchase history to refund against`);
+          return sendEpicError(reply, 400, 'errors.com.epicgames.fortnite.refund_not_allowed', 'Refunds are not available on Nova.');
 
-          response = {
-            profileRevision: (rvn > 0 ? rvn : 1) + 1,
-            profileId,
-            profileChangesBaseRevision: rvn > 0 ? rvn : 1,
-            profileChanges: [{
-              changeType: 'itemQuantityChanged',
-              itemId: refundMtxGuid,
-              quantity: newCurrencyAfterRefund.mtx_purchased + newCurrencyAfterRefund.mtx_earned,
-            }],
-            profileCommandRevision: (rvn > 0 ? rvn : 1) + 1,
-            serverTime: new Date().toISOString(),
-            responseVersion: 1,
-          };
-          console.log(`[MCP] Refund: ${accountId} refunded ${refundAmount} V-Bucks`);
-          break;
-        }
+        case 'GiftCatalogEntry':
+          // REFUSED rather than answered with an empty success: that made the client report the
+          // gift as sent while the recipient received nothing. The shop advertises gifting as off
+          // (giftInfo.bIsEnabled false), so this is only reachable by a hand-made request.
+          return sendEpicError(reply, 400, 'errors.com.epicgames.fortnite.gifting_disabled', 'Gifting is not available on Nova.');
 
         // Operations that just need an empty valid MCP response
         case 'MarkNewQuestNotificationSent':
@@ -234,7 +228,6 @@ export async function mcpRoutes(fastify: FastifyInstance): Promise<void> {
         case 'SetAffiliateName':
         case 'SetReceiveGiftsEnabled':
         case 'RemoveGiftBox':
-        case 'GiftCatalogEntry':
         case 'ClaimMfaEnabled':
         case 'CopyCosmeticLoadout':
         case 'DeleteCosmeticLoadout':
