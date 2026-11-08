@@ -47,48 +47,56 @@ if (!regPath || !fs.existsSync(regPath)) {
 
 const reg = JSON.parse(fs.readFileSync(regPath, 'utf8'));
 
-/** Which cosmetic ids the backend actually grants. Only those need an era, so only those are emitted. */
+/**
+ * Which cosmetic ids the backend actually grants: the generated 7.40 locker (tools/locker-740.mjs).
+ * Only those need an era, so only those are emitted.
+ */
 function novaGrantedIds() {
-  const src = fs.readFileSync(path.join(ROOT, 'Main backend', 'src', 'services', 'mcp', 'profiles', 'athena.ts'), 'utf8');
-  const lists = ['CHARACTERS', 'BACKPACKS', 'PICKAXES', 'GLIDERS', 'DANCES', 'WRAPS', 'LOADING_SCREENS', 'CONTRAILS', 'MUSIC_PACKS'];
+  const src = fs.readFileSync(path.join(ROOT, 'Main backend', 'src', 'version', 'locker-740.ts'), 'utf8');
   const out = [];
-  for (const name of lists) {
-    const i = src.indexOf(`const ${name} = [`);
-    if (i < 0) continue;
-    const j = src.indexOf('];', i);
-    for (const m of src.slice(i, j).matchAll(/'([^']+)'/g)) out.push(m[1]);
-  }
+  for (const m of src.matchAll(/"Athena[A-Za-z]+:([^"]+)"/g)) out.push(m[1]);
   return [...new Set(out)];
 }
 
 const granted = novaGrantedIds();
-if (granted.length < 100) {
+if (granted.length < 1000) {
   console.error(`[cosmetics-registry] REFUSING — only found ${granted.length} granted ids; the parser is probably broken`);
   process.exit(1);
 }
+
+// The corpus's keys do not always share the asset's capitalisation; the profile uses the asset's.
+const regByLower = new Map(Object.entries(reg).map(([k, v]) => [k.toLowerCase(), v]));
 
 const rows = [];
 let known = 0;
 let unknown = 0;
 let special = 0;
+let clamped = 0;
 
 for (const id of granted.sort()) {
-  const intro = reg[id]?.introduction;
+  const intro = (reg[id] || regByLower.get(id.toLowerCase()))?.introduction;
   if (!intro?.chapter) {
     // Not in the corpus at all. Common for very early or never-released ids, and NOT an error: the
     // filter treats an unknown era as "always available", which preserves current behaviour.
     unknown++;
     continue;
   }
-  const chapter = Number(intro.chapter);
-  const seasonRaw = String(intro.season);
-  const season = /^\d+$/.test(seasonRaw) ? Number(seasonRaw) : null;
+  let chapter = Number(intro.chapter);
+  let seasonRaw = String(intro.season);
+  let season = /^\d+$/.test(seasonRaw) ? Number(seasonRaw) : null;
+  // EVERY GRANTED ID IS AN ASSET IN THE 7.40 PAKS, so it existed by Chapter 1 Season 7 at the
+  // latest, whatever the corpus says. The corpus dates an item by its RELEASE, which can be later
+  // than the build that shipped its asset: Pickaxe_ID_114_BadassCowboyCowSkull is dated Season "X"
+  // and is in 7.40's paks. Without this the era filter would hide a real item from everyone.
+  if (season === null || chapter > 1 || (chapter === 1 && season > 7)) {
+    chapter = 1; season = 7; seasonRaw = '7'; clamped++;
+  }
   if (season === null) special++;
   known++;
   rows.push({ id, chapter, season, seasonRaw });
 }
 
-console.log(`[cosmetics-registry] ${granted.length} granted ids · ${known} with a known era · ${unknown} not in the corpus · ${special} special seasons`);
+console.log(`[cosmetics-registry] ${granted.length} granted ids · ${known} with a known era · ${unknown} not in the corpus · ${special} special seasons · ${clamped} clamped to C1S7 (in 7.40's paks)`);
 
 const body = rows
   .map((r) =>

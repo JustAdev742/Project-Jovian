@@ -469,7 +469,7 @@ export const FEATURES: readonly FeatureRecord[] = [
     timeline: [{
       atMajor: null, change: 'VERSION_SPECIFIC', confidence: 'CONFIRMED',
       evidence: 'The corpus ProfileVersions.md lists Athena migration names from fortnite_start through Chapter 4, so the value genuinely differs by era. BUT: scanned the 7.40 client for fortnite_start, season5_cumulative_adding_week_8and9_aug_18, fortnitemares_part4_fixup_oct_18 and style_adds_streetracers_fishguy_may_2019 - ALL FOUR ABSENT, with QueryProfile PRESENT as the control in the same run.',
-      detail: 'So the field is SERVER-OPAQUE to this client: it round-trips the string and has no code comparing it to any known name. Nova sends `nova_lawin_ch1s7`, which is not an Epic migration name and does not need to be.',
+      detail: 'So the field is SERVER-OPAQUE to this client: it round-trips the string and has no code comparing it to any known name. Nova sends `nova_740_paks_v1` (formerly `nova_lawin_ch1s7`), which is not an Epic migration name and does not need to be. Nova uses it for its OWN migrations: a stored profile with an older value is moved onto the generated 7.40 set once, on load (athena.ts migrateLocker).',
     }],
     implementation: 'services/mcp/profiles/athena.ts - buildSeedProfile',
     failureBehaviour: 'None observed or reachable on 7.40. A build that DID parse the field is unidentified; the assumption that `version` equals the newest applied migration is not documented anywhere.',

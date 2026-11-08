@@ -1,9 +1,13 @@
 /**
  * Era filtering of cosmetics.
  *
- * The defect this guards is specific and was found by measurement, not review: Nova granted the same
- * 335 cosmetics to every build, and one of them — EID_Conga — is a Chapter 1 Season 8 emote being
- * handed to 7.40, a Season 7 build with no assets for it.
+ * The defect this was written for: Nova granted one hand-written list to every build, and EID_Conga
+ * — a Chapter 1 Season 8 emote — was being handed to 7.40, a Season 7 build with no assets for it.
+ *
+ * The grant set is now generated from 7.40's own pak index (version/locker-740.ts), so NOTHING in it
+ * post-dates 7.40 and EID_Conga is not granted at all. What the filter still does is keep a build
+ * OLDER than 7.40 from being shown Season 7 items, so the canonical example is now Ice King
+ * (CID_288, the Season 7 battle pass's tier-100 skin).
  *
  * Run: npm test
  */
@@ -11,9 +15,19 @@ import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { COSMETIC_ERA, existsByEra } from './cosmetics';
 
+const S7 = 'CID_288_Athena_Commando_M_IceKing';
+/** How many granted items the corpus places in Season 7: what a Season 6 build must lose. */
+const S7_COUNT = [...COSMETIC_ERA.values()].filter((e) => e.chapter === 1 && e.season === 7).length;
+
 describe('cosmetic era data', () => {
-  test('knows the era of a useful share of what Nova grants', () => {
-    assert.ok(COSMETIC_ERA.size > 50, `only ${COSMETIC_ERA.size} ids have an era`);
+  test('knows the era of nearly everything Nova grants', () => {
+    assert.ok(COSMETIC_ERA.size > 1200, `only ${COSMETIC_ERA.size} ids have an era`);
+  });
+
+  test('nothing granted post-dates 7.40 — every id is an asset in its paks', () => {
+    for (const [id, era] of COSMETIC_ERA) {
+      assert.ok(era.season !== null && era.chapter === 1 && era.season <= 7, `${id}: C${era.chapter}S${era.season}`);
+    }
   });
 
   test('has no entry outside Chapters 1-7 or Seasons 1-12', () => {
@@ -27,16 +41,15 @@ describe('cosmetic era data', () => {
 });
 
 describe('existsByEra', () => {
-  // THE REGRESSION. Chapter 1 Season 8 emote, Chapter 1 Season 7 build.
-  test('does not give EID_Conga to a 7.40 client', () => {
-    assert.deepEqual(COSMETIC_ERA.get('EID_Conga'), { chapter: 1, season: 8 });
-    assert.equal(existsByEra('EID_Conga', 1, 7), false);
+  test('does not give a Season 7 skin to a Season 6 client', () => {
+    assert.deepEqual(COSMETIC_ERA.get(S7), { chapter: 1, season: 7 });
+    assert.equal(existsByEra(S7, 1, 6), false);
   });
 
-  test('does give EID_Conga to Season 8 and later', () => {
-    assert.equal(existsByEra('EID_Conga', 1, 8), true);
-    assert.equal(existsByEra('EID_Conga', 1, 9), true);
-    assert.equal(existsByEra('EID_Conga', 2, 1), true);
+  test('does give it to Season 7 and later', () => {
+    assert.equal(existsByEra(S7, 1, 7), true);
+    assert.equal(existsByEra(S7, 1, 9), true);
+    assert.equal(existsByEra(S7, 2, 1), true);
   });
 
   test('keeps a launch skin available in every later era', () => {
@@ -46,13 +59,13 @@ describe('existsByEra', () => {
     }
   });
 
-  test('compares chapter before season, so C2S1 beats C1S8', () => {
-    assert.equal(existsByEra('EID_Conga', 2, 1), true);   // later chapter, lower season number
+  test('compares chapter before season, so C2S1 beats C1S7', () => {
+    assert.equal(existsByEra(S7, 2, 1), true);   // later chapter, lower season number
   });
 
   test('treats an id it has never seen as always available', () => {
-    // Preserves the previous behaviour for the 238 granted ids the corpus does not cover. The
-    // filter's job is to remove what provably post-dates a build, not everything unvouched-for.
+    // Preserves the previous behaviour for the granted ids the corpus does not cover. The filter's
+    // job is to remove what provably post-dates a build, not everything unvouched-for.
     assert.equal(existsByEra('CID_NOT_IN_ANY_CORPUS', 1, 7), true);
     // The CosmeticLocker item's key must survive the filter or the locker itself disappears.
     assert.equal(existsByEra('sandbox_loadout', 1, 7), true);
@@ -111,34 +124,40 @@ const lockerFor = async (build: string): Promise<string[]> => {
 };
 
 describe('QueryProfile over HTTP serves an era-correct locker', () => {
-  test('a 7.40 client is not sent the Season 8 emote', async () => {
-    const items = await lockerFor('7.40');
-    assert.ok(!items.includes('AthenaDance:EID_Conga'), 'EID_Conga leaked into a Season 7 locker');
+  const ICE_KING = `AthenaCharacter:${S7}`;
+
+  test('a 6.31 client is not sent a Season 7 skin', async () => {
+    const items = await lockerFor('6.31');
+    assert.ok(!items.includes(ICE_KING), 'a Season 7 skin leaked into a Season 6 locker');
   });
 
-  test('an 8.30 client IS sent it — the filter removes, it does not just delete', async () => {
-    const items = await lockerFor('8.30');
-    assert.ok(items.includes('AthenaDance:EID_Conga'), 'EID_Conga missing from a Season 8 locker');
+  test('a 7.40 client IS sent it — the filter removes, it does not just delete', async () => {
+    assert.ok((await lockerFor('7.40')).includes(ICE_KING), 'Ice King missing from a Season 7 locker');
   });
 
   test('a Chapter 2 client is sent it too — chapter outranks season number', async () => {
-    const items = await lockerFor('11.31');
-    assert.ok(items.includes('AthenaDance:EID_Conga'));
+    assert.ok((await lockerFor('11.31')).includes(ICE_KING));
   });
 
   test('the locker item itself survives every era', async () => {
-    for (const build of ['7.40', '8.30', '11.31', '19.01']) {
+    for (const build of ['6.31', '7.40', '8.30', '11.31', '19.01']) {
       assert.ok((await lockerFor(build)).includes('sandbox_loadout'), `${build} lost its locker`);
     }
   });
 
-  test('7.40 loses ONLY what post-dates it, not a meaningful chunk of its locker', async () => {
-    // Guards the direction of the comparison. An inverted operator would empty the locker instead,
-    // and every "is X absent" assertion above would still pass.
+  test('7.40 loses NOTHING: its locker came from its own paks', async () => {
+    // Guards the direction of the comparison too. An inverted operator would empty the locker
+    // instead, and every "is X absent" assertion above would still pass.
     const s7 = await lockerFor('7.40');
     const s8 = await lockerFor('8.30');
-    assert.equal(s8.length - s7.length, 1, `expected exactly EID_Conga to differ, got ${s8.length - s7.length}`);
-    assert.ok(s7.length > 300, `7.40 locker collapsed to ${s7.length} items`);
+    assert.equal(s8.length, s7.length, `7.40 lost ${s8.length - s7.length} items to the era filter`);
+    assert.ok(s7.length > 1300, `7.40 locker collapsed to ${s7.length} items`);
+  });
+
+  test('6.31 loses exactly the Season 7 items, and nothing else', async () => {
+    const s6 = await lockerFor('6.31');
+    const s7 = await lockerFor('7.40');
+    assert.equal(s7.length - s6.length, S7_COUNT);
   });
 });
 
@@ -200,12 +219,12 @@ describe('an era that was GUESSED must not filter anything', () => {
   // request — were both served a Chapter 1 Season 7 locker as though that had been measured.
   //
   // Null-checking the fields is not enough. The confidence is the only honest signal.
-  test('a Release-Live build is not filtered as Chapter 1 Season 7', async () => {
-    const items = await lockerFor('Live');
-    assert.ok(
-      items.includes('AthenaDance:EID_Conga'),
-      'an unidentifiable build had its locker filtered on a fallback guess',
-    );
+  // The configured fallback is Season 7, which filters nothing from a pak-derived 7.40 locker, so
+  // "was it filtered" can no longer be seen from what is ABSENT. Count instead: an unidentified
+  // build must get the whole stored locker, exactly what an 8.30 client (which filters nothing) gets.
+  test('a Release-Live build is not filtered on a fallback guess', async () => {
+    const live = await lockerFor('Live');
+    assert.equal(live.length, (await lockerFor('8.30')).length, 'an unidentifiable build had its locker filtered');
   });
 
   test('a request with no version at all is not filtered either', async () => {
@@ -217,11 +236,12 @@ describe('an era that was GUESSED must not filter anything', () => {
     });
     assert.equal(res.statusCode, 200);
     const full = res.json().profileChanges.find((c: any) => c.changeType === 'fullProfileUpdate');
-    assert.ok(full.profile.items['AthenaDance:EID_Conga'], 'no-UA request was filtered on a guess');
+    assert.ok(full.profile.items[`AthenaCharacter:${S7}`], 'no-UA request was filtered on a guess');
+    assert.ok(Object.keys(full.profile.items).length > 1300, 'no-UA request got a filtered locker');
   });
 
   test('but a build it CAN identify is still filtered', () => {
     // The guard must not have been bought by disabling the feature.
-    assert.equal(existsByEra('EID_Conga', 1, 7), false);
+    assert.equal(existsByEra(S7, 1, 6), false);
   });
 });

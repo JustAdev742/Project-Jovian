@@ -2,173 +2,142 @@ import { Config } from '../../../config';
 import { getAthenaProfileJson, saveAthenaProfileJson } from '../../../database';
 import { existsByEra } from '../../../version/cosmetics';
 
-/** All Chapter 1 Season 7/8 cosmetic IDs */
-const CHARACTERS = [
-  'CID_001_Athena_Commando_F_Default','CID_002_Athena_Commando_F_Default','CID_003_Athena_Commando_F_Default',
-  'CID_004_Athena_Commando_F_Default','CID_005_Athena_Commando_M_Default','CID_006_Athena_Commando_M_Default',
-  'CID_007_Athena_Commando_M_Default','CID_008_Athena_Commando_M_Default',
-  'CID_009_Athena_Commando_M','CID_010_Athena_Commando_M','CID_011_Athena_Commando_M',
-  'CID_012_Athena_Commando_M','CID_013_Athena_Commando_F','CID_014_Athena_Commando_F',
-  'CID_015_Athena_Commando_F','CID_016_Athena_Commando_F','CID_017_Athena_Commando_M',
-  'CID_018_Athena_Commando_M','CID_019_Athena_Commando_M','CID_020_Athena_Commando_M',
-  'CID_021_Athena_Commando_F','CID_022_Athena_Commando_F','CID_023_Athena_Commando_F',
-  'CID_024_Athena_Commando_Rambo','CID_025_Athena_Commando_Rambo_F',
-  'CID_028_Athena_Commando_F','CID_029_Athena_Commando_F_Halloween','CID_030_Athena_Commando_M_Halloween',
-  'CID_031_Athena_Commando_M_Halloween','CID_032_Athena_Commando_M_Medieval',
-  'CID_033_Athena_Commando_F_Medieval','CID_034_Athena_Commando_F_Medieval',
-  'CID_035_Athena_Commando_M_Medieval','CID_036_Athena_Commando_M_Holiday',
-  'CID_037_Athena_Commando_F_Holiday','CID_038_Athena_Commando_M_Holiday',
-  'CID_039_Athena_Commando_F_Disco','CID_040_Athena_Commando_M_Disco',
-  'CID_041_Athena_Commando_F_District','CID_042_Athena_Commando_M_District',
-  'CID_043_Athena_Commando_F_Teddy','CID_044_Athena_Commando_F_SciPop',
-  'CID_045_Athena_Commando_M_HolidayElf','CID_046_Athena_Commando_F_HolidaySgt',
-  'CID_047_Athena_Commando_F_HolidayGingerbread','CID_048_Athena_Commando_F_HolidayNutcracker',
-  'CID_050_Athena_Commando_M_HolidayGingerbread','CID_051_Athena_Commando_M_HolidayNutcracker',
-  'CID_052_Athena_Commando_F_PSBlue','CID_053_Athena_Commando_M_SkullTrooper',
-  'CID_054_Athena_Commando_M_Easteregg','CID_055_Athena_Commando_F_Easteregg',
-  'CID_056_Athena_Commando_F_Valentines','CID_057_Athena_Commando_M_Valentines',
-  'CID_058_Athena_Commando_M_StreetRacer','CID_059_Athena_Commando_F_StreetRacer',
-  'CID_060_Athena_Commando_M_StreetRacerHoliday','CID_061_Athena_Commando_F_StreetRacerHoliday',
-  'CID_062_Athena_Commando_M_SuperHero','CID_063_Athena_Commando_F_SuperHero',
-  'CID_064_Athena_Commando_M_Moose','CID_065_Athena_Commando_F_SnowBunny',
-  'CID_066_Athena_Commando_F_SnowBunny2','CID_067_Athena_Commando_F_Skier',
-  'CID_068_Athena_Commando_M_Skier','CID_069_Athena_Commando_F_PinkBear',
-  'CID_070_Athena_Commando_M_Cupid','CID_071_Athena_Commando_M_Wukong',
-  'CID_072_Athena_Commando_M_Scout','CID_073_Athena_Commando_F_Scuba',
-  'CID_074_Athena_Commando_M_Scuba','CID_075_Athena_Commando_F_StPatty',
-  'CID_076_Athena_Commando_F_Sup','CID_077_Athena_Commando_M_Sup',
-  'CID_078_Athena_Commando_M_Space','CID_079_Athena_Commando_F_Space',
-  'CID_080_Athena_Commando_M_Space2','CID_081_Athena_Commando_F_Space2',
-  'CID_082_Athena_Commando_M_Vampire','CID_083_Athena_Commando_F_Tactical',
-  'CID_084_Athena_Commando_M_Assassin','CID_085_Athena_Commando_M_Biker',
-  'CID_086_Athena_Commando_F_Biker','CID_087_Athena_Commando_F_RockerPunk',
-  'CID_088_Athena_Commando_M_RockerPunk','CID_089_Athena_Commando_M_Jetpack',
-  'CID_090_Athena_Commando_M_Tactical','CID_091_Athena_Commando_M_RedRobot',
-  'CID_092_Athena_Commando_M_Rogue','CID_093_Athena_Commando_F_Rogue',
-  'CID_094_Athena_Commando_F_Villain','CID_095_Athena_Commando_M_Founder',
-  'CID_096_Athena_Commando_F_Founder','CID_097_Athena_Commando_F_RockerPunk2',
-  'CID_098_Athena_Commando_F_StPatty2','CID_099_Athena_Commando_F_Scathach',
-  'CID_100_Athena_Commando_M_CuChuworker','CID_101_Athena_Commando_M_Stealth',
-  'CID_102_Athena_Commando_M_Raven','CID_103_Athena_Commando_M_Bunny',
-  'CID_104_Athena_Commando_F_Bunny','CID_105_Athena_Commando_F_SpyGirl',
-  'CID_106_Athena_Commando_F_Taxi','CID_107_Athena_Commando_F_Pirate',
-  'CID_108_Athena_Commando_M_Pirate','CID_109_Athena_Commando_F_SkullValkyrie',
-  'CID_110_Athena_Commando_F_SkullBride','CID_113_Athena_Commando_M_BlueAce',
-  'CID_114_Athena_Commando_F_TacticalWoodland','CID_116_Athena_Commando_M_CarbideBlack',
-  'CID_175_Athena_Commando_M_Celestial','CID_174_Athena_Commando_F_CarbideWhite',
-  'CID_183_Athena_Commando_M_ModernMilitary','CID_184_Athena_Commando_M_DarkViking',
-  'CID_185_Athena_Commando_F_DarkViking','CID_200_Athena_Commando_M_DurrburgerWorker',
-  'CID_207_Athena_Commando_M_BuffCat','CID_210_Athena_Commando_F_StreetFashionEclipse',
-  'CID_212_Athena_Commando_F_SharpDresser','CID_214_Athena_Commando_F_Jumpshot',
-  'CID_215_Athena_Commando_M_TomatoHead','CID_237_Athena_Commando_F_Cowgirl',
-  'CID_238_Athena_Commando_F_Graffiti','CID_239_Athena_Commando_M_Graffiti',
-  'CID_242_Athena_Commando_F_Bullseye','CID_243_Athena_Commando_M_StreetDemon',
-  'CID_244_Athena_Commando_F_ShiNobi','CID_245_Athena_Commando_M_ShiNobi',
-  'CID_249_Athena_Commando_F_IceMaiden','CID_250_Athena_Commando_M_IceKing',
-  'CID_251_Athena_Commando_M_Snowfoot','CID_252_Athena_Commando_F_SnowGlobe',
-  'CID_253_Athena_Commando_M_MalletBat','CID_254_Athena_Commando_F_MaskedMaiden',
-  'CID_255_Athena_Commando_F_OnesieJonesy','CID_256_Athena_Commando_M_PowderShaker',
-  'CID_260_Athena_Commando_F_StreetOps','CID_261_Athena_Commando_M_StreetOps',
-  'CID_262_Athena_Commando_F_SamuraiRed','CID_263_Athena_Commando_F_MaskedFury',
-  'CID_273_Athena_Commando_F_Flora','CID_274_Athena_Commando_F_PirateFemale',
-  'CID_275_Athena_Commando_M_Pirate02','CID_276_Athena_Commando_M_BlackWidow',
-  'CID_277_Athena_Commando_M_PirateProgressive','CID_278_Athena_Commando_M_PirateClown',
-  'CID_279_Athena_Commando_F_PirateDark','CID_280_Athena_Commando_M_StrawBoss',
-  'CID_281_Athena_Commando_F_StrawBoss','CID_282_Athena_Commando_M_Inferno',
-  'CID_283_Athena_Commando_F_DinoBoneGirl','CID_284_Athena_Commando_M_DinoBoneGuy',
-  'CID_285_Athena_Commando_F_StreetFashionRed','CID_286_Athena_Commando_M_RobotBoy',
+import { LOCKER_740 } from '../../../version/locker-740';
+
+/**
+ * THE OWNED SET: every cosmetic 7.40 has an asset for, generated from the build's own pak index
+ * (version/locker-740.ts; regenerate with tools/locker-740.mjs).
+ *
+ * It replaced a hand-written list of 335 ids, 237 of which do not exist in 7.40 (research report 01
+ * §B, CONFIRMED by a pak-index diff): invented names such as CID_053_…_SkullTrooper (Skull Trooper
+ * is CID_030), wrap / loading-screen / contrail / music tabs holding nothing real, and a default
+ * pickaxe and glider (Pickaxe_ID_001_Default, Glider_ID_001_Default) that are not assets either —
+ * so every new account started with a phantom pickaxe and glider equipped. Meanwhile 1,121 real
+ * 7.40 cosmetics were never granted.
+ */
+const OWNED: readonly string[] = LOCKER_740;
+const OWNED_BY_LOWER = new Map(OWNED.map((t) => [t.toLowerCase(), t]));
+
+/** The real 7.40 defaults (`Athena/Items/Cosmetics/Pickaxes/DefaultPickaxe`, `…/Gliders/DefaultGlider`). */
+const DEFAULT_CHARACTER = 'AthenaCharacter:CID_001_Athena_Commando_F_Default';
+const DEFAULT_PICKAXE = 'AthenaPickaxe:DefaultPickaxe';
+const DEFAULT_GLIDER = 'AthenaGlider:DefaultGlider';
+
+/**
+ * Stored profiles older than this are migrated once on load (see migrateLocker). Bump it whenever
+ * the owned set changes in a way existing accounts must pick up.
+ */
+const PROFILE_VERSION = 'nova_740_paks_v1';
+
+/** Item types that are locker cosmetics. Anything else in the blob (the CosmeticLocker item, and
+ *  later quests) is never touched by the migration. */
+const COSMETIC_TYPES = new Set([
+  'AthenaCharacter', 'AthenaBackpack', 'AthenaPickaxe', 'AthenaGlider', 'AthenaDance', 'AthenaItemWrap',
+  'AthenaLoadingScreen', 'AthenaSkyDiveContrail', 'AthenaMusicPack', 'AthenaPetCarrier', 'AthenaPet',
+  'AthenaSpray', 'AthenaEmoji', 'AthenaToy',
+]);
+
+function ownedItem(templateId: string, seen: boolean): any {
+  return {
+    templateId,
+    attributes: { favorite: false, item_seen: seen, level: 1, max_level_bonus: 0, rnd_sel_cnt: 0, variants: [], xp: 0 },
+    quantity: 1,
+  };
+}
+
+/**
+ * Equipped-slot rules shared by the migration: the stat, the locker slot it mirrors, how many
+ * entries it holds, and what an invalid entry falls back to. Character, pickaxe and glider can never
+ * be empty on 7.40; the rest can.
+ */
+const EQUIP_SLOTS: { stat: string; slot: string; length: number; fallback: string }[] = [
+  { stat: 'favorite_character', slot: 'Character', length: 1, fallback: DEFAULT_CHARACTER },
+  { stat: 'favorite_backpack', slot: 'Backpack', length: 1, fallback: '' },
+  { stat: 'favorite_pickaxe', slot: 'Pickaxe', length: 1, fallback: DEFAULT_PICKAXE },
+  { stat: 'favorite_glider', slot: 'Glider', length: 1, fallback: DEFAULT_GLIDER },
+  { stat: 'favorite_skydivecontrail', slot: 'SkyDiveContrail', length: 1, fallback: '' },
+  { stat: 'favorite_loadingscreen', slot: 'LoadingScreen', length: 1, fallback: '' },
+  { stat: 'favorite_musicpack', slot: 'MusicPack', length: 1, fallback: '' },
+  { stat: 'favorite_dance', slot: 'Dance', length: 6, fallback: '' },
+  { stat: 'favorite_itemwraps', slot: 'ItemWrap', length: 7, fallback: '' },
 ];
 
-const BACKPACKS = [
-  'BID_001_BlueSquire','BID_002_RoyaleKnight','BID_003_RedKnight','BID_004_Raptor',
-  'BID_005_RustLord','BID_006_DarkVoyager','BID_007_HolidayElf','BID_008_NutCracker',
-  'BID_010_GingerbreadM','BID_011_ValenFemale','BID_012_ValenMale','BID_013_CuddleTeamLeader',
-  'BID_014_Raven','BID_015_DarkViking','BID_016_BattleHound','BID_017_Wukong',
-  'BID_019_SpaceFemale','BID_020_SpaceMale','BID_021_Carbide','BID_022_Omega',
-  'BID_023_Visitor','BID_024_Drift','BID_025_Ragnarok','BID_026_Calamity',
-  'BID_027_DireMale','BID_028_IceKing','BID_029_Zenith','BID_030_Lynx',
-  'BID_031_Onesie','BID_032_PowderShaker','BID_033_Snowfoot','BID_034_Prisoner',
-  'BID_038_Blackheart','BID_039_HybridCat','BID_040_Luxe','BID_041_SidewayLarry',
-  'BID_042_BananaDude','BID_043_Master','BID_044_BuccaneerFemale',
-];
+/**
+ * Bring a stored profile onto the real 7.40 set, once. Returns what changed, or null if the profile
+ * is already current.
+ *
+ *   - Every 7.40 cosmetic the account does not own is added (seen, so 1,000+ "new" flashes don't
+ *     appear at once).
+ *   - Cosmetic items 7.40 has no asset for are dropped: they can only ever be blank tiles, and the
+ *     account owns the real set anyway. An item that IS real keeps its key, attributes, favourite
+ *     and styles, even where its capitalisation differs from the asset's.
+ *   - Anything equipped that was dropped falls back to the slot's default, in both the favorite_*
+ *     stats and the locker item, so the client is never handed an equipped item it does not own.
+ *     Random selections are kept.
+ */
+export function migrateLocker(profile: any): { added: number; dropped: number; remapped: string[] } | null {
+  if (profile?.version === PROFILE_VERSION) return null;
+  const items: Record<string, any> = profile.items || (profile.items = {});
+  const present = new Set<string>();
+  let added = 0;
+  let dropped = 0;
+  for (const key of Object.keys(items)) {
+    if (!COSMETIC_TYPES.has(key.split(':')[0])) continue;
+    if (OWNED_BY_LOWER.has(key.toLowerCase())) { present.add(key.toLowerCase()); continue; }
+    delete items[key];
+    dropped++;
+  }
+  for (const t of OWNED) {
+    if (present.has(t.toLowerCase())) continue;
+    items[t] = ownedItem(t, true);
+    added++;
+  }
 
-const PICKAXES = [
-  'Pickaxe_ID_001_Default','Pickaxe_ID_002_Sawtooth','Pickaxe_ID_003_SickleBlade',
-  'Pickaxe_ID_004_Flamingo','Pickaxe_ID_005_HolidayCandyCane','Pickaxe_ID_006_Spiky',
-  'Pickaxe_ID_007_Scorcher','Pickaxe_ID_008_Glow','Pickaxe_ID_009_DrumMajor',
-  'Pickaxe_ID_010_EyeofStorm','Pickaxe_ID_011_District','Pickaxe_ID_012_Brite',
-  'Pickaxe_ID_013_Teslacoil','Pickaxe_ID_014_Scythe','Pickaxe_ID_015_HolidayGift',
-  'Pickaxe_ID_016_Squash','Pickaxe_ID_017_Shark','Pickaxe_ID_018_Disco',
-  'Pickaxe_ID_019_Heart','Pickaxe_ID_020_Keg','Pickaxe_ID_021_Megalodon',
-  'Pickaxe_ID_022_Wukong','Pickaxe_ID_023_Space','Pickaxe_ID_024_Plunger',
-  'Pickaxe_ID_025_Dragon','Pickaxe_ID_026_Biker','Pickaxe_ID_027_Viking',
-  'Pickaxe_ID_028_DarkViking','Pickaxe_ID_029_IceKing','Pickaxe_ID_030_Lynx',
-  'Pickaxe_ID_031_Prisoner','Pickaxe_ID_032_PirateHook','Pickaxe_ID_033_Inferno',
-  'Pickaxe_ID_034_BananaDude','Pickaxe_ID_035_PirateFem',
-];
+  const ownedKeys = new Set(Object.keys(items).map((k) => k.toLowerCase()));
+  const valid = (v: unknown) => typeof v === 'string' && (v === '' || /random/i.test(v) || ownedKeys.has(v.toLowerCase()));
+  const remapped: string[] = [];
+  const attrs = profile.stats?.attributes || {};
+  const lockerKey = attrs.loadouts?.[attrs.active_loadout_index ?? 0];
+  const slots = items[lockerKey]?.attributes?.locker_slots_data?.slots || {};
+  for (const { stat, slot, length, fallback } of EQUIP_SLOTS) {
+    if (length === 1) {
+      if (!valid(attrs[stat]) || (fallback && !attrs[stat])) { remapped.push(`${stat}:${attrs[stat]}`); attrs[stat] = fallback; }
+    } else {
+      const arr: any[] = Array.isArray(attrs[stat]) ? attrs[stat] : [];
+      for (let i = 0; i < length; i++) {
+        if (!valid(arr[i] ?? '')) { remapped.push(`${stat}[${i}]:${arr[i]}`); arr[i] = fallback; }
+        else if (arr[i] === undefined) arr[i] = '';
+      }
+      attrs[stat] = arr.slice(0, length);
+    }
+    const s = slots[slot];
+    if (s && Array.isArray(s.items)) {
+      s.items = s.items.map((v: any) => (valid(v ?? '') ? v : fallback));
+      if (length === 1 && fallback && !s.items[0]) s.items = [fallback];
+    }
+  }
 
-const GLIDERS = [
-  'Glider_ID_001_Default','Glider_ID_002_MedievalDark','Glider_ID_003_Holiday','Glider_ID_004_Disco',
-  'Glider_ID_005_DistrictBlue','Glider_ID_006_Teddy','Glider_ID_007_SciPop','Glider_ID_008_Valentine',
-  'Glider_ID_009_StreetRacer','Glider_ID_010_StPatty','Glider_ID_011_Space','Glider_ID_012_Tactical',
-  'Glider_ID_013_Rogue','Glider_ID_014_Villain','Glider_ID_015_Founder','Glider_ID_016_Biker',
-  'Glider_ID_017_RockerPunk','Glider_ID_018_Wukong','Glider_ID_019_Dragon','Glider_ID_020_Viking',
-  'Glider_ID_021_DarkViking','Glider_ID_022_IceKing','Glider_ID_023_Snowfoot',
-  'Glider_ID_024_Pirate','Glider_ID_025_BananaDude','Glider_ID_026_Inferno',
-];
+  profile.version = PROFILE_VERSION;
+  return { added, dropped, remapped };
+}
 
-const DANCES = [
-  'EID_DanceMovesDefault','EID_Floss','EID_TakeTheL','EID_RideThePony','EID_Dab',
-  'EID_Electroshuffle','EID_Wiggle','EID_InfiniDab','EID_Hype','EID_Flapper',
-  'EID_BestMates','EID_Robot','EID_Worm','EID_Wave','EID_RaiseDonger',
-  'EID_FreshFunky','EID_BreakDance','EID_Disco','EID_Thriller','EID_OrangeJustice',
-  'EID_GrittyGroove','EID_Scenario','EID_Conga','EID_TrueHeart','EID_LivingLarge',
-  'EID_Sparkler','EID_ChickenWing','EID_Eagle','EID_RegalWave','EID_Twist',
-  'EID_PopLock','EID_Intensity','EID_Zany','EID_GroovyMoves','EID_PureSalt',
-  'EID_SlowClap','EID_WaveSad','EID_LaughItUp','EID_Facepalm','EID_GolfClap',
-  'EID_PointIt','EID_Confused','EID_Salute','EID_HeelClick','EID_Accolades',
-];
-
-const WRAPS = [
-  'Wrap_001_Default','Wrap_002_Flames','Wrap_003_Arctic','Wrap_004_Dino',
-  'Wrap_005_Pirate','Wrap_006_Dark','Wrap_007_Red','Wrap_008_Magma',
-  'Wrap_009_Galaxy','Wrap_010_BananaDude','Wrap_011_Lava','Wrap_012_DiscoPurple',
-];
-
-const LOADING_SCREENS = [
-  'LSID_001_Default','LSID_002_S3','LSID_003_S4','LSID_004_S5',
-  'LSID_005_S6','LSID_006_S7','LSID_007_S8','LSID_008_Pirate',
-];
-
-const CONTRAILS = [
-  'Trails_ID_001_Default','Trails_ID_002_Hearts','Trails_ID_003_TP',
-  'Trails_ID_004_Flames','Trails_ID_005_Ice','Trails_ID_006_Stars',
-  'Trails_ID_007_Lightning','Trails_ID_008_Pirate',
-];
-
-const MUSIC_PACKS = [
-  'MusicPack_001_Default','MusicPack_002_S3','MusicPack_003_S4','MusicPack_004_S5',
-  'MusicPack_005_S6','MusicPack_006_S7','MusicPack_007_S8','MusicPack_008_FestiveStar',
-];
-
-/** Template ID prefixes for each cosmetic type */
-const TEMPLATE_MAP: Record<string, string> = {
-  CID: 'AthenaCharacter',
-  BID: 'AthenaBackpack',
-  Pickaxe: 'AthenaPickaxe',
-  Glider: 'AthenaGlider',
-  EID: 'AthenaDance',
-  Wrap: 'AthenaItemWrap',
-  LSID: 'AthenaLoadingScreen',
-  Trails: 'AthenaSkyDiveContrail',
-  MusicPack: 'AthenaMusicPack',
+/** The type each gameserver slot draws from when the player picked Random. */
+const RANDOM_POOL: Record<string, string> = {
+  character: 'AthenaCharacter', backpack: 'AthenaBackpack', pickaxe: 'AthenaPickaxe',
+  glider: 'AthenaGlider', contrail: 'AthenaSkyDiveContrail',
 };
 
-function getTemplatePrefix(id: string): string {
-  for (const [prefix, template] of Object.entries(TEMPLATE_MAP)) {
-    if (id.startsWith(prefix)) return template;
-  }
-  return 'AthenaCharacter';
+/**
+ * What the gameserver should actually put on the pawn for one equipped slot. A Random selection is
+ * resolved here to a real owned item of that type; it used to come back as '' (report 01 §B), so
+ * "Random" meant the default skin in every match.
+ */
+function resolveForMatch(profile: any, value: string, slot: keyof typeof RANDOM_POOL): string {
+  if (!value) return '';
+  if (!/random/i.test(value)) return bareId(value);
+  const type = RANDOM_POOL[slot];
+  const pool = Object.keys(profile.items || {}).filter((k) => k.startsWith(`${type}:`) && !/random/i.test(k));
+  return pool.length ? bareId(pool[Math.floor(Math.random() * pool.length)]) : '';
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -183,15 +152,29 @@ function getTemplatePrefix(id: string): string {
 /** Bare cosmetic id from a templateId ("AthenaCharacter:CID_035_x" -> "CID_035_x"). */
 function bareId(templateOrId: string): string {
   if (!templateOrId) return '';
-  if (/random/i.test(templateOrId)) return '';
   return templateOrId.includes(':') ? templateOrId.split(':')[1] : templateOrId;
 }
 
-/** Load the account's athena profile, seeding it from the template on first access. */
+/** Load the account's athena profile, seeding it on first access and migrating it once if stale. */
 function loadProfile(accountId: string): any {
   const json = getAthenaProfileJson(accountId);
   if (json) {
-    try { return JSON.parse(json); } catch { /* corrupt — reseed below */ }
+    let profile: any = null;
+    try { profile = JSON.parse(json); } catch { /* corrupt — reseed below */ }
+    if (profile) {
+      const m = migrateLocker(profile);
+      if (m) {
+        // A full resync is what the client needs after this; bumping rvn makes its next
+        // QueryProfile mismatch and get a fullProfileUpdate.
+        profile.rvn = (profile.rvn || 0) + 1;
+        profile.commandRevision = (profile.commandRevision || 0) + 1;
+        profile.updated = new Date().toISOString();
+        persist(accountId, profile);
+        console.log(`[Locker] ${accountId} moved to the real 7.40 set: +${m.added} items, -${m.dropped} that 7.40 has no asset for` +
+          (m.remapped.length ? `; unequipped ${m.remapped.join(', ')}` : ''));
+      }
+      return profile;
+    }
   }
   const seed = buildSeedProfile(accountId);
   saveAthenaProfileJson(accountId, JSON.stringify(seed));
@@ -204,22 +187,25 @@ function persist(accountId: string, profile: any): void {
 }
 
 export function getEquippedCharacterId(accountId: string): string {
-  return bareId(loadProfile(accountId).stats?.attributes?.favorite_character || '');
+  const profile = loadProfile(accountId);
+  return resolveForMatch(profile, profile.stats?.attributes?.favorite_character || '', 'character');
 }
 
 /**
  * Every equipped cosmetic the gameserver can apply, as bare ids, read straight out of the stored
  * profile's favorite_* stats. The gameserver can't load a player's AthenaProfile itself, so this is
- * how it learns the FULL loadout. Emote/wrap/loadingscreen/musicpack are omitted — not shown on the pawn.
+ * how it learns the FULL loadout. Emote/wrap/loadingscreen/musicpack are omitted — not shown on the
+ * pawn. Random selections come back as a real owned item, picked per call.
  */
 export function getEquippedCosmetics(accountId: string): Record<string, string> {
-  const a = loadProfile(accountId).stats?.attributes || {};
+  const profile = loadProfile(accountId);
+  const a = profile.stats?.attributes || {};
   return {
-    character: bareId(a.favorite_character || ''),
-    backpack: bareId(a.favorite_backpack || ''),
-    pickaxe: bareId(a.favorite_pickaxe || ''),
-    glider: bareId(a.favorite_glider || ''),
-    contrail: bareId(a.favorite_skydivecontrail || ''),
+    character: resolveForMatch(profile, a.favorite_character || '', 'character'),
+    backpack: resolveForMatch(profile, a.favorite_backpack || '', 'backpack'),
+    pickaxe: resolveForMatch(profile, a.favorite_pickaxe || '', 'pickaxe'),
+    glider: resolveForMatch(profile, a.favorite_glider || '', 'glider'),
+    contrail: resolveForMatch(profile, a.favorite_skydivecontrail || '', 'contrail'),
   };
 }
 
@@ -236,15 +222,7 @@ function buildPastSeasons(): any[] {
   return seasons;
 }
 
-const ALL_COSMETICS = [
-  ...CHARACTERS, ...BACKPACKS, ...PICKAXES, ...GLIDERS,
-  ...DANCES, ...WRAPS, ...LOADING_SCREENS, ...CONTRAILS, ...MUSIC_PACKS,
-];
-
 const LOCKER_ID = 'sandbox_loadout';                     // the CosmeticLocker item's key
-const DEFAULT_CHARACTER = `AthenaCharacter:${CHARACTERS[0]}`;
-const DEFAULT_PICKAXE = `AthenaPickaxe:${PICKAXES[0]}`;
-const DEFAULT_GLIDER = `AthenaGlider:${GLIDERS[0]}`;
 
 /**
  * Build the initial athena blob (LawinServer template shape): every cosmetic owned and keyed by its
@@ -254,14 +232,7 @@ const DEFAULT_GLIDER = `AthenaGlider:${GLIDERS[0]}`;
 export function buildSeedProfile(accountId: string): any {
   const now = new Date().toISOString();
   const items: Record<string, any> = {};
-  for (const id of ALL_COSMETICS) {
-    const templateId = `${getTemplatePrefix(id)}:${id}`;
-    items[templateId] = {
-      templateId,
-      attributes: { favorite: false, item_seen: true, level: 1, max_level_bonus: 0, rnd_sel_cnt: 0, variants: [], xp: 0 },
-      quantity: 1,
-    };
-  }
+  for (const templateId of OWNED) items[templateId] = ownedItem(templateId, true);
   // The CosmeticLocker item — SetCosmeticLockerSlot/EquipBattleRoyaleCustomization write locker_slots_data here.
   items[LOCKER_ID] = {
     templateId: 'CosmeticLocker:cosmeticlocker_athena',
@@ -293,7 +264,7 @@ export function buildSeedProfile(accountId: string): any {
     _id: accountId,
     accountId,
     profileId: 'athena',
-    version: 'nova_lawin_ch1s7',
+    version: PROFILE_VERSION,
     created: now,
     updated: now,
     rvn: 1,
@@ -408,10 +379,11 @@ export interface ProfileEra {
 /**
  * Hide cosmetics that did not exist yet in the build doing the asking.
  *
- * WHY. The seed grants one fixed list to every account (ALL_COSMETICS), written for Chapter 1
- * Season 7/8. An item introduced AFTER the client-s build has no assets in that build, so the
- * client draws it as a blank locker tile. Measured, not theorised: EID_Conga is a Chapter 1
- * Season 8 emote and 7.40 is a Season 7 build. See version/cosmetics.ts for the era data.
+ * WHY. The seed grants one fixed set to every account: 7.40's own (version/locker-740.ts). An
+ * item introduced AFTER the client's build has no assets in that build, so the client draws it as a
+ * blank locker tile. For 7.40 and later nothing is removed; a Season 6 build loses the Season 7
+ * items. (Originally measured with EID_Conga, a Season 8 emote the old hand-written list handed to
+ * 7.40.) See version/cosmetics.ts for the era data.
  *
  * Filtering happens HERE, on read, rather than in buildSeedProfile, for two reasons:
  *   - the stored profile stays complete, so nothing is destroyed and no migration is needed;
