@@ -3,6 +3,7 @@ import { getAthenaProfileJson, saveAthenaProfileJson } from '../../../database';
 import { existsByEra } from '../../../version/cosmetics';
 
 import { LOCKER_740 } from '../../../version/locker-740';
+import { BASE_VERSION, compactProfile, defaultItem, hydrateProfile } from './compact';
 
 /**
  * THE OWNED SET: every cosmetic 7.40 has an asset for, generated from the build's own pak index
@@ -27,7 +28,7 @@ const DEFAULT_GLIDER = 'AthenaGlider:DefaultGlider';
  * Stored profiles older than this are migrated once on load (see migrateLocker). Bump it whenever
  * the owned set changes in a way existing accounts must pick up.
  */
-const PROFILE_VERSION = 'nova_740_paks_v1';
+const PROFILE_VERSION = BASE_VERSION;
 
 /** Item types that are locker cosmetics. Anything else in the blob (the CosmeticLocker item, and
  *  later quests) is never touched by the migration. */
@@ -38,11 +39,9 @@ const COSMETIC_TYPES = new Set([
 ]);
 
 function ownedItem(templateId: string, seen: boolean): any {
-  return {
-    templateId,
-    attributes: { favorite: false, item_seen: seen, level: 1, max_level_bonus: 0, rnd_sel_cnt: 0, variants: [], xp: 0 },
-    quantity: 1,
-  };
+  const item = defaultItem(templateId);
+  item.attributes.item_seen = seen;
+  return item;
 }
 
 /**
@@ -160,7 +159,7 @@ function loadProfile(accountId: string): any {
   const json = getAthenaProfileJson(accountId);
   if (json) {
     let profile: any = null;
-    try { profile = JSON.parse(json); } catch { /* corrupt — reseed below */ }
+    try { profile = hydrateProfile(JSON.parse(json)); } catch { /* corrupt — reseed below */ }
     if (profile) {
       const m = migrateLocker(profile);
       if (m) {
@@ -177,13 +176,20 @@ function loadProfile(accountId: string): any {
     }
   }
   const seed = buildSeedProfile(accountId);
-  saveAthenaProfileJson(accountId, JSON.stringify(seed));
+  persist(accountId, seed);
   return seed;
 }
 
 /** Persist the whole profile blob (debounced atomic write in the DB layer). */
 function persist(accountId: string, profile: any): void {
-  saveAthenaProfileJson(accountId, JSON.stringify(profile));
+  // Only what differs from the shared 7.40 set: a few KB per account instead of ~303 KB (compact.ts).
+  saveAthenaProfileJson(accountId, JSON.stringify(compactProfile(profile)));
+}
+
+/** The level the launcher shows, without building or sending a whole profile. */
+export function getAthenaLevel(accountId: string): number {
+  const a = loadProfile(accountId).stats?.attributes || {};
+  return Number(a.level) || Number(a.accountLevel) || 0;
 }
 
 export function getEquippedCharacterId(accountId: string): string {

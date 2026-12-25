@@ -6,6 +6,7 @@ import { getDiagnostics, getDiagnosticsSummary, clearDiagnostics, type Diagnosti
 import { getNews } from './news';
 import { getLeaderboard, getAccount, getAccountIdByDisplayName } from '../../database';
 import { getEquippedCharacterId, getEquippedCosmetics } from '../mcp/profiles/athena';
+import { EDGE_BASE } from '../mcp/profiles/compact';
 import { noteServerOutput } from '../matchmaking/hostRunner';
 import { Config } from '../../config';
 import { adminOk, refuseOnPublicBackend } from './diagnostics.routes';
@@ -154,6 +155,9 @@ export async function novaRoutes(fastify: FastifyInstance): Promise<void> {
   });
 
   // Server info card for the launcher.
+  /** The locker every account shares. nova-proxy downloads it once and rebuilds full profiles locally. */
+  fastify.get('/nova/api/edge/base', async (_request, reply) => reply.send(EDGE_BASE));
+
   fastify.get('/nova/api/info', async (_request, reply) => {
     return reply.send({
       name: 'Project Nova',

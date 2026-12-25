@@ -4,6 +4,8 @@ import path from 'path';
 import crypto from 'crypto';
 import { Config } from '../../config';
 import { requireAuth } from '../../middleware/auth.middleware';
+import { getClientFile, saveClientFile } from '../../database';
+import { durable } from '../../durable';
 
 // Per-account ClientSettings persistence (keybinds, video/audio options, HUD layout). The client
 // PUTs ClientSettings.Sav whenever the player changes a setting and GETs it back on login. If we
@@ -38,6 +40,19 @@ function clientSettingsFile(accountId: string, season: number): string | null {
   const dir = safeAccountDir(accountId);
   if (!dir) return null;
   return path.join(dir, `ClientSettings-${season}.Sav`);
+}
+
+/** The player's saved settings, wherever this server keeps them. */
+async function readClientSettings(accountId: string, season: number): Promise<{ content: Buffer; uploaded: Date } | null> {
+  const copy = durable();
+  if (copy) {
+    if (!safeAccountDir(accountId)) return null;
+    if (!getClientFile(accountId, season)) await copy.fetchRow('client_files', [accountId, season]);
+    const f = getClientFile(accountId, season);
+    return f ? { content: f.data, uploaded: new Date(f.updatedAt) } : null;
+  }
+  const file = clientSettingsFile(accountId, season);
+  return file && fs.existsSync(file) ? { content: fs.readFileSync(file), uploaded: fs.statSync(file).mtime } : null;
 }
 
 export async function cloudstorageRoutes(fastify: FastifyInstance): Promise<void> {
@@ -88,10 +103,9 @@ export async function cloudstorageRoutes(fastify: FastifyInstance): Promise<void
   // player's ClientSettings.Sav (keybinds, video settings, HUD layout).
   fastify.get('/fortnite/api/cloudstorage/user/:accountId', { preHandler: requireAuth }, async (request, reply) => {
     const accountId = (request as any).accountId as string;
-    const file = clientSettingsFile(accountId, seasonOf(request));
-    if (file && fs.existsSync(file)) {
-      const content = fs.readFileSync(file);
-      const stat = fs.statSync(file);
+    const saved = await readClientSettings(accountId, seasonOf(request));
+    if (saved) {
+      const { content, uploaded } = saved;
       return reply.send([{
         uniqueFilename: 'ClientSettings.Sav',
         filename: 'ClientSettings.Sav',
@@ -99,7 +113,7 @@ export async function cloudstorageRoutes(fastify: FastifyInstance): Promise<void
         hash256: crypto.createHash('sha256').update(content).digest('hex'),
         length: content.length,
         contentType: 'application/octet-stream',
-        uploaded: stat.mtime,
+        uploaded,
         storageType: 'S3',
         storageIds: {},
         accountId,
@@ -115,10 +129,10 @@ export async function cloudstorageRoutes(fastify: FastifyInstance): Promise<void
     const accountId = (request as any).accountId as string;
     // Only ClientSettings.Sav is a real persisted file; anything else is accepted-but-empty.
     if (String(filename).toLowerCase() !== 'clientsettings.sav') return reply.status(204).send();
-    const file = clientSettingsFile(accountId, seasonOf(request));
-    if (file && fs.existsSync(file)) {
+    const saved = await readClientSettings(accountId, seasonOf(request));
+    if (saved) {
       reply.header('Content-Type', 'application/octet-stream');
-      return reply.send(fs.readFileSync(file));
+      return reply.send(saved.content);
     }
     return reply.status(204).send();
   });
@@ -135,6 +149,10 @@ export async function cloudstorageRoutes(fastify: FastifyInstance): Promise<void
     const dir = safeAccountDir(accountId);
     if (!dir) return reply.status(204).send();
     try {
+      if (durable()) {
+        saveClientFile(accountId, seasonOf(request), buf);
+        return reply.status(204).send();
+      }
       fs.mkdirSync(dir, { recursive: true });
       fs.writeFileSync(path.join(dir, `ClientSettings-${seasonOf(request)}.Sav`), buf);
     } catch (e: any) {
@@ -164,7 +182,7 @@ export async function cloudstorageRoutes(fastify: FastifyInstance): Promise<void
  * a hotfix keeps their version.
  */
 function seedCloudstorageDefaults(): void {
-  const port = Config.HTTP_PORT;
+  const port = Config.GAME_PORT;
   const defaults: Record<string, string> = {
     'DefaultEngine.ini': `[OnlineSubsystemMcp.Xmpp]
 bUseSSL=false
@@ -192,8 +210,52 @@ n.VerifyPeer=false
 NumTestsPerRegion=1
 PingTimeout=3.0
 `,
-    'DefaultGame.ini': `[/Script/FortniteGame.FortGameInstance]
-bAllowJoinInProgress=true
+    // What the live coordinator served, not a minimal stand-in: a server whose disk is wiped on every
+    // sleep always starts from these.
+    'DefaultGame.ini': `[SystemConsoleSettings]
+ConsoleColor=(R=0,G=255,B=0,A=255)
+
+[/Script/FortniteGame.FortOnlineAccount]
+bShouldSkipAccountLinking=true
+bEnableEulaCheck=false
+bShouldCheckIfPlatformAllowed=false
+
+[/Script/FortniteGame.FortGlobals]
+bAllowLogout=true
+
+[/Script/FortniteGame.FortChatManager]
+bShouldRequestGeneralChatRooms=true
+bShouldJoinGlobalChat=true
+bShouldJoinFounderChat=true
+bIsAthenaGlobalChatEnabled=true
+
+[Core.Log]
+LogOnline=Verbose
+
+[/Script/FortniteGame.FortGameInstance]
+bBattleRoyaleMatchmakingEnabled=true
+
+[/Script/FortniteGame.FortPlayerController]
+bEnableShooterCamera=true
+
+[/Script/FortniteGame.FortGameStateAthena]
+bAllowAthenaGameplay=true
+
+[OnlineSubsystemMcp.OnlinePartyMcp]
+bAutoRestorePartyStateFromConnectedPresence=false
+
+[EpicPurchaseFlow]
+bUsePaymentWeb=false
+
+[/Script/EpicOnlineServices.EOSSettings]
+bEnableAntiCheat=false
+bUseEAS=false
+bUseEOSConnect=false
+bUseEOSSessions=false
+bEnableOverlay=false
+
+[/Script/FortniteGame.FortTextHotfixConfig]
++TextReplacements=(Category=Game, bIsMinimalPatch=True, Namespace="", Key="VersionNumber", NativeString="", LocalizedStrings=(("en","Project Nova")))
 
 [/Script/FortniteGame.FortRuntimeOptions]
 bEnableGlobalChat=true

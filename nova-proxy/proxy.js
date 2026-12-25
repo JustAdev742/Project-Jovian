@@ -23,10 +23,13 @@
 //    NOVA_PROXY_HOST   local bind address        (default 127.0.0.1)
 //    NOVA_COORDINATOR  upstream coordinator URL  (default the Tailscale Funnel URL)
 //    NOVA_LOCAL_AGENT  local host agent URL      (default http://127.0.0.1:3552)
+//
+//  Ordinary requests go through edge.js, which keeps as much of the traffic as possible on this PC.
 // ═══════════════════════════════════════════════════════════════════════════
 const http = require('http');
 const httpProxy = require('http-proxy');
-const { Readable, PassThrough } = require('stream');
+const { PassThrough } = require('stream');
+const { createEdge } = require('./edge.js');
 
 const PORT = parseInt(process.env.NOVA_PROXY_PORT || '3551', 10);
 const HOST = process.env.NOVA_PROXY_HOST || '127.0.0.1';
@@ -48,14 +51,18 @@ function isLocal(url) {
   return LOCAL_PREFIXES.some((p) => path === p || path.startsWith(p));
 }
 
+/** WebSockets only (XMPP + the MMS matchmaker). HTTP goes through `edge`. */
 const toCoordinator = httpProxy.createProxyServer({
   target: TARGET,
-  changeOrigin: true, // rewrite Host to the coordinator so Tailscale Funnel routes correctly
+  changeOrigin: true, // rewrite Host to the coordinator so its front door routes correctly
   secure: true,       // verify the coordinator's (valid) TLS cert
-  ws: true,           // proxy WebSocket upgrades (XMPP + MMS matchmaker) too
+  ws: true,
   xfwd: false,
-  proxyTimeout: 30000,
 });
+
+/** Everything over HTTP. It waits up to 90s for an answer: a server that was asleep takes about a
+ *  minute to wake, and the first request is what wakes it. */
+const edge = createEdge({ target: TARGET, agent: AGENT });
 
 const toAgent = httpProxy.createProxyServer({
   target: AGENT,
@@ -116,13 +123,10 @@ function isRetryable(err) {
   return /socket disconnected before secure TLS connection/i.test(err.message || '');
 }
 
+/** `body` is a Buffer, or a stream for something too large to replay. */
 function sendUpstream(req, res, body, attempt) {
-  // `buffer` makes http-proxy pipe THIS instead of `req` — which is what allows a replay at all,
-  // since `req` itself has already been consumed by the time the first attempt fails.
-  const opts = body === null ? {} : { buffer: Readable.from(body.length ? [body] : []) };
-  toCoordinator.web(req, res, opts, (err) => {
-    if (!err) return;
-    const canRetry = attempt < MAX_ATTEMPTS && body !== null && isRetryable(err) && !res.headersSent;
+  edge.forward(req, res, body).catch((err) => {
+    const canRetry = attempt < MAX_ATTEMPTS && Buffer.isBuffer(body) && isRetryable(err) && !res.headersSent;
     if (canRetry) {
       const delay = RETRY_DELAYS_MS[attempt - 1] || 400;
       console.warn(`[nova-proxy] upstream ${err.code || 'reset'} for ${req.url} — retry ${attempt}/${MAX_ATTEMPTS - 1} in ${delay}ms`);
@@ -138,6 +142,7 @@ const server = http.createServer((req, res) => {
     toAgent.web(req, res);
     return;
   }
+  if (edge.preflight(req, res)) return;
   // Buffer the body so a failed attempt can be replayed. These are small JSON payloads.
   //
   // Anything large is forwarded as a plain stream and simply isn't retried — but it MUST still be
@@ -145,7 +150,7 @@ const server = http.createServer((req, res) => {
   // truncate the body, because by then `req` has already been read.
   const declared = parseInt(req.headers['content-length'] || '0', 10);
   if (declared > MAX_REPLAY_BYTES) {
-    sendUpstream(req, res, null, MAX_ATTEMPTS); // stream through, no replay
+    sendUpstream(req, res, req, MAX_ATTEMPTS); // stream through, no replay
     return;
   }
 
@@ -163,10 +168,16 @@ const server = http.createServer((req, res) => {
       for (const b of chunks) overflow.write(b);
       chunks.length = 0;
       req.pipe(overflow);
-      toCoordinator.web(req, res, { buffer: overflow }, (err) => { if (err) fail('upstream', err, req, res); });
+      sendUpstream(req, res, overflow, MAX_ATTEMPTS);
     }
   });
-  req.on('end', () => { if (!overflow) sendUpstream(req, res, Buffer.concat(chunks), 1); });
+  req.on('end', async () => {
+    if (overflow) return;
+    const body = Buffer.concat(chunks);
+    // A fixed answer (telemetry, version check, …) comes from this PC's own agent, if it is up.
+    if (edge.isFixed(req) && await edge.fromAgent(req, res, body)) return;
+    sendUpstream(req, res, body, 1);
+  });
   req.on('error', (err) => fail('upstream', err, req, res));
 });
 
@@ -201,6 +212,7 @@ server.listen(PORT, HOST, () => {
   console.log(`[nova-proxy] listening on http://${HOST}:${PORT}  (HTTP + WebSocket)`);
   console.log(`[nova-proxy]   game + shared world  ->  ${TARGET}`);
   console.log(`[nova-proxy]   host control + logs  ->  ${AGENT}`);
+  edge.keepBase();
 });
 
 process.on('SIGINT', () => { console.log('[nova-proxy] shutting down'); server.close(() => process.exit(0)); });

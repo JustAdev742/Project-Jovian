@@ -1,4 +1,5 @@
 import Database from 'better-sqlite3';
+import zlib from 'zlib';
 import fs from 'fs';
 import path from 'path';
 // Node's crypto, explicitly — the bare global `crypto` is Web Crypto, which has no scrypt.
@@ -265,6 +266,13 @@ export async function initDatabase(): Promise<SqlShim> {
       value TEXT NOT NULL,
       updated_at TEXT DEFAULT (datetime('now'))
     );
+    CREATE TABLE IF NOT EXISTS client_files (
+      account_id TEXT NOT NULL,
+      season INTEGER NOT NULL,
+      data BLOB NOT NULL,
+      updated_at TEXT NOT NULL,
+      PRIMARY KEY (account_id, season)
+    );
   `);
 
   // Anti-cheat: one row per detection. Kept as an append-only audit trail rather than a single
@@ -350,6 +358,22 @@ function saveDb(): void {
   // still safe — SQLite recovers from the WAL on next open — but the file looks stale to anything
   // inspecting it outside the process, which makes backups and manual poking confusing.
   process.once('exit', () => { try { raw?.close(); } catch { /* already closed */ } });
+}
+
+/** The engine itself, for durable.ts. Everything else goes through the functions below. */
+export const rawDatabase = (): Database.Database => raw;
+
+// ── Players' saved game settings (ClientSettings.Sav) ────────────────────────────────────────────
+// Files on disk normally. In the database where the disk does not survive (see durable.ts).
+
+export function getClientFile(accountId: string, season: number): { data: Buffer; updatedAt: string } | null {
+  const r = raw.prepare('SELECT data, updated_at FROM client_files WHERE account_id = ? AND season = ?').get(accountId, season) as any;
+  return r ? { data: zlib.gunzipSync(r.data), updatedAt: r.updated_at } : null;
+}
+
+export function saveClientFile(accountId: string, season: number, data: Buffer): void {
+  raw.prepare('INSERT OR REPLACE INTO client_files (account_id, season, data, updated_at) VALUES (?, ?, ?, ?)')
+    .run(accountId, season, zlib.gzipSync(data), new Date().toISOString());
 }
 
 export function getDatabase(): SqlShim {

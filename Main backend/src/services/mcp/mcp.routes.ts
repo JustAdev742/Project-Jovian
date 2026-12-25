@@ -11,6 +11,7 @@ import {
   markItemSeen,
   grantAthenaItems,
 } from './profiles/athena';
+import { BASE_VERSION, compactEnvelope } from './profiles/compact';
 import { findCatalogOffer } from '../storefront/storefront.routes';
 import { Errors, sendEpicError } from '../../utils/error-handler';
 import { getCurrency, updateCurrency } from '../../database';
@@ -261,7 +262,10 @@ export async function mcpRoutes(fastify: FastifyInstance): Promise<void> {
           };
       }
 
-      return reply.send(response);
+      // A nova-proxy that already holds the base locker gets only what differs (see compact.ts).
+      const compact = request.headers['x-nova-edge'] === BASE_VERSION ? compactEnvelope(response) : null;
+      if (compact) reply.header('x-nova-compact', BASE_VERSION);
+      return reply.send(compact || response);
     } catch (error) {
       console.error(`[MCP] Error in operation ${operation}:`, error);
       return Errors.serverError(reply, `MCP operation ${operation} failed`);

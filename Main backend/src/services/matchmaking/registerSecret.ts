@@ -57,6 +57,11 @@ function readStored(): string | null {
  */
 export function peekIssuedRegisterSecret(): string | null {
   if (Config.REGISTER_SECRET) return Config.REGISTER_SECRET;
+  // Where the disk is wiped on every sleep a stored file would be a NEW secret each time, and every
+  // host that fetched the last one would look wrong. Derive a stable one from the signing key instead.
+  if (process.env.NOVA_DATABASE_URL && !Config.JWT_SECRET_IS_PLACEHOLDER) {
+    return crypto.createHmac('sha256', Config.JWT_SECRET).update('nova gameserver registration').digest('base64url');
+  }
   if (cached) return cached;
   cached = readStored();
   return cached;

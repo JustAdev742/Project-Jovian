@@ -18,6 +18,7 @@
  * Same attribution model as the diagnostics pipeline: the doctor holds no credential; the launcher,
  * which legitimately has an identity, forwards (DIAGNOSTICS_ARCHITECTURE §2).
  */
+import { doctorDurable } from '../../durable';
 import { FastifyInstance } from 'fastify';
 import { Config } from '../../config';
 import { requireAuth } from '../../middleware/auth.middleware';
@@ -45,6 +46,13 @@ function take(accountId: string, now = Date.now()): boolean {
 }
 
 export async function doctorRoutes(fastify: FastifyInstance): Promise<void> {
+  // On a host that restores its data (durable.ts), history is only fetched when an admin comes to look.
+  fastify.addHook('preHandler', async (request) => {
+    const copy = doctorDurable();
+    if (!copy || request.method !== 'GET' || request.url.includes('/pending') || !adminOk(request)) return;
+    await Promise.all([copy.ensure('lines'), copy.ensure('reports')]).catch((e) => console.warn(`[Doctor] history not loaded: ${e?.message || e}`));
+  });
+
   const agentMode = () => !!Config.COORDINATOR_URL;
 
   // ── player's PC: the local hand-off ─────────────────────────────────────────────────────────────

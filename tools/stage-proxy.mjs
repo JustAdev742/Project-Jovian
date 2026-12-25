@@ -10,7 +10,7 @@
  * only through the launcher's token-attributed forwarder — but the shipped copy did not, so every
  * in-game diagnostic went straight to the coordinator's open endpoint instead.
  *
- *   node tools/stage-proxy.mjs           copy nova-proxy/{proxy.js, package.json, package-lock.json}
+ *   node tools/stage-proxy.mjs           copy nova-proxy/{proxy.js, edge.js, package.json, package-lock.json}
  *   node tools/stage-proxy.mjs --check   exit 1 if any staged file differs from the source
  *
  * node_modules is installed in the payload directory itself (`npm ci` there) and is not copied.
@@ -22,7 +22,7 @@ import { fileURLToPath } from 'node:url';
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const src = path.join(repo, 'nova-proxy');
 const dst = path.join(repo, 'Launcher', 'src-tauri', 'resources', 'nova-proxy');
-const SHIP = ['proxy.js', 'package.json', 'package-lock.json'];
+const SHIP = ['proxy.js', 'edge.js', 'package.json', 'package-lock.json'];
 const check = process.argv.includes('--check');
 
 const same = (a, b) => fs.existsSync(b) && Buffer.compare(fs.readFileSync(a), fs.readFileSync(b)) === 0;

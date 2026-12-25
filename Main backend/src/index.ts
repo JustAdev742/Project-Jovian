@@ -4,9 +4,13 @@ import formbody from '@fastify/formbody';
 import fs from 'fs';
 import path from 'path';
 import { Config } from './config';
-import { initDatabase } from './database';
+import { initDatabase, rawDatabase } from './database';
+import { durable, durableUrl, startDurable, stopDurable } from './durable';
+import { initDiagnosticStore } from './services/nova/diagnostics.store';
+import { doctorDb } from './services/doctor/doctor.store';
 import { authMiddleware } from './middleware/auth.middleware';
 import { versionRouter } from './middleware/version-router';
+import { leanResponses } from './middleware/lean';
 import { authRoutes } from './services/auth/auth.routes';
 import { launcherAuthRoutes } from './services/auth/launcher.routes';
 import { mcpRoutes } from './services/mcp/mcp.routes';
@@ -53,6 +57,12 @@ async function main() {
   // Initialize directories and database
   Config.init();
   await initDatabase();
+
+  // On a host that wipes its disk: bring the saved players back before anything can ask for them.
+  if (durableUrl()) {
+    initDiagnosticStore(); // its table has to exist to be restored into
+    await startDurable(rawDatabase(), doctorDb);
+  }
 
   // Diagnostics become durable here, and only here — the store shares the backend's SQLite file, so
   // it cannot come up before the database does. Everything recorded before this line is still
@@ -111,9 +121,11 @@ async function main() {
       done(null, body);
     });
 
-    await app.register(cors, { origin: true, credentials: true });
+    // maxAge: without it the launcher's webview asks permission again before nearly every call.
+    await app.register(cors, { origin: true, credentials: true, maxAge: 86400 });
     await app.register(formbody);
     app.addHook('onRequest', versionRouter);
+    leanResponses(app);
 
     // Global request logger.
     //
@@ -374,6 +386,7 @@ process.on('uncaughtException', (err) => {
   // whole time, which is exactly how it would have gone unnoticed.
   //
   // Keeping the timer referenced holds the loop just long enough for stderr to drain, then exits 1.
+  if (durable()) { void stopDurable(4000).finally(() => process.exit(1)); return; }
   setTimeout(() => process.exit(1), 100);
 });
 
@@ -401,14 +414,22 @@ process.on('exit', (code) => {
   if (code !== 0) console.error(`[FATAL] process exiting with code ${code}`);
 });
 
+let stopping = false;
 for (const sig of ['SIGTERM', 'SIGINT'] as const) {
   process.on(sig, () => {
     // A signalled stop is NOT a crash and must not be recorded as one, or every ordinary restart
     // would show up as an incident and the dashboard would cry wolf. It still flushes, though —
     // a clean restart must not be a reason to lose the diagnostics from before it.
+    if (stopping) return;
+    stopping = true;
     console.log(`[Server] ${sig} received — shutting down`);
     flushDiagnosticsNow();
-    process.exit(0);
+    // Render signals before it sleeps, restarts or redeploys, and its disk does not survive that.
+    if (!durable()) process.exit(0);
+    void stopDurable().then((ok) => {
+      console.log(ok ? '[Server] everything saved' : '[Server] stopped with unsaved rows');
+      process.exit(0);
+    });
   });
 }
 

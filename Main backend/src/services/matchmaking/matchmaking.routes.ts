@@ -7,6 +7,9 @@ import { setHostSpec, hostStatus, stopServer, markServerInjected } from './hostR
 import { lobbyProximityScore, regionLabel } from './regions';
 import { classifyRegistration, issuedRegisterSecret, registerGateRefuses } from './registerSecret';
 import { refuseOnPublicBackend } from '../nova/diagnostics.routes';
+import { verifyToken } from '../auth/token.service';
+import { getCurrency } from '../../database';
+import { getAthenaLevel } from '../mcp/profiles/athena';
 
 // ═══════════════════════════════════════════════════════════════════════════
 //  NOVA MATCHMAKING  —  gameserver routing table + P2P host registry
@@ -1231,8 +1234,7 @@ export async function matchmakingRoutes(fastify: FastifyInstance): Promise<void>
    */
   /** Last [Serve] line logged per account, so only changes are logged (see below). Bounded. */
   const lastServeLog = new Map<string, string>();
-  fastify.get('/nova/api/host/should-i-serve', async (request, reply) => {
-    const q = request.query as Record<string, string>;
+  const serveVerdict = (q: Record<string, string>): any => {
     const accountId = q.accountId || q.account || 'anon';
     const playlist = q.playlist || 'Playlist_DefaultSolo';
     const region = q.region || 'NAE';
@@ -1246,7 +1248,7 @@ export async function matchmakingRoutes(fastify: FastifyInstance): Promise<void>
     const base = { waiting: demand.waiting, hasServer: demand.hasServer, occupancy, mine, playlist, region };
 
     if (!Config.HOST_ELECTION) {
-      return reply.send({ ...base, serve: false, reason: 'host-election-disabled' });
+      return ({ ...base, serve: false, reason: 'host-election-disabled' });
     }
 
     // Already serving. Keep going while anyone is waiting OR anyone is in the match.
@@ -1263,7 +1265,7 @@ export async function matchmakingRoutes(fastify: FastifyInstance): Promise<void>
     // spent a session chasing before the crash log proved the shutdown was never ours.
     if (mine) {
       const stillNeeded = demand.waiting > 0 || occupancy > 0;
-      return reply.send({
+      return ({
         ...base,
         serve: stillNeeded,
         reason: stillNeeded ? 'already-serving' : 'no-demand',
@@ -1283,12 +1285,12 @@ export async function matchmakingRoutes(fastify: FastifyInstance): Promise<void>
 
     // Nobody has pressed Play, and this player is not waiting in a lobby either.
     if (demand.waiting === 0 && !prewarm) {
-      return reply.send({ ...base, serve: false, reason: 'no-demand' });
+      return ({ ...base, serve: false, reason: 'no-demand' });
     }
 
     // Somebody else already has a joinable match up — this player joins it instead of hosting.
     if (demand.hasServer) {
-      return reply.send({ ...base, serve: false, reason: 'live-server-exists' });
+      return ({ ...base, serve: false, reason: 'live-server-exists' });
     }
 
     // Real demand and nothing to join: run the election.
@@ -1313,7 +1315,7 @@ export async function matchmakingRoutes(fastify: FastifyInstance): Promise<void>
         ` | servers=${liveServers}`,
       );
     }
-    return reply.send({
+    return ({
       ...base,
       serve: decision.host,
       reason,
@@ -1322,6 +1324,30 @@ export async function matchmakingRoutes(fastify: FastifyInstance): Promise<void>
       retryMs: decision.retryMs,
       score: decision.score,
     });
+  };
+
+  /**
+   * HOLDING THE QUESTION OPEN. An agent used to ask every 3s for as long as the game ran: 1,200
+   * requests an hour per player, nearly all answered "nothing changed". It now sends the last answer
+   * it saw (`seen`) and how long it will wait (`wait`, seconds); the reply comes back the moment the
+   * verdict differs, or when the wait runs out. Fewer requests, and a host is told within a second
+   * instead of up to three.
+   *
+   * The verdict is re-evaluated every second while held, exactly as polling did, so an agent waiting
+   * on a reservation keeps it, and one that disappears (socket closed) lets it lapse as before.
+   * Agents that send no `wait` get an immediate answer.
+   */
+  const MAX_HOLD_S = 25;
+  const verdictKey = (v: any) => `${v.serve ? 1 : 0}:${v.reason}:${v.waiting}:${v.occupancy}`;
+  fastify.get('/nova/api/host/should-i-serve', async (request, reply) => {
+    const q = request.query as Record<string, string>;
+    const until = Date.now() + Math.min(MAX_HOLD_S, Math.max(0, Number(q.wait) || 0)) * 1000;
+    let verdict = serveVerdict(q);
+    while (verdictKey(verdict) === q.seen && Date.now() < until && !request.raw.socket?.destroyed) {
+      await new Promise((r) => setTimeout(r, Math.min(1000, Math.max(50, until - Date.now()))));
+      verdict = serveVerdict(q);
+    }
+    return reply.send({ ...verdict, key: verdictKey(verdict) });
   });
 
   // ── Tailscale auto-mesh ────────────────────────────────────────────────────
@@ -1503,6 +1529,27 @@ export async function matchmakingRoutes(fastify: FastifyInstance): Promise<void>
   // ═══════════════════════════════════════════════
   //  NOVA ADMIN: SESSION LIST
   // ═══════════════════════════════════════════════
+
+  /**
+   * GET /nova/api/pulse — everything the launcher's Home screen shows, in one ~100 byte answer.
+   *
+   * Home used to read the session list and then download the player's entire V-Bucks and locker
+   * profiles (~340 KB) every 5 seconds, for two numbers. `me` is only the caller's own, from a valid
+   * token; a missing or expired one still gets the server counts, because "is it up" must not depend
+   * on being signed in.
+   */
+  fastify.get('/nova/api/pulse', async (request, reply) => {
+    let players = 0;
+    for (const s of activeSessions.values()) players += s.players.length;
+    const bearer = /^bearer\s+(.+)$/i.exec(String(request.headers.authorization || ''))?.[1];
+    const who = bearer ? verifyToken(bearer) : null;
+    let me: { vbucks: number; level: number } | undefined;
+    if (who?.sub && !who.ic) {
+      const c = getCurrency(who.sub);
+      me = { vbucks: c.mtx_purchased + c.mtx_earned, level: getAthenaLevel(who.sub) };
+    }
+    return reply.send({ players, matches: activeSessions.size, ...(me ? { me } : {}) });
+  });
 
   fastify.get('/nova/api/sessions', async (_request, reply) => {
     const sessions: any[] = [];

@@ -30,8 +30,13 @@ export const Config = {
    *  the game up to the shared coordinator. The local backend then runs alongside it as a HOST AGENT
    *  on NOVA_PORT (3552 by convention) — see COORDINATOR_URL below. Two processes cannot share a
    *  port, and when they raced for it the loser silently never came up. */
-  HOST: '127.0.0.1',
-  HTTP_PORT: parseInt(process.env.NOVA_PORT || '3551', 10),
+  // Loopback on a player's PC and behind Funnel. A hosting platform (Render sets RENDER and PORT)
+  // routes to the container's address, so there it has to listen on all of them.
+  HOST: process.env.NOVA_BIND || (process.env.RENDER ? '0.0.0.0' : '127.0.0.1'),
+  HTTP_PORT: parseInt(process.env.NOVA_PORT || process.env.PORT || '3551', 10),
+  /** The port the GAME connects to. On a public server that is each player's own nova-proxy (3551),
+   *  never the port this process happens to listen on; the XMPP address in the hotfix uses it. */
+  GAME_PORT: parseInt(process.env.NOVA_PUBLIC === '1' ? '3551' : (process.env.NOVA_PORT || '3551'), 10),
   HTTPS_PORT: 443,
   XMPP_PORT: 5222,
 

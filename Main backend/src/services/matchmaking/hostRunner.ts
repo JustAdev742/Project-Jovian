@@ -185,6 +185,7 @@ export function setHostSpec(next: HostSpec | null): { ok: boolean; error?: strin
   if (next === null) {
     spec = null;
     specSetAt = 0;
+    askAgain();
     // Otherwise the launcher keeps showing the last thing the coordinator said, long after this
     // machine stopped taking part.
     lastVerdict = '';
@@ -203,6 +204,7 @@ export function setHostSpec(next: HostSpec | null): { ok: boolean; error?: strin
     playlist: (next.playlist || '*').toLowerCase(),
     region: (next.region || '*').toUpperCase(),
   };
+  askAgain();
   console.log(
     `[HostRunner] Ready to host on demand (${spec.exe}, port ${spec.port})` +
     (AGENT_MODE ? ` — taking orders from ${COORDINATOR}` : ' — deciding locally')
@@ -328,16 +330,17 @@ function coordinatorSecret(): string | undefined {
   return Config.COORDINATOR_REGISTER_SECRET || Config.REGISTER_SECRET || undefined;
 }
 
-async function register(): Promise<void> {
-  if (!spec) return;
+/** Resolves false when the coordinator did not accept it, so the caller can try again sooner. */
+async function register(): Promise<boolean> {
+  if (!spec) return true;
   const name = spec.name || 'Nova (auto-host)';
   const status = serverReady ? 'ready' : 'starting';
   if (!AGENT_MODE) {
     registerDynamicServer('127.0.0.1', spec.port, spec.playlist, spec.region, name, status);
-    return;
+    return true;
   }
   try {
-    await fetch(`${COORDINATOR}/nova/api/gameserver/register`, {
+    const res = await fetch(`${COORDINATOR}/nova/api/gameserver/register`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -351,8 +354,10 @@ async function register(): Promise<void> {
       }),
       signal: AbortSignal.timeout(8000),
     });
+    return res.ok;
   } catch (e: any) {
     console.warn(`[HostRunner] Could not publish this server to the coordinator: ${e?.message || e}`);
+    return false;
   }
 }
 
@@ -423,30 +428,60 @@ function checkReadyFallback(): void {
   }
 }
 
-/** Agent tick — the coordinator holds the demand and runs the election, so we ask it. */
-async function tickAgent(): Promise<void> {
-  if (!spec) return;
+/**
+ * AGENT: ask the coordinator, once, and wait for the answer to CHANGE.
+ *
+ * The coordinator holds the demand and runs the election. This used to ask every 3s for as long as
+ * the game ran. It now sends the last answer it saw and lets the coordinator hold the question open
+ * until something differs (matchmaking.routes.ts), so an idle hour is ~150 small requests instead of
+ * 1,200, and "start a server" arrives within a second.
+ *
+ * While hosting the verdict is only status text — nothing is ever stopped on it (see
+ * MAX_SERVER_AGE_MS) — so it is refreshed now and then, not held. The heartbeat is separate: beat().
+ */
+const HOLD_SECONDS = 25;
+const HOSTING_ASK_MS = 30_000;
+/** The coordinator drops a server after 60s of silence, so this allows two lost heartbeats. */
+const HEARTBEAT_MS = 20_000;
+let seenKey = '';
+let askAt = 0;
+let asking: AbortController | null = null;
+
+async function askCoordinator(): Promise<void> {
+  const asked = spec;
+  if (!asked) return;
+  const hosting = isHosting();
+  // Tell the coordinator the player is in their lobby once the game has had time to boot. If that is
+  // still ahead, hold only until then, so the next question can carry it.
+  const lobbyIn = PREWARM_AFTER_MS >= 0 && specSetAt ? specSetAt + PREWARM_AFTER_MS - Date.now() : Infinity;
+  const lobby = !hosting && lobbyIn <= 0;
+  const wait = hosting ? 0 : Math.max(1, Math.min(HOLD_SECONDS, lobbyIn > 0 ? Math.ceil(lobbyIn / 1000) : HOLD_SECONDS));
 
   const url =
     `${COORDINATOR}/nova/api/host/should-i-serve` +
-    `?accountId=${encodeURIComponent(spec.accountId || 'anon')}` +
-    `&playlist=${encodeURIComponent(spec.playlist)}` +
-    `&region=${encodeURIComponent(spec.region)}` +
+    `?accountId=${encodeURIComponent(asked.accountId || 'anon')}` +
+    `&playlist=${encodeURIComponent(asked.playlist)}` +
+    `&region=${encodeURIComponent(asked.region)}` +
     `&address=${encodeURIComponent(publicAddress())}` +
-    `&port=${spec.port}` +
-    (!isHosting() && PREWARM_AFTER_MS >= 0 && specSetAt && Date.now() - specSetAt >= PREWARM_AFTER_MS ? '&lobby=1' : '');
+    `&port=${asked.port}&wait=${wait}&seen=${encodeURIComponent(seenKey)}` +
+    (lobby ? '&lobby=1' : '');
 
   let verdict: any;
   try {
-    const res = await fetch(url, { signal: AbortSignal.timeout(8000) });
+    asking = new AbortController();
+    const res = await fetch(url, { signal: AbortSignal.any([asking.signal, AbortSignal.timeout(wait * 1000 + 8000)]) });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     verdict = await res.json();
   } catch (e: any) {
     // The coordinator is unreachable. Do NOT act on that: starting a server would be guessing, and
     // stopping one would kill a match in progress over what may be a two-second network blip.
-    lastVerdict = `coordinator unreachable (${e?.message || e})`;
+    if (spec === asked) lastVerdict = `coordinator unreachable (${e?.message || e})`;
+    askAt = Date.now() + Config.HOST_AGENT_POLL_MS;
     return;
+  } finally {
+    asking = null;
   }
+  if (spec !== asked) return; // the launcher changed its mind while we were waiting
 
   const line = `${verdict.serve ? 'serve' : 'stand down'} — ${verdict.reason} (waiting ${verdict.waiting}, in match ${verdict.occupancy})`;
   if (line !== lastVerdict) {
@@ -454,32 +489,52 @@ async function tickAgent(): Promise<void> {
     lastVerdict = line;
   }
 
-  if (!isHosting()) {
-    if (verdict.serve) {
-      console.log(`[HostRunner] Coordinator elected this machine as host — starting the gameserver`);
-      startServer();
-    }
-    return;
-  }
+  // A coordinator that sends no `key` answers immediately, so keep the old pace with it. Likewise a
+  // "serve" is never held: if this machine fails to start, it must hear it again in a few seconds.
+  const held = typeof verdict.key === 'string' && !verdict.serve;
+  seenKey = held ? verdict.key : '';
+  askAt = Date.now() + (hosting ? HOSTING_ASK_MS : held ? 0 : Config.HOST_AGENT_POLL_MS);
 
-  // Already hosting. Keep the registration alive whatever the coordinator's latest verdict says —
-  // "stand down" here means "no one is queuing", NOT "your match is over", and those are very
-  // different things once people have actually loaded in. See MAX_SERVER_AGE_MS above for why this
-  // deliberately has no idle timer.
+  if (!isHosting() && verdict.serve) {
+    console.log(`[HostRunner] Coordinator elected this machine as host — starting the gameserver`);
+    startServer();
+  }
+}
+
+/** Drop a question that is being held, because what it asked about just changed. */
+function askAgain(): void {
+  seenKey = '';
+  askAt = 0;
+  asking?.abort();
+}
+
+let beatStatus = '';
+let beatAt = 0;
+
+/** AGENT, hosting: keep the registration alive, and publish a status change at once. */
+function beat(): void {
+  if (!spec || !isHosting()) { beatStatus = ''; return; }
   checkReadyFallback();
-  void register();
+  const status = serverReady ? 'ready' : 'starting';
+  if (status !== beatStatus || Date.now() - beatAt >= HEARTBEAT_MS) {
+    beatStatus = status;
+    beatAt = Date.now();
+    // A heartbeat that did not land is retried on the next tick, not in 20s.
+    void register().then((ok) => { if (!ok) beatStatus = ''; });
+  }
   if (overstayed()) stopServer(`running for over ${Math.round(MAX_SERVER_AGE_MS / 60000)} minutes`);
 }
 
-/** Guards against a slow coordinator letting two ticks overlap. */
+/** Guards against a slow coordinator letting two questions overlap. */
 let ticking = false;
 
 const timer = setInterval(() => {
   if (!AGENT_MODE) { tickLocal(); return; }
-  if (ticking) return;
+  beat();
+  if (ticking || Date.now() < askAt) return;
   ticking = true;
-  void tickAgent().finally(() => { ticking = false; });
-}, AGENT_MODE ? Config.HOST_AGENT_POLL_MS : 3000);
+  void askCoordinator().finally(() => { ticking = false; });
+}, AGENT_MODE ? 1000 : 3000);
 timer.unref();
 
 /** Called when the backend shuts down, so a match doesn't outlive it as an orphan. */
@@ -490,6 +545,7 @@ export function shutdownHostRunner(): void {
 // Actually run it. Without this the gameserver survives a backend restart as an orphan process that
 // still holds port 7777, so the next elected host silently fails to bind and nobody can join.
 for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) {
-  process.on(sig, () => { shutdownHostRunner(); process.exit(0); });
+  // index.ts also handles these: it has to finish saving before the process ends, so it does the exiting.
+  process.on(sig, () => { shutdownHostRunner(); if (process.listenerCount(sig) === 1) process.exit(0); });
 }
 process.on('exit', () => { try { child?.kill(); } catch { /* best effort */ } });
