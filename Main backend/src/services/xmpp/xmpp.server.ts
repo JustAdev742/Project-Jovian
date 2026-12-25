@@ -747,6 +747,11 @@ function handleMatchmaker(ws: WebSocket, ticket: string): void {
     setTimeout(() => {
       send({ payload: { matchId, sessionId, joinDelaySec: 1 }, name: 'Play' });
       console.log(`[Matchmaker] Sent: Play (matchId: ${matchId}, sessionId: ${sessionId})`);
+      // 7.40 joins on Play. 1.10 only notes the session id and joins when WE close the socket with
+      // 1000: its HandleWebSocketConnectionClosed wants state SessionAssignment, status 1000 and a
+      // session id, and nothing else ever moves it on (disassembled, and seen live 2026-12-25: five
+      // minutes in the queue after Play). 7.40 is left as it was; its modes carry no version.
+      if (mode.includes('@')) setTimeout(() => { try { ws.close(1000); } catch { } }, 500);
     }, 800);
   };
 
