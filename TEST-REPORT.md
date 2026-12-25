@@ -11,7 +11,8 @@ What is verified, how, and what is not. Update with every release. Newest first.
   version's settings are swapped in and the usual ones come back, also after a launcher that closed mid-game
 
 **Verified with the real 1.10 build (`tools/buildprobe`, throwaway server, hidden desktop)**
-- signs in: account, party, chat, shop; still running after 60 s
+- signs in: account, party, shop; still running after 60 s. Chat does NOT connect (*"Xmpp IS NOT connected"* in the
+  first real session; an earlier version of this line said it did)
 - hosts: the match server loads, all but one of the 24 functions it needs are found, UDP 7777 opens about 10 s later
 - the whole hosting chain (`signin.mjs --agent`): a 1.10 and a 7.40 player queue, the agent starts the build by
   itself, the 1.10 player is sent to that match and the 7.40 player is not, and stopping it takes under a second
@@ -21,6 +22,11 @@ What is verified, how, and what is not. Update with every release. Newest first.
   through `hidden_run.rs` nothing appears
 
 **Verified on this PC:** Epic's launcher window is hidden without closing the program (run against the real one).
+
+**First real try, same evening:** the player stayed in the queue for good, although the match was open and they had been
+sent "Play". The test's 1.10 player was a stand-in for the queue, so it could not catch this. 1.10 joins only when the
+server closes the queue socket with 1000. Fixed on the server (no new launcher); `matchmaker-play.test.ts` covers it over
+a real socket, and the real game moved on to finding its match the moment the socket closed with 1000.
 
 **Not verified**
 - a person joining and playing a 1.10 match: bus, building, loot, damage, the end. Building edits will not work

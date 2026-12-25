@@ -23,10 +23,11 @@ What 1.10 needed that 7.40 did not, and that the next old build may need too:
 | calls NVIDIA Aftermath as it starts, the library Cobalt stands in for | `aftermath.cpp` answers "not available" |
 | ignores `-nullrhi`: a host opens a second game window | `hidden_run.rs` starts it on a hidden desktop |
 | ignores `-UserDir`, and shares its settings folder with every version | `lent_settings.rs` swaps them around the run |
+| joins its match only when the queue socket is closed with 1000 (7.40 joins on "Play") | `handleMatchmaker` in `xmpp.server.ts` closes it for every version but 7.40 |
 | match-server patterns | the 1.11 set fits at exactly one place each; `ReplaceBuildingActor` is missing |
 
 Matches carry their version (`playlist_defaultsolo@1.10`, `forBuild` in `matchmaking.routes.ts`), so versions never
-mix. Known gaps on 1.10: `profile0` is an empty stub, so the default hero is used; cosmetics newer than the build are
+mix. Known gaps on 1.10: chat does not connect, so no friends or party invites in game; `profile0` is an empty stub, so the default hero is used; cosmetics newer than the build are
 sent and ignored; Solo only.
 
 **To add a version:** `tools/buildprobe/buildprobe.rs` and `patterns.mjs` say what fits, `signin.mjs` whether it signs
