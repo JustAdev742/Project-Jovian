@@ -33,6 +33,14 @@ read the join address at 7.40's position in the connection. Reading `PlayerNameP
 **Fix.** Below 7.40 the game itself is asked, through `PlayerState.GetPlayerName`. 7.40 is unchanged.
 **Proof.** `[Locker] loadout for probe` and the player's own character and pickaxe applied.
 
+### `chat-never-connects-on-1.10` · CONFIRMED · OPEN · *cause PROBABLE*
+No friends, whispers or party invites in game. 1.10 never opens a chat socket to Nova: the server's log of a whole session
+has the matchmaking socket and nothing else. Its chat is built on Jingle (`XmppConnectionJingle.cpp`, plain TCP), with no
+trace of Strophe or `bEnableWebsockets`, the WebSocket chat of later versions; its WebSocket code (`LwsWebSocket`) is there
+for matchmaking. Nova only serves chat over WebSocket (`ServerAddr="ws://…"`).
+**Next step.** A plain-TCP chat listener in `nova-proxy`, bridged to the server's chat, and a `ServerAddr` without `ws://`
+for the versions that need it.
+
 ### `hand-written-replication-leaks` · CONFIRMED · **FIXED 2026-12-25 (2.1.1)** · *up to 3.3 and from 19.40, not 7.40*
 Every tick made a new object for every actor in the world and freed none of them, and searched every channel for each
 actor of each player. The list is now reused, and the channels are looked up in a map built once per player per tick.
