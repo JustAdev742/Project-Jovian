@@ -41,6 +41,12 @@ for matchmaking. Nova only serves chat over WebSocket (`ServerAddr="ws://…"`).
 **Next step.** A plain-TCP chat listener in `nova-proxy`, bridged to the server's chat, and a `ServerAddr` without `ws://`
 for the versions that need it.
 
+### `a-request-slips-past-the-redirect` · seen ONCE · OPEN · *cause PLAUSIBLE*
+In one of about ten 1.10 runs the host stopped at sign-in: a single request (`DefaultRuntimeOptions.ini`) went to Epic
+instead of Nova and came back `invalid_token`. A player or host it happens to has to start the game again.
+**Likely cause.** On this build Cobalt catches `curl_easy_setopt` with a breakpoint that it takes away for one instruction and
+puts back (*"VEH with deferred re-arm"*). A second thread calling in that moment is not caught. Not proven.
+
 ### `hand-written-replication-leaks` · CONFIRMED · **FIXED 2026-12-25 (2.1.1)** · *up to 3.3 and from 19.40, not 7.40*
 Every tick made a new object for every actor in the world and freed none of them, and searched every channel for each
 actor of each player. The list is now reused, and the channels are looked up in a map built once per player per tick.

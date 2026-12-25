@@ -1,11 +1,11 @@
 {
-  "version": "2.1.0",
-  "notes": "Fortnite 1.10, on trial.\n\nNew: Fortnite 1.10 (Chapter 1, Season 1). Add your 1.10 folder in Library and press Play. In our tests it signs in, opens a match and sends a player to it, but nobody has played one yet, so expect problems. Solo only, and building edits won't work. Hosting an empty 1.10 match took about a fifth of a 16-thread processor and 2.4 GB of memory on our test PC.\n\nVersions never mix. You're only matched with players and hosts on the same Fortnite version. 1.10 also gets its own game settings, and your usual ones come back when you close it.\n\nThe Epic Games Launcher stays out of the way. When starting the game opens it, Nova now hides its window. It keeps running in the tray.\n\nHosting fix. A match server could crash just before its match opened. That's fixed.\n\nFortnite 7.40 should play as before, but this release hasn't been tried on it yet. More versions will follow, one at a time.\n\nYou can update from inside the launcher if you're on 1.9.8 or newer. On anything older, download and run the installer below.",
-  "pub_date": "2026-12-25T10:40:47Z",
+  "version": "2.1.1",
+  "notes": "Fixes joining a Fortnite 1.10 match. Whoever hosts needs this version.\n\n- Fixed the \"InvalidParams\" error when a 1.10 player was sent to a match.\n- Fixed the match closing as soon as that player appeared.\n- 1.10 players now get their own skin and pickaxe instead of a random one.\n- Fixed a memory leak while hosting 1.10.\n\n1.10 is still on trial. In our tests a second game joined, rode the bus and was dropped over the island. Landing, looting, building and finishing a match have not been tried yet. In-game chat and party invites do not work on 1.10.",
+  "pub_date": "2026-12-25T12:13:11Z",
   "platforms": {
     "windows-x86_64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRR2locnZRRnY2bVJuSGFQQ3ZhR25HM2w4Z0VNc0pBTjdjZkxhK2o1MXJRTWZxQXZyMzc2S0g0VmJKYTFIT3RnKytvby9MM1FmcFpDRDlqNytJeWJwN0c3QzRVNG9heXdNPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4MTk1MjQ3CWZpbGU6UHJvamVjdCBMYXVuY2hlcl8yLjEuMF94NjQtc2V0dXAubnNpcy56aXAKeE9YME5udG9FNklGbzFCc0xyWEtEeHQ4czVWQ09FTHA5WE0zdVA3bEVtOXo2aXRFaFgxVVF2clN2V3Q4QWh4Y1FEL1VxUnlmYm5RK3FmNDBFS0pXQmc9PQo=",
-      "url": "https://github.com/JustAdev742/Project-Jovian/releases/download/v2.1.0/Project.Launcher_2.1.0_x64-setup.nsis.zip"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRR2locnZRRnY2bVVRS0ZvbE9lWjFMc3AyUnZGUTFYQXl5MFl6RFdRTUkrTy8rWUNtM2ovTTVVcmhRcFBoQXN1NTlLT2h1Si81U0hIQXVpS3hVaGlIT3ZMVTdzVGF0dXdrPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4MjAwNzkxCWZpbGU6UHJvamVjdCBMYXVuY2hlcl8yLjEuMV94NjQtc2V0dXAubnNpcy56aXAKK29YNHUyd3cwOUtCYS9nV00yamJpWWdKRFlYQXR1VXU3bnVKWktoNW16NHlFZXppOW9vMkNyQ2t1S1pXMlJPT3Y3T1REY1U3SjJxRTdhWFIrbzdmQ0E9PQo=",
+      "url": "https://github.com/JustAdev742/Project-Jovian/releases/download/v2.1.1/Project.Launcher_2.1.1_x64-setup.nsis.zip"
     }
   }
 }

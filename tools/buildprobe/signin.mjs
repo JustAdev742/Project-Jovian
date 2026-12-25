@@ -183,7 +183,7 @@ while (!quit && (Date.now() - t0 < Number(secs) * 1000 || (player?.end && Date.n
     else console.log(`${at()} the player joins:`, spawnSync(path.join(work, 'inject.exe'), [pids[0], joinDll], { encoding: 'utf8', windowsHide: true }).stdout.trim().replace('match server', 'test DLL'));
   }
   // The redirect now and then lets one request through to Epic, and the game then stays at the sign-in screen.
-  if (agentMode && !loaded && Date.now() - t0 > 80000) { console.log(`${at()} the host never got past signing in: run this again`); break; }
+  if (agentMode && !loaded && Date.now() - t0 > 130000) { console.log(`${at()} the host never got past signing in: run this again`); break; }
   if (player?.sent && !player.end) {
     const log = fs.readFileSync(playerLog, 'utf8');
     const how = /from NMT_Failure.*|Network Failure: .*|Critical error.*/i.exec(log.slice(log.lastIndexOf('EncryptionToken')))?.[0] ?? (/LoadMap\(\/Game\/Athena\/Maps\/Athena_Terrain/.test(log) && 'the island has loaded for the player');

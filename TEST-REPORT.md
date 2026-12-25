@@ -10,7 +10,8 @@ replaced instead of keeping the next player waiting.
 **Verified with two real 1.10 games on one PC** (`signin.mjs --join`: throwaway server, hidden desktop, joining 127.0.0.1)
 - the second game joins, loads the island, gets its character, its own skin and its own pickaxe
 - it stays in through the 45 s warm-up and the whole bus ride (about 2 min 15 s), is put out of the bus at the end of the
-  route, and is still connected when the storm phase begins. No crash in the last three runs
+  route, and is still connected when the storm phase begins (one run watched that far). No crash in the last four joins
+- the last of those used the finished 2.1.1 build, watched until the bus was under way
 - before the fixes the same test showed both faults: "InvalidParams", then the match server crashing as the player spawned
 
 **Freezes of 5 to 10 s in two of those runs were not Nova.** Another program was using 28 threads on this 16-thread PC. In
