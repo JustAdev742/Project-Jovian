@@ -6,6 +6,8 @@ import path from 'path';
 import { Config } from './config';
 import { initDatabase, rawDatabase } from './database';
 import { durable, durableUrl, startDurable, stopDurable } from './durable';
+import { initCommunity } from './services/community/store';
+import { communityRoutes, startCommunityClock } from './services/community/community.routes';
 import { initDiagnosticStore } from './services/nova/diagnostics.store';
 import { doctorDb } from './services/doctor/doctor.store';
 import { authMiddleware } from './middleware/auth.middleware';
@@ -57,12 +59,16 @@ async function main() {
   // Initialize directories and database
   Config.init();
   await initDatabase();
+  initCommunity(); // before the restore below, which only fills tables that exist
 
   // On a host that wipes its disk: bring the saved players back before anything can ask for them.
   if (durableUrl()) {
     initDiagnosticStore(); // its table has to exist to be restored into
     await startDurable(rawDatabase(), doctorDb);
   }
+
+  // Whatever fell due while the server slept happens now, before the first request is answered.
+  if (!Config.COORDINATOR_URL) startCommunityClock();
 
   // Diagnostics become durable here, and only here — the store shares the backend's SQLite file, so
   // it cannot come up before the database does. Everything recorded before this line is still
@@ -166,6 +172,7 @@ async function main() {
     await app.register(novaRoutes);
     await app.register(diagnosticsRoutes);
     await app.register(doctorRoutes);
+    await app.register(communityRoutes);
     await app.register(anticheatRoutes);
     await app.register(compatRoutes);
     // Registered LAST on purpose. Every static route above is claimed first, so the parametric

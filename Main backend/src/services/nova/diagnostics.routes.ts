@@ -425,7 +425,7 @@ export async function diagnosticsRoutes(fastify: FastifyInstance): Promise<void>
     // Where to land afterwards. Only Nova's own admin pages are accepted, so the sign-in form can
     // never be turned into an open redirect.
     const nextRaw = String((request.body as any)?.next || '');
-    const next = /^\/nova\/api\/(dashboard|doctor\/dashboard|doctor\/players\/[0-9a-f]{32})$/.test(nextRaw) ? nextRaw : '/nova/api/dashboard';
+    const next = /^\/nova\/api\/(dashboard|admin\/community|doctor\/dashboard|doctor\/players\/[0-9a-f]{32})$/.test(nextRaw) ? nextRaw : '/nova/api/dashboard';
 
     if (!expected || !sameSecret(supplied, expected)) {
       // Recorded like any other auth failure: repeated attempts on this endpoint are exactly the

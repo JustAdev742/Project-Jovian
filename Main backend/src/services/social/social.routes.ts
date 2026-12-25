@@ -1,3 +1,4 @@
+import { contentPage } from '../community/projections';
 import { FastifyInstance } from 'fastify';
 import { generateUUID } from '../../utils/uuid';
 import { getFriends, logTelemetry } from '../../database';
@@ -496,6 +497,8 @@ export async function socialRoutes(fastify: FastifyInstance): Promise<void> {
     const lobbySeason = Number((request as any).gameVersion?.major) || Config.SEASON_NUMBER;
 
     const now = new Date().toISOString();
+    // News, notices and the featured mode come from the community layer (admin page + votes).
+    const page = contentPage();
     return reply.send({
       _title: 'Fortnite Game',
       _activeDate: now,
@@ -507,23 +510,14 @@ export async function socialRoutes(fastify: FastifyInstance): Promise<void> {
       battleroyalenews: {
         news: {
           _type: 'Battle Royale News',
-          messages: [{
-            image: '', hidden: false, _type: 'CommonUI Simple Message Base',
-            adspace: 'NOVA', title: 'Welcome to Project Nova', body: 'Chapter 1 Season 7. Drop in with friends!',
-            spotlight: false,
-          }],
+          messages: page.messages,
           platform_messages: [],
-          motds: [{
-            entryType: 'Text', image: '', tileImage: '', hidden: false,
-            tabTitleOverride: 'Nova', _type: 'CommonUI Simple Message MOTD',
-            title: 'Welcome to Project Nova', body: 'Chapter 1 Season 7. Drop in with friends!',
-            spotlight: false, id: 'nova-motd-1',
-          }],
+          motds: page.motds,
         },
         _title: 'battleroyalenews', header: '', style: 'None', _noIndex: false, alwaysShow: false,
         _activeDate: '2018-08-17T16:00:00.000Z', lastModified: '2026-11-08T00:00:00.000Z', _locale: 'en-US',
       },
-      emergencynotice: { news: { _type: 'CommonUI Simple Message Base', messages: [] } },
+      emergencynotice: { news: { _type: 'CommonUI Simple Message Base', messages: page.emergency } },
       emergencynoticeoverride: {},
       subgameinfo: {
         battleroyale: {
@@ -540,7 +534,7 @@ export async function socialRoutes(fastify: FastifyInstance): Promise<void> {
         },
       },
       savetheworldnews: { news: { _type: 'CommonUI Simple Message Base', messages: [] } },
-      loginmessage: { loginmessage: { _type: 'CommonUI Simple Message Base', message: { image: '', _type: 'CommonUI Simple Message', title: 'Project Nova', body: 'Welcome.' } } },
+      loginmessage: { loginmessage: { _type: 'CommonUI Simple Message Base', message: page.login } },
       survivalmessage: { overrideablemessage: { _type: 'CommonUI Simple Message Base', message: { image: '', _type: 'CommonUI Simple Message', title: '', body: '' } } },
       athenamessage: { overrideablemessage: { _type: 'CommonUI Simple Message Base', message: { image: '', _type: 'CommonUI Simple Message', title: '', body: '' } } },
       tournamentinformation: { tournament_info: { tournaments: [] } },
@@ -561,8 +555,8 @@ export async function socialRoutes(fastify: FastifyInstance): Promise<void> {
         },
       },
       playlistinformation: {
-        frontend_matchmaking_header_style: 'None',
-        frontend_matchmaking_header_text: '',
+        frontend_matchmaking_header_style: page.headerText ? 'Basic' : 'None',
+        frontend_matchmaking_header_text: page.headerText,
         playlist_info: {
           playlists: [
             { image: '', playlist_name: 'Playlist_DefaultSolo', hidden: false, _type: 'FortPlaylistInfo' },
@@ -570,6 +564,7 @@ export async function socialRoutes(fastify: FastifyInstance): Promise<void> {
             { image: '', playlist_name: 'Playlist_DefaultSquad', hidden: false, _type: 'FortPlaylistInfo' },
             { image: '', playlist_name: 'Playlist_ShowdownAlt_Solo', hidden: false, _type: 'FortPlaylistInfo' },
             { image: '', playlist_name: 'Playlist_ShowdownAlt_Duos', hidden: false, _type: 'FortPlaylistInfo' },
+            ...page.playlists,
           ],
         },
       },

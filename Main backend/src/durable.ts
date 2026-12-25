@@ -57,6 +57,19 @@ const MAIN_TABLES: TableSpec[] = [
   { name: 'match_history' },
   { name: 'match_participants' },
   { name: 'diagnostics' },
+  // The community layer (services/community/store.ts). What people decided or announced goes at once;
+  // the running tallies of who played can wait for the next flush.
+  { name: 'community_events', urgent: true },
+  { name: 'community_announcements', urgent: true },
+  { name: 'community_votes', urgent: true },
+  { name: 'vote_options', urgent: true },
+  { name: 'vote_electorate', urgent: true },
+  { name: 'vote_ballots', urgent: true },
+  { name: 'rotation_overrides', urgent: true },
+  { name: 'event_rsvps', urgent: true },
+  { name: 'event_players' },
+  { name: 'play_days' },
+  { name: 'admin_audit', keep: 2000 },
 ];
 
 /** The fleet doctor's own database. Only the player list is needed before someone opens the dashboard. */

@@ -26,12 +26,16 @@ const HOUR = 3600;
 /** Exact path, or a prefix ending in '/'. Value: seconds a player's PC may reuse it before asking. */
 const SHARED: [string, number][] = [
   ['/fortnite/api/cloudstorage/system', 60],
+  // The mode menu is written into this one. The game compares it with the hash in the list above, so a
+  // copy older than the list would look corrupt: always ask (an unchanged file is an empty 304).
+  ['/fortnite/api/cloudstorage/system/DefaultGame.ini', 1],
   ['/fortnite/api/cloudstorage/system/', 60],
   ['/content/api/pages/fortnite-game', 60],
   ['/fortnite/api/calendar/v1/timeline', 60],
   ['/fortnite/api/storefront/v2/catalog', 300],
   ['/fortnite/api/storefront/v2/keychain', 6 * HOUR],
   ['/nova/api/news', 300],
+  ['/nova/api/community', 60],
   ['/nova/api/edge/base', 6 * HOUR],
 ];
 
