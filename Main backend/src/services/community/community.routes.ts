@@ -16,6 +16,7 @@ import { requireAuth } from '../../middleware/auth.middleware';
 import { MODES_740 } from '../../version/playlists-740';
 import { adminOk } from '../nova/diagnostics.routes';
 import * as s from './store';
+import { renderCommunityLogin, renderCommunityPage } from './admin.page';
 
 const RECENT_MS = 14 * 86_400_000;
 const mode = (name: string) => ({ mode: name, label: s.nameOf(s.modeOf(name)!) });
@@ -120,6 +121,17 @@ export async function communityRoutes(app: FastifyInstance): Promise<void> {
     })(request, reply);
   });
 
+  app.get('/nova/api/admin/community', async (request, reply) => {
+    const ok = adminOk(request);
+    return reply.status(ok ? 200 : 403).header('content-type', 'text/html; charset=utf-8').header('cache-control', 'no-store')
+      .send(ok ? renderCommunityPage(adminState()) : renderCommunityLogin());
+  });
+  // How many players a vote's rules would let in, while the admin is still choosing them.
+  app.get('/nova/api/admin/community/qualify', async (request, reply) => {
+    const q = request.query as any;
+    const n = (v: unknown, max: number) => Math.min(max, Math.max(0, Math.trunc(Number(v)) || 0));
+    return adminOk(request) ? reply.send({ count: s.wouldQualify(n(q.days, 365), n(q.played, 60)) }) : refuse(reply);
+  });
   app.get('/nova/api/admin/community/state', async (request, reply) => (adminOk(request) ? reply.send(adminState()) : refuse(reply)));
   app.get('/nova/api/admin/community/votes/:id/ballots', async (request, reply) => (adminOk(request)
     ? answer(() => ({ ballots: s.reviewBallots((request.params as any).id) }))(request, reply) : refuse(reply)));

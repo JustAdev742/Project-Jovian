@@ -4,20 +4,52 @@
     {
       "name": "nova-launcher-ui",
       "runtimeExecutable": "npm",
-      "runtimeArgs": ["--prefix", "Launcher", "run", "dev"],
+      "runtimeArgs": [
+        "--prefix",
+        "Launcher",
+        "run",
+        "dev"
+      ],
       "port": 1420
     },
     {
       "name": "nova-doctor-report",
       "runtimeExecutable": "node",
-      "runtimeArgs": ["doctor/nova-doctor.mjs", "serve"],
+      "runtimeArgs": [
+        "doctor/nova-doctor.mjs",
+        "serve"
+      ],
       "port": 4310
     },
     {
       "name": "fleet-doctor-e2e",
       "runtimeExecutable": "node",
-      "runtimeArgs": ["tools/fleet-e2e.mjs"],
+      "runtimeArgs": [
+        "tools/fleet-e2e.mjs"
+      ],
       "port": 3598
+    },
+    {
+      "name": "community-demo",
+      "runtimeExecutable": "node",
+      "runtimeArgs": [
+        "tools/community-demo.mjs"
+      ],
+      "port": 3599
+    },
+    {
+      "name": "launcher-community-demo",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": [
+        "--prefix",
+        "Launcher",
+        "run",
+        "dev",
+        "--",
+        "--mode",
+        "demo"
+      ],
+      "port": 1420
     }
   ]
 }

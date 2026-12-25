@@ -118,10 +118,11 @@ button,select,a{touch-action:manipulation;-webkit-tap-highlight-color:rgba(56,18
 @media (max-width:720px){.wrap{padding:20px 16px 48px}.hide-sm{display:none}}
 `;
 
-function page(title: string, body: string, script = ''): string {
+/** The frame every admin page shares. `css` is added after the common styles. */
+export function page(title: string, body: string, script = '', css = ''): string {
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="dark"><meta name="theme-color" content="#0F172A"><meta name="robots" content="noindex">
-<title>${esc(title)}</title><style>${CSS}</style></head><body>
+<title>${esc(title)}</title><style>${CSS}${css}</style></head><body>
 <a class="skip" href="#main">Skip to the content</a><div class="wrap">${body}</div>${script ? `<script>${script}</script>` : ''}</body></html>`;
 }
 
@@ -249,15 +250,15 @@ export function renderPlayerPage(d: { player: PlayerRow; report: { receivedAt: s
   return page(`${p.display_name} · Nova fleet doctor`, body, liveScript({ account: p.account_id, showWho: false }) + RELATIVE_TIMES);
 }
 
-export function renderLockedPage(next: string, message?: string): string {
-  const body = `<main id="main"><h1 class="verdict">Sign in to see the fleet doctor</h1>
+export function renderLockedPage(next: string, message?: string, heading = 'Sign in to see the fleet doctor', site = 'Nova fleet doctor'): string {
+  const body = `<main id="main"><h1 class="verdict">${esc(heading)}</h1>
   <p class="dim">${esc(message || 'This page shows every player’s problems, so it needs the admin secret (NOVA_AC_ADMIN_SECRET on the coordinator).')}</p>
   <form class="signin" method="post" action="/nova/api/dashboard/login">
     <input type="hidden" name="next" value="${esc(next)}">
     <label for="secret">Admin secret <input id="secret" name="secret" type="password" autocomplete="current-password" required></label>
     <button type="submit">Sign in</button></form>
   <p id="denied" class="alert" role="alert" hidden>The server rejected that secret. Copy NOVA_AC_ADMIN_SECRET from the coordinator again and paste it without spaces.</p></main>`;
-  return page('Sign in · Nova fleet doctor', body, `if(/[?&]denied=1/.test(location.search))document.getElementById('denied').hidden=false;`);
+  return page(`Sign in · ${site}`, body, `if(/[?&]denied=1/.test(location.search))document.getElementById('denied').hidden=false;`);
 }
 
 // ── the full report, rendered with the doctor's own renderer ─────────────────────────────────────

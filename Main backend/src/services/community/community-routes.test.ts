@@ -40,6 +40,34 @@ before(async () => {
 });
 after(async () => { await app?.close(); for (const f of [DB, `${DB}-wal`, `${DB}-shm`]) { try { fs.unlinkSync(f); } catch { /* fine */ } } });
 
+describe('admin page', () => {
+  test('asks for the secret, and shows nothing without it', async () => {
+    const r = await app.inject({ method: 'GET', url: '/nova/api/admin/community' });
+    assert.equal(r.statusCode, 403);
+    assert.match(r.body, /Sign in to run the community/);
+    assert.doesNotMatch(r.body, /id="state"/);
+    assert.equal((await app.inject({ method: 'GET', url: '/nova/api/admin/community/qualify' })).statusCode, 403);
+  });
+  test('a title cannot break out of the page', async () => {
+    const title = '</script><script>alert(1)</script>';
+    assert.equal((await post('/nova/api/admin/community/announcements', { title, body: 'x', surfaces: ['launcher'] }, admin)).statusCode, 200);
+    const r = await app.inject({ method: 'GET', url: '/nova/api/admin/community', headers: admin });
+    assert.equal(r.statusCode, 200);
+    assert.equal(r.headers['cache-control'], 'no-store');
+    assert.ok(!r.body.includes('<script>alert(1)'));
+    const state = JSON.parse(/id="state">([\s\S]*?)<\/script>/.exec(r.body)![1]);
+    const mine = state.announcements.find((a: any) => a.title === title);
+    assert.ok(mine, 'the title survives, as text');
+    await post(`/nova/api/admin/community/announcements/${mine.id}/delete`, {}, admin);
+  });
+  test('says how many players a vote would let in', async () => {
+    const count = async (q: string) => (await app.inject({ method: 'GET', url: `/nova/api/admin/community/qualify?${q}`, headers: admin })).json().count;
+    assert.equal(await count('days=1&played=1'), 1);
+    assert.equal(await count('days=300&played=1'), 0);
+    assert.equal(await count('days=nonsense&played=-4'), 1);
+  });
+});
+
 describe('admin', () => {
   test('nothing without the secret, and no form posts', async () => {
     for (const url of ['/votes', '/events', '/announcements', '/modes', '/feature', '/switches', '/votes/x/apply', '/votes/x/void']) {

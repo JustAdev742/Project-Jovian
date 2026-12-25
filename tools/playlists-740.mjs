@@ -51,7 +51,7 @@ for (const line of table.split('\n')) {
     name, // Two different modes are both titled "Unvaulted" in the game; the older one is told apart here.
     label: (name.startsWith('Playlist_Classic_') ? 'Classic' : uiName.replace(/\s*\((Solo|Duos|Squads)\)$/, '')), size: Number(squad), path: full,
     teamSize: Number(teamSize), teams: Number(teamCount), maxPlayers: Number(max),
-    modifiers: modifiers ? modifiers.split(',').map((s) => s.trim()).filter((s) => s && s !== 'None').length : 0,
+    modifiers: modifiers ? modifiers.split(',').map((s) => s.trim()).filter((s) => s && s !== 'None' && !s.startsWith('ResourceCapModifier_')).length : 0,
     blocked,
   });
 }
@@ -75,7 +75,7 @@ export interface Mode740 {
   teamSize: number;
   teams: number;
   maxPlayers: number;
-  /** Gameplay modifiers. 0 = loot and storm only, the safest kind. */
+  /** Special rules, not counting the resource cap every standard mode has. 0 = loot and storm only. */
   modifiers: number;
   blocked: string | null;
 }

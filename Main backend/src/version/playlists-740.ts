@@ -15,7 +15,7 @@ export interface Mode740 {
   teamSize: number;
   teams: number;
   maxPlayers: number;
-  /** Gameplay modifiers. 0 = loot and storm only, the safest kind. */
+  /** Special rules, not counting the resource cap every standard mode has. 0 = loot and storm only. */
   modifiers: number;
   blocked: string | null;
 }
@@ -44,19 +44,19 @@ export const MODES_740: readonly Mode740[] = [
   {"name":"Playlist_Close_Squad","label":"Close Encounters","size":4,"path":"/Game/Athena/Playlists/Shotguns/Playlist_Close_Squads","teamSize":4,"teams":100,"maxPlayers":100,"modifiers":1,"blocked":null},
   {"name":"Playlist_Creative_PlayOnly","label":"Creative Playgrounds","size":4,"path":"/Game/Athena/Playlists/Creative/Creative_PlayOnlyPlaylists/Playlist_Creative_PlayOnly","teamSize":8,"teams":2,"maxPlayers":16,"modifiers":3,"blocked":"players respawn"},
   {"name":"Playlist_Creative_TDM_v1","label":"Creative Team Battle","size":4,"path":"/Game/Athena/Playlists/Creative/Creative_PlayOnlyPlaylists/Playlist_Creative_TDM_v1","teamSize":8,"teams":2,"maxPlayers":16,"modifiers":3,"blocked":"players respawn"},
-  {"name":"Playlist_DefaultDuo","label":"Duos","size":2,"path":"/Game/Athena/Playlists/Playlist_DefaultDuo","teamSize":2,"teams":100,"maxPlayers":100,"modifiers":1,"blocked":null},
-  {"name":"Playlist_DefaultSolo","label":"Solo","size":1,"path":"/Game/Athena/Playlists/Playlist_DefaultSolo","teamSize":1,"teams":100,"maxPlayers":100,"modifiers":1,"blocked":null},
-  {"name":"Playlist_DefaultSquad","label":"Squads","size":4,"path":"/Game/Athena/Playlists/Playlist_DefaultSquad","teamSize":4,"teams":100,"maxPlayers":100,"modifiers":1,"blocked":null},
+  {"name":"Playlist_DefaultDuo","label":"Duos","size":2,"path":"/Game/Athena/Playlists/Playlist_DefaultDuo","teamSize":2,"teams":100,"maxPlayers":100,"modifiers":0,"blocked":null},
+  {"name":"Playlist_DefaultSolo","label":"Solo","size":1,"path":"/Game/Athena/Playlists/Playlist_DefaultSolo","teamSize":1,"teams":100,"maxPlayers":100,"modifiers":0,"blocked":null},
+  {"name":"Playlist_DefaultSquad","label":"Squads","size":4,"path":"/Game/Athena/Playlists/Playlist_DefaultSquad","teamSize":4,"teams":100,"maxPlayers":100,"modifiers":0,"blocked":null},
   {"name":"Playlist_Deimos_50","label":"Team Terror","size":4,"path":"/Game/Athena/Playlists/Deimos/Playlist_Deimos_50v50","teamSize":32,"teams":2,"maxPlayers":64,"modifiers":5,"blocked":"needs two battle buses"},
   {"name":"Playlist_Deimos_Duo_Winter","label":"Ice Storm","size":2,"path":"/Game/Athena/Playlists/Deimos/Playlist_Deimos_Duo_Winter","teamSize":2,"teams":100,"maxPlayers":100,"modifiers":4,"blocked":"needs extra map parts"},
   {"name":"Playlist_Deimos_Duo_WinterCN","label":"Ice Storm","size":2,"path":"/Game/Athena/Playlists/Deimos/Playlist_Deimos_Duo_WinterCN","teamSize":2,"teams":100,"maxPlayers":100,"modifiers":4,"blocked":"ends on a timer"},
-  {"name":"Playlist_Deimos_Duo_WinterShow","label":"Ice Storm","size":2,"path":"/Game/Athena/Playlists/Deimos/Playlist_Deimos_Duo_WinterShow","teamSize":2,"teams":100,"maxPlayers":100,"modifiers":5,"blocked":"needs extra map parts"},
+  {"name":"Playlist_Deimos_Duo_WinterShow","label":"Ice Storm","size":2,"path":"/Game/Athena/Playlists/Deimos/Playlist_Deimos_Duo_WinterShow","teamSize":2,"teams":100,"maxPlayers":100,"modifiers":4,"blocked":"needs extra map parts"},
   {"name":"Playlist_Deimos_Solo_Winter","label":"Ice Storm","size":1,"path":"/Game/Athena/Playlists/Deimos/Playlist_Deimos_Solo_Winter","teamSize":1,"teams":100,"maxPlayers":100,"modifiers":4,"blocked":"needs extra map parts"},
   {"name":"Playlist_Deimos_Solo_WinterCN","label":"Ice Storm","size":1,"path":"/Game/Athena/Playlists/Deimos/Playlist_Deimos_Solo_WinterCN","teamSize":1,"teams":100,"maxPlayers":100,"modifiers":4,"blocked":"ends on a timer"},
-  {"name":"Playlist_Deimos_Solo_WinterShow","label":"Ice Storm","size":1,"path":"/Game/Athena/Playlists/Deimos/Playlist_Deimos_Solo_WinterShow","teamSize":1,"teams":100,"maxPlayers":100,"modifiers":5,"blocked":"needs extra map parts"},
+  {"name":"Playlist_Deimos_Solo_WinterShow","label":"Ice Storm","size":1,"path":"/Game/Athena/Playlists/Deimos/Playlist_Deimos_Solo_WinterShow","teamSize":1,"teams":100,"maxPlayers":100,"modifiers":4,"blocked":"needs extra map parts"},
   {"name":"Playlist_Deimos_Squad_Winter","label":"Ice Storm","size":4,"path":"/Game/Athena/Playlists/Deimos/Playlist_Deimos_Squad_Winter","teamSize":4,"teams":100,"maxPlayers":100,"modifiers":4,"blocked":"needs extra map parts"},
   {"name":"Playlist_Deimos_Squad_WinterCN","label":"Ice Storm","size":4,"path":"/Game/Athena/Playlists/Deimos/Playlist_Deimos_Squad_WinterCN","teamSize":4,"teams":100,"maxPlayers":100,"modifiers":4,"blocked":"ends on a timer"},
-  {"name":"Playlist_Deimos_Squad_WinterShow","label":"Ice Storm","size":4,"path":"/Game/Athena/Playlists/Deimos/Playlist_Deimos_Squad_WinterShow","teamSize":4,"teams":100,"maxPlayers":100,"modifiers":5,"blocked":"needs extra map parts"},
+  {"name":"Playlist_Deimos_Squad_WinterShow","label":"Ice Storm","size":4,"path":"/Game/Athena/Playlists/Deimos/Playlist_Deimos_Squad_WinterShow","teamSize":4,"teams":100,"maxPlayers":100,"modifiers":4,"blocked":"needs extra map parts"},
   {"name":"Playlist_Disco_32","label":"Disco Domination","size":4,"path":"/Game/Athena/Playlists/50v50/Disco/Playlist_Disco_32","teamSize":32,"teams":2,"maxPlayers":64,"modifiers":2,"blocked":"won on points, not by the last team standing"},
   {"name":"Playlist_Disco_32_Alt","label":"Disco Domination","size":4,"path":"/Game/Athena/Playlists/50v50/Disco/Playlist_Disco_32_Alt","teamSize":32,"teams":2,"maxPlayers":64,"modifiers":2,"blocked":"won on points, not by the last team standing"},
   {"name":"Playlist_Final_12","label":"Final Fight (8 Teams of 12)","size":4,"path":"/Game/Athena/Playlists/Final/Playlist_Final_12","teamSize":12,"teams":8,"maxPlayers":96,"modifiers":1,"blocked":"ends on a timer"},
@@ -106,10 +106,10 @@ export const MODES_740: readonly Mode740[] = [
   {"name":"Playlist_Showdown_Solo","label":"Tournament","size":1,"path":"/Game/Athena/Playlists/Showdown/Playlist_Showdown_Solo","teamSize":1,"teams":100,"maxPlayers":100,"modifiers":0,"blocked":"waits for 90 players"},
   {"name":"Playlist_Showdown_Squads","label":"Tournament","size":4,"path":"/Game/Athena/Playlists/Showdown/Playlist_Showdown_Squads","teamSize":4,"teams":100,"maxPlayers":100,"modifiers":0,"blocked":"waits for 88 players"},
   {"name":"Playlist_Showdown_Trios","label":"Tournament","size":3,"path":"/Game/Athena/Playlists/Showdown/Playlist_Showdown_Trios","teamSize":3,"teams":99,"maxPlayers":99,"modifiers":0,"blocked":"waits for 90 players"},
-  {"name":"Playlist_ShowdownAlt_Duos","label":"Tournament","size":2,"path":"/Game/Athena/Playlists/Showdown/Playlist_ShowdownAlt_Duos","teamSize":2,"teams":100,"maxPlayers":100,"modifiers":2,"blocked":"waits for 90 players"},
-  {"name":"Playlist_ShowdownAlt_Solo","label":"Tournament","size":1,"path":"/Game/Athena/Playlists/Showdown/Playlist_ShowdownAlt_Solo","teamSize":1,"teams":100,"maxPlayers":100,"modifiers":2,"blocked":"waits for 90 players"},
-  {"name":"Playlist_ShowdownAlt_Squads","label":"Tournament","size":4,"path":"/Game/Athena/Playlists/Showdown/Playlist_ShowdownAlt_Squads","teamSize":4,"teams":100,"maxPlayers":100,"modifiers":2,"blocked":"waits for 88 players"},
-  {"name":"Playlist_ShowdownAlt_Trios","label":"Tournament","size":3,"path":"/Game/Athena/Playlists/Showdown/Playlist_ShowdownAlt_Trios","teamSize":3,"teams":99,"maxPlayers":99,"modifiers":2,"blocked":"waits for 90 players"},
+  {"name":"Playlist_ShowdownAlt_Duos","label":"Tournament","size":2,"path":"/Game/Athena/Playlists/Showdown/Playlist_ShowdownAlt_Duos","teamSize":2,"teams":100,"maxPlayers":100,"modifiers":1,"blocked":"waits for 90 players"},
+  {"name":"Playlist_ShowdownAlt_Solo","label":"Tournament","size":1,"path":"/Game/Athena/Playlists/Showdown/Playlist_ShowdownAlt_Solo","teamSize":1,"teams":100,"maxPlayers":100,"modifiers":1,"blocked":"waits for 90 players"},
+  {"name":"Playlist_ShowdownAlt_Squads","label":"Tournament","size":4,"path":"/Game/Athena/Playlists/Showdown/Playlist_ShowdownAlt_Squads","teamSize":4,"teams":100,"maxPlayers":100,"modifiers":1,"blocked":"waits for 88 players"},
+  {"name":"Playlist_ShowdownAlt_Trios","label":"Tournament","size":3,"path":"/Game/Athena/Playlists/Showdown/Playlist_ShowdownAlt_Trios","teamSize":3,"teams":99,"maxPlayers":99,"modifiers":1,"blocked":"waits for 90 players"},
   {"name":"Playlist_Slide_Duos","label":"Slide","size":2,"path":"/Game/Athena/Playlists/Slide/Playlist_Slide_Duos","teamSize":2,"teams":100,"maxPlayers":100,"modifiers":1,"blocked":null},
   {"name":"Playlist_Slide_Solo","label":"Slide","size":1,"path":"/Game/Athena/Playlists/Slide/Playlist_Slide_Solo","teamSize":1,"teams":100,"maxPlayers":100,"modifiers":1,"blocked":null},
   {"name":"Playlist_Slide_Squads","label":"Slide","size":4,"path":"/Game/Athena/Playlists/Slide/Playlist_Slide_Squads","teamSize":4,"teams":100,"maxPlayers":100,"modifiers":1,"blocked":null},
