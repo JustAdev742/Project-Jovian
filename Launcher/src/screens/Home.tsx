@@ -50,7 +50,7 @@ export default function Home({ api, user }: { api: LauncherApi; user: Session | 
   const { feed } = useCommunityFeed(5 * 60_000);
   const vote = feed?.votes.find((v) => v.status === "open");
   const event = feed?.events.find((e) => e.status === "live");
-  const note = vote ? { text: `Voting is open: ${vote.title}`, action: "Vote" } : event ? { text: `${event.title} is live`, action: "See the event" } : null;
+  const note = vote ? { text: `Voting is open: ${vote.title}`, action: "See the vote" } : event ? { text: `${event.title} is live`, action: "See the event" } : null;
 
   const cards = [
     { icon: <Users aria-hidden size={17} />, label: "Players", value: stats.online ? stats.players : "—", tone: "accent" as const },

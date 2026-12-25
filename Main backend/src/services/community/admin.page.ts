@@ -32,11 +32,12 @@ button.btn.main:hover{background:var(--focus-hover);border-color:var(--focus-hov
 button.btn.risky{color:#FCA5A5}
 button.btn[aria-busy=true],button.btn:disabled{opacity:.6;cursor:progress}
 .tally{display:grid;grid-template-columns:minmax(0,max-content) minmax(60px,320px) max-content;gap:6px 14px;align-items:center;margin:10px 0 0;font-size:15px}
+.tally>span{min-width:0;overflow-wrap:anywhere}
 .tally .bar{height:10px;border-radius:0 4px 4px 0;background:var(--muted)}
 .tally .bar i{display:block;height:100%;border-radius:inherit;background:var(--focus)}
 .tally .n{font-variant-numeric:tabular-nums;color:var(--dim)}
 .chips{display:flex;flex-wrap:wrap;gap:8px;list-style:none;margin:0;padding:0}
-.chips li{border:1px solid var(--line);border-radius:6px;padding:6px 12px;font-size:15px}
+.chips li{border:1px solid var(--line);border-radius:6px;padding:6px 12px;font-size:15px;display:flex;flex-wrap:wrap;align-items:center;overflow-wrap:anywhere;min-width:0}
 .chips small{color:var(--dim);font-size:14px;margin-left:6px}
 .switch{display:flex;gap:12px;align-items:flex-start;padding:12px 0;max-width:78ch}
 .switch input,.checks input,.kinds input{width:18px;height:18px;margin:3px 0 0;accent-color:var(--focus);flex:none}
@@ -55,6 +56,7 @@ dialog h2{margin:0 0 16px}
 .two{display:grid;grid-template-columns:1fr 1fr;gap:0 16px}
 .checks{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:2px 14px}
 .checks.scroll{max-height:220px;overflow:auto;border:1px solid var(--line);border-radius:6px;padding:8px 12px;margin-top:8px}
+.checks small{display:block;font-size:14px}
 .checks label,.kinds label{display:flex;gap:9px;align-items:flex-start;padding:5px 0;font-size:15px}
 .kinds{display:flex;flex-wrap:wrap;gap:4px 22px}
 .choice{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;margin:0 0 8px}
@@ -62,10 +64,11 @@ dialog h2{margin:0 0 16px}
 .foot .left{margin-right:auto}
 .alert:empty{display:none}
 .alert{margin:0 0 14px;overflow-wrap:anywhere}
+.table-wrap{position:relative}
 #toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);max-width:calc(100vw - 32px);background:var(--muted);border:1px solid var(--control);border-radius:8px;padding:10px 16px;font-size:15px}
 #toast:empty{display:none}
 summary{cursor:pointer;color:var(--focus);padding:6px 0}
-@media (max-width:560px){.two{grid-template-columns:1fr}.tally{grid-template-columns:1fr max-content}.tally .bar{grid-column:1/-1;grid-row:auto}}
+@media (max-width:560px){.two{grid-template-columns:1fr}.tally{grid-template-columns:minmax(0,1fr) max-content;grid-auto-flow:row dense}.tally .bar{grid-column:1/-1}.tally .n{grid-column:2}}
 `;
 
 const BODY = `<header>
@@ -76,9 +79,9 @@ const BODY = `<header>
   <section aria-labelledby="h-votes"><div class="head"><h2 id="h-votes" tabindex="-1">Votes</h2><button type="button" class="btn" data-key="new-vote" id="new-vote">New vote</button></div><ul class="items" id="votes"></ul></section>
   <section aria-labelledby="h-events"><div class="head"><h2 id="h-events" tabindex="-1">Events</h2><button type="button" class="btn" data-key="new-event" id="new-event">New event</button></div><ul class="items" id="events"></ul></section>
   <section aria-labelledby="h-news"><div class="head"><h2 id="h-news" tabindex="-1">Announcements</h2><button type="button" class="btn" data-key="new-news" id="new-news">New announcement</button></div><ul class="items" id="news"></ul></section>
-  <section aria-labelledby="h-modes"><div class="head"><h2 id="h-modes" tabindex="-1">Modes players can pick</h2><div class="acts" style="margin:0"><button type="button" class="btn" data-key="feature" id="feature">Feature a mode</button><button type="button" class="btn" data-key="always" id="always">Change the permanent modes</button></div></div><ul class="chips" id="modes"></ul></section>
+  <section aria-labelledby="h-modes"><div class="head"><h2 id="h-modes" tabindex="-1">Modes players can pick</h2><div class="acts" style="margin:0"><button type="button" class="btn" data-key="feature" id="feature">Feature a mode</button><button type="button" class="btn" data-key="always" id="always">Change the always-on modes</button></div></div><ul class="chips" id="modes"></ul></section>
   <section aria-labelledby="h-host"><div class="head"><h2 id="h-host" tabindex="-1">Match servers</h2></div>
-    <p class="dim">Both start switched off because no real match has proved them yet. A change reaches each match server the next time it starts.</p><div id="switches"></div></section>
+    <p class="dim">Both start switched off because they haven’t been tested in a real match yet. A change reaches each match server the next time it starts.</p><div id="switches"></div></section>
   <section aria-labelledby="h-audit"><div class="head"><h2 id="h-audit" tabindex="-1">Recent changes</h2></div><details><summary>Show the last 40</summary><div class="table-wrap" tabindex="0" role="region" aria-label="Recent changes, scrolls sideways on narrow screens"><table><thead><tr><th scope="col">When</th><th scope="col">Who</th><th scope="col">Change</th><th scope="col">Details</th></tr></thead><tbody id="audit"></tbody></table></div></details></section>
 </main>
 <dialog id="dlg" aria-label="Editor"></dialog><p id="toast" role="status"></p>
@@ -91,7 +94,7 @@ const SCRIPT = String.raw`
   function h(tag,p){var e=document.createElement(tag),k,late={};for(k in p||{}){var v=p[k];if(v==null||v===false)continue;if(k==='class')e.className=v;else if(k.slice(0,2)==='on')e.addEventListener(k.slice(2),v);else if(k==='value'||k==='checked')late[k]=v;else e.setAttribute(k,v===true?'':v)}
     for(var i=2;i<arguments.length;i++)add(e,arguments[i]);for(k in late)e[k]=late[k];return e}
   function fill(id){var e=$(id);e.textContent='';for(var i=1;i<arguments.length;i++)add(e,arguments[i])}
-  var fmt=new Intl.DateTimeFormat(undefined,{dateStyle:'medium',timeStyle:'short'}),rel=new Intl.RelativeTimeFormat(undefined,{numeric:'auto'});
+  var fmt=new Intl.DateTimeFormat(undefined,{dateStyle:'medium',timeStyle:'short'}),brief=new Intl.DateTimeFormat(undefined,{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}),rel=new Intl.RelativeTimeFormat(undefined,{numeric:'auto'});
   function time(iso){if(!iso)return 'no time set';var s=(Date.parse(iso)-Date.now())/1000,a=Math.abs(s),r=a<3600?rel.format(Math.round(s/60),'minute'):a<172800?rel.format(Math.round(s/3600),'hour'):rel.format(Math.round(s/86400),'day');return h('time',{datetime:iso},fmt.format(new Date(iso))+' ('+r+')')}
   function many(n,one,more){return n+' '+(n===1?one:more||one+'s')}
   function names(list){return new Intl.ListFormat(undefined,{type:'conjunction'}).format(list)}
@@ -108,12 +111,17 @@ const SCRIPT = String.raw`
   var toastTimer;function toast(t){$('toast').textContent=t;clearTimeout(toastTimer);toastTimer=setTimeout(function(){$('toast').textContent=''},8000)}
   function busy(b,on){if(b){b.disabled=on;b.setAttribute('aria-busy',String(on))}}
   /** Do it, say so, show the new state. Errors go in the open dialog, or the toast. */
-  function run(b,url,body,done){busy(b,true);return post(url,body).then(function(){if(dlg.open)dlg.close();toast(done);return refresh()}).catch(function(e){var a=dlg.open&&$('dlg-error');if(a){a.textContent=e.message;a.scrollIntoView({block:'nearest'})}else toast(e.message)}).then(function(){busy(b,false)})}
+  function run(b,url,body,done){busy(b,true);return post(url,body).then(function(){if(dlg.open)dlg.close();toast(done);return refresh()}).catch(function(e){var a=dlg.open&&$('dlg-error');if(a){a.textContent=e.message;a.scrollIntoView({block:'nearest'})}else toast(e.message)}).then(function(){busy(b,false);if(b&&dlg.open)b.focus()})}
 
   // ── dialogs ──
   function field(label,input,hint){var id='f'+(++ids);input.id=id;if(hint)input.setAttribute('aria-describedby',id+'h');return h('div',{class:'f'},h('label',{for:id},label),input,hint&&h('p',{class:'hint',id:id+'h'},hint))}
   function group(label,hint){var id='g'+(++ids);return h('fieldset',{class:'f','aria-describedby':hint?id:null},h('legend',null,label),[].slice.call(arguments,2),hint&&h('p',{class:'hint',id:id},hint))}
-  function open(title,fields,buttons,submit){var form=h('form',{onsubmit:function(e){e.preventDefault();$('dlg-error').textContent='';submit(e.submitter||form.querySelector('button.main'))}},h('h2',{id:'dlg-title'},title),fields,h('p',{class:'alert',id:'dlg-error',role:'alert'}),h('div',{class:'foot'},h('button',{type:'button',class:'btn left',onclick:function(){dlg.close()}},buttons.close||'Go back'),buttons.list));dlg.textContent='';dlg.appendChild(form);dlg.setAttribute('aria-labelledby','dlg-title');dlg.showModal()}
+  /** Leaving a form with something typed in it takes a second press. 'Close' dialogs have nothing to lose. */
+  var leave=function(){dlg.close()};
+  dlg.addEventListener('cancel',function(e){leave(e)});
+  function open(title,fields,buttons,submit){var dirty=false,warned=false,back=h('button',{type:'button',class:'btn left',onclick:function(){leave()}},buttons.close||'Go back');
+    leave=function(e){if(!dirty||warned||buttons.close)return dlg.close();if(e)e.preventDefault();warned=true;back.textContent='Discard changes';$('dlg-error').textContent='What you typed isn’t saved. Press “Discard changes” to lose it, or carry on editing.';back.focus()};
+    var form=h('form',{onsubmit:function(e){e.preventDefault();$('dlg-error').textContent='';submit(e.submitter||form.querySelector('button.main'))}},h('h2',{id:'dlg-title'},title),fields,h('p',{class:'alert',id:'dlg-error',role:'alert'}),h('div',{class:'foot'},back,buttons.list));form.addEventListener('input',function(){dirty=true;if(warned){warned=false;back.textContent='Go back';$('dlg-error').textContent=''}});dlg.textContent='';dlg.appendChild(form);dlg.setAttribute('aria-labelledby','dlg-title');dlg.showModal()}
   function confirm(title,text,label,url,done,body){open(title,h('p',null,text),{list:h('button',{type:'submit',class:'btn main'},label)},function(b){run(b,url,body,done)})}
   function input(type,value,more){return h('input',Object.assign({type:type,value:value==null?'':value,autocomplete:'off'},more))}
   function area(value,max){return h('textarea',{maxlength:max,value:value||''})}
@@ -137,24 +145,25 @@ const SCRIPT = String.raw`
       if(opts.length<6)rows.appendChild(h('button',{type:'button',class:'btn',onclick:function(){opts.push({label:'',mode:null});choices();var all=rows.querySelectorAll('.choice input,.choice select');all[all.length-1].focus()}},'Add a choice'));hours.hidden=kind!=='mode'}
     function pick(value,text){return h('label',null,h('input',{type:'radio',name:'kind',value:value,checked:kind===value,onchange:function(){kind=value;choices()}}),h('span',null,text))}
     choices();check();
+    var go=h('button',{type:'submit',class:'btn main'});function name(){go.textContent=v&&v.status==='scheduled'?'Save vote':Date.parse(toIso(opens.value))>Date.now()?'Schedule vote':'Start vote'}opens.addEventListener('input',name);name();
     open(v?'Edit vote':'New vote',[group('What are players choosing?',null,h('div',{class:'kinds'},pick('mode','A mode, which switches on when it wins'),pick('poll','Anything else'))),field('Question',title),field('Details (optional)',desc),
       group('Choices',kind==='mode'?STAR:null,rows),h('div',{class:'two'},field('Opens',opens,'Leave empty to open it straight away.'),field('Closes',closes)),
       h('div',{class:'two'},field('Account age needed, in days',days),field('Days played needed',played)),count,h('div',{class:'two'},hours,field('Minutes to review before it takes effect',wait))],
-      {list:[h('button',{type:'submit',class:'btn',value:'draft'},'Save as draft'),h('button',{type:'submit',class:'btn main'},v&&v.status==='scheduled'?'Save vote':'Start vote')]},
+      {list:[h('button',{type:'submit',class:'btn',value:'draft'},'Save as draft'),go]},
       function(b){var draft=b.value==='draft';run(b,'/votes'+(v?'/'+v.id:''),{title:title.value,description:desc.value,kind:kind,options:opts.map(function(o){return kind==='mode'?{mode:o.mode}:{label:o.label}}),opensAt:toIso(opens.value),closesAt:toIso(closes.value),minAccountDays:days.value,minPlayDays:played.value,featureHours:hours.querySelector('input').value,applyDelayMinutes:wait.value,draft:draft,rev:v?v.rev:undefined},draft?'Draft saved. Players can’t see it.':'Vote saved.')})}
 
   function eventForm(e){var title=input('text',e&&e.title,{maxlength:80,required:true}),sum=input('text',e&&e.summary,{maxlength:160}),body=area(e&&e.body,2000),starts=input('datetime-local',toLocal(e&&e.startsAt),{disabled:e&&e.status==='live'}),ends=input('datetime-local',toLocal(e&&e.endsAt)),modes=modeChecks('Modes switched on during the event',e?e.modes:[]);
     open(e?'Edit event':'New event',[field('Name',title),field('One-line summary',sum,'Shown in the launcher and in the game’s news.'),field('Details (optional)',body),h('div',{class:'two'},field('Starts',starts,'Leave both empty to keep it as a draft.'),field('Ends',ends)),modes],{list:h('button',{type:'submit',class:'btn main'},'Save event')},
       function(b){run(b,'/events'+(e?'/'+e.id:''),{title:title.value,summary:sum.value,body:body.value,startsAt:e&&e.status==='live'?e.startsAt:toIso(starts.value),endsAt:toIso(ends.value),modes:modes.values(),rev:e?e.rev:undefined},'Event saved.')})}
 
-  var PLACES=[['launcher','Launcher'],['news','News in the lobby'],['urgent','Urgent notice in the game'],['login','Message at sign-in'],['matchmaking','Heading above the modes']];
+  var PLACES=[['launcher','Launcher','On the Community screen.'],['news','Lobby news','On the news page in the game’s lobby.'],['urgent','Urgent notice','A notice that pops up in the game. Only two show at once.'],['login','Sign-in message','Shown while the game signs in.'],['matchmaking','Mode screen','One line above the list of modes, cut to 60 characters.']];
   function newsForm(a){var title=input('text',a&&a.title,{maxlength:80,required:true}),body=area(a&&a.body,600),starts=input('datetime-local',toLocal(a&&a.startsAt)),ends=input('datetime-local',toLocal(a&&a.endsAt)),first=h('input',{type:'checkbox',checked:!!a&&a.priority>0}),on=a?a.surfaces:['launcher','news'];body.required=true;
-    var boxes=PLACES.map(function(p){return h('label',null,h('input',{type:'checkbox',value:p[0],checked:on.indexOf(p[0])>=0}),h('span',null,p[1]))});
+    var boxes=PLACES.map(function(p){return h('label',null,h('input',{type:'checkbox',value:p[0],checked:on.indexOf(p[0])>=0}),h('span',null,p[1],h('small',{class:'dim'},p[2])))});
     open(a?'Edit announcement':'New announcement',[field('Title',title),field('Message',body),group('Where it appears',null,h('div',{class:'checks'},boxes)),h('div',{class:'two'},field('Starts',starts,'Leave empty to start now.'),field('Ends',ends,'Leave empty to keep it until you delete it.')),h('div',{class:'f checks'},h('label',null,first,h('span',null,'Show it above other announcements')))],{list:h('button',{type:'submit',class:'btn main'},'Publish')},
-      function(b){run(b,'/announcements'+(a?'/'+a.id:''),{title:title.value,body:body.value,surfaces:boxes.map(function(x){return x.firstChild}).filter(function(i){return i.checked}).map(function(i){return i.value}),startsAt:toIso(starts.value),endsAt:toIso(ends.value),priority:first.checked?(a&&a.priority||5):0},'Announcement published.')})}
+      function(b){run(b,'/announcements'+(a?'/'+a.id:''),{title:title.value,body:body.value,surfaces:boxes.map(function(x){return x.firstChild}).filter(function(i){return i.checked}).map(function(i){return i.value}),startsAt:toIso(starts.value),endsAt:toIso(ends.value),priority:first.checked?(a&&a.priority||5):0},Date.parse(toIso(starts.value))>Date.now()?'Announcement scheduled.':'Announcement published.')})}
 
   function review(v){call('/votes/'+v.id+'/ballots').then(function(j){var why=input('text','',{maxlength:200}),done=['applied','cancelled'].indexOf(v.status)>=0,label=function(id){return (v.options.filter(function(o){return o.id===id})[0]||{}).label||'?'};
-      open('Ballots in “'+v.title+'”',[j.ballots.length?[h('p',{class:'dim'},'A flag is a reason to look, not proof of cheating.'),!done&&field('Reason for removing a ballot',why,'Kept in the record of changes.'),h('div',{class:'table-wrap f',tabindex:'0',role:'region','aria-label':'Ballots'},h('table',null,h('thead',null,h('tr',null,['Player','Choice','When','Flags',''].map(function(t){return h('th',{scope:'col'},t||h('span',{class:'sr-only'},'Remove'))}))),h('tbody',null,j.ballots.map(function(b){return h('tr',null,h('td',{translate:'no'},b.name),h('td',null,label(b.optionId)),h('td',null,time(b.castAt)),h('td',{class:b.flags.length?'warn':'dim'},b.voided?'Removed: '+b.voided:b.flags.join(', ')||'None'),h('td',null,!b.voided&&!done&&h('button',{type:'button',class:'btn risky','aria-label':'Remove '+b.name+'’s ballot',onclick:function(e){if(!why.value.trim()){$('dlg-error').textContent='Write a reason first.';why.focus();return}run(e.currentTarget,'/votes/'+v.id+'/void',{accountId:b.accountId,reason:why.value},'Ballot removed.')}},'Remove')))}))))]:h('p',null,'Nobody has voted yet.')],{close:'Close',list:null},function(){})}).catch(function(e){toast(e.message)})}
+      open('Ballots in “'+v.title+'”',[j.ballots.length?[h('p',{class:'dim'},'A flag is a reason to look, not proof of cheating.'),!done&&field('Reason for removing a ballot',why,'Kept in the record of changes.'),h('div',{class:'table-wrap f',tabindex:'0',role:'region','aria-label':'Ballots'},h('table',null,h('thead',null,h('tr',null,['Player','Choice','When','Flags',''].map(function(t){return h('th',{scope:'col'},t||h('span',{class:'sr-only'},'Remove'))}))),h('tbody',null,j.ballots.map(function(b){return h('tr',null,h('td',{translate:'no'},b.name),h('td',null,label(b.optionId)),h('td',null,h('time',{datetime:b.castAt},brief.format(new Date(b.castAt)))),h('td',{class:b.flags.length?'warn':'dim'},b.voided?'Removed: '+b.voided:b.flags.join(', ')||'None'),h('td',null,!b.voided&&!done&&h('button',{type:'button',class:'btn risky','aria-label':'Remove '+b.name+'’s ballot',onclick:function(e){if(!why.value.trim()){$('dlg-error').textContent='Write a reason first.';why.focus();return}$('dlg-error').textContent='';if(e.currentTarget.textContent==='Remove'){e.currentTarget.textContent='Confirm removal';e.currentTarget.setAttribute('aria-label','Confirm removing '+b.name+'’s ballot. This can’t be undone.');return}run(e.currentTarget,'/votes/'+v.id+'/void',{accountId:b.accountId,reason:why.value},'Ballot removed.')}},'Remove')))}))))]:h('p',null,'Nobody has voted yet.')],{close:'Close',list:null},function(){})}).catch(function(e){toast(e.message)})}
 
   // ── drawing ──
   function btn(key,label,fn,cls){return h('button',{type:'button',class:'btn '+(cls||''),'data-key':key,onclick:fn},label)}
@@ -189,7 +198,7 @@ const SCRIPT = String.raw`
     return item(a.title,st,[h('p',{class:'body'},a.body),facts(names(a.surfaces.map(function(s){return PLACES.filter(function(p){return p[0]===s})[0][1]})),a.endsAt?h('span',null,'Ends ',time(a.endsAt)):'No end time')],[btn(a.id+'edit','Edit',function(){newsForm(a)}),btn(a.id+'del','Delete',function(){confirm('Delete this announcement?','It disappears everywhere. This can’t be undone.','Delete','/announcements/'+a.id+'/delete','Announcement deleted.')},'risky')])}
 
   function draw(){
-    var key=document.activeElement&&document.activeElement.getAttribute('data-key'),live=S.events.filter(function(e){return e.status==='live'}),voting=S.votes.filter(function(v){return v.status==='open'}),stuck=S.votes.filter(function(v){return v.status==='needs_decision'});
+    var from=document.activeElement,key=from&&from.getAttribute('data-key'),home=key&&from.closest('section'),live=S.events.filter(function(e){return e.status==='live'}),voting=S.votes.filter(function(v){return v.status==='open'}),stuck=S.votes.filter(function(v){return v.status==='needs_decision'});
     var on=[live.length&&many(live.length,'event')+(live.length===1?' is live':' are live'),voting.length&&(voting.length===1?'voting is open':voting.length+' votes are open')].filter(Boolean).join(' and ');
     $('verdict').textContent=stuck.length?(stuck.length===1?'“'+stuck[0].title+'” ended without a clear winner. Choose one.':stuck.length+' votes need you to choose a winner.'):on?on.charAt(0).toUpperCase()+on.slice(1)+'.':'Nothing is running right now.';
     $('lede').textContent='Players can pick '+names(S.offered.map(modeName))+'.';
@@ -198,15 +207,15 @@ const SCRIPT = String.raw`
     fill('events',S.events.length?S.events.map(eventItem):none('No events yet. An event can switch modes on while it runs.'));
     fill('news',S.announcements.length?S.announcements.map(newsItem):none('No announcements yet.'));
     fill('modes',S.offered.map(function(m){var r=S.rotation.filter(function(x){return x.mode===m})[0],ev=live.filter(function(e){return e.modes.indexOf(m)>=0})[0],always=S.baseModes.indexOf(m)>=0;
-      return h('li',null,modeName(m),h('small',null,always?'always':r?['until ',time(r.endsAt)]:ev?'during “'+ev.title+'”':''),!always&&r&&[' ',h('button',{type:'button',class:'link','data-key':r.id,'aria-label':'Stop featuring '+modeName(m),onclick:function(){confirm('Stop featuring '+modeName(m)+'?','Players won’t be able to pick it for new matches.','Stop featuring','/feature/'+r.id+'/end','Mode switched off.')}},'Stop')])}));
-    fill('switches',[['teams','Put players on separate teams','Without this, 7.40 puts everyone on the same team, so players in a Solo match can’t damage each other.'],['teamEnd','End the match when one team is left','Needed for Duos and Squads. It only works together with separate teams.']].map(function(w){var id='sw-'+w[0];return h('div',{class:'switch'},h('input',{type:'checkbox',id:id,'data-key':id,'aria-describedby':id+'h',checked:S.switches[w[0]],onchange:function(e){var b={},box=e.currentTarget;b[w[0]]=box.checked;run(null,'/switches',b,(box.checked?'Switched on: ':'Switched off: ')+w[1].toLowerCase()+'.').then(function(){var now=$(id);if(now)now.checked=S.switches[w[0]]})}}),h('div',null,h('label',{for:id},h('strong',null,w[1])),h('span',{class:'dim',id:id+'h'},w[2])))}));
+      return h('li',null,modeName(m),h('small',null,always?'always on':r?['until ',time(r.endsAt)]:ev?'during “'+ev.title+'”':''),!always&&r&&[' ',h('button',{type:'button',class:'link','data-key':r.id,'aria-label':'Stop featuring '+modeName(m),onclick:function(){confirm('Stop featuring '+modeName(m)+'?','Players won’t be able to pick it for new matches.','Stop featuring','/feature/'+r.id+'/end','Mode switched off.')}},'Stop')])}));
+    fill('switches',[['teams','Put players on separate teams','Without this, the game puts everyone on the same team, so players in a Solo match can’t damage each other.'],['teamEnd','End the match when one team is left','Needed for Duos and Squads. It only works together with separate teams.']].map(function(w){var id='sw-'+w[0];return h('div',{class:'switch'},h('input',{type:'checkbox',id:id,'data-key':id,'aria-describedby':id+'h',checked:S.switches[w[0]],onchange:function(e){var b={},box=e.currentTarget;b[w[0]]=box.checked;run(null,'/switches',b,(box.checked?'Switched on: ':'Switched off: ')+w[1].toLowerCase()+'.').then(function(){var now=$(id);if(now)now.checked=S.switches[w[0]]})}}),h('div',null,h('label',{for:id},h('strong',null,w[1])),h('span',{class:'dim',id:id+'h'},w[2])))}));
     fill('audit',S.audit.map(function(a){return h('tr',null,h('td',{class:'state'},time(a.at)),h('td',null,a.actor),h('td',null,a.action.replace(/:/g,' ')),h('td',null,h('code',null,String(a.detail&&a.detail!=='null'?a.detail:a.target).slice(0,300))))}));
-    if(key&&!dlg.open){var again=[].filter.call(document.querySelectorAll('[data-key]'),function(e){return e.getAttribute('data-key')===key})[0];if(again)again.focus()}
+    if(key&&!dlg.open){var again=[].filter.call(document.querySelectorAll('[data-key]'),function(e){return e.getAttribute('data-key')===key})[0]||(home&&home.querySelector('h2'));if(again)again.focus()}
   }
   $('zone').textContent='Times are in your time zone, '+Intl.DateTimeFormat().resolvedOptions().timeZone.replace(/_/g,' ');
   $('new-vote').onclick=function(){voteForm()};$('new-event').onclick=function(){eventForm()};$('new-news').onclick=function(){newsForm()};
   $('feature').onclick=function(){var m=modeSelect(),n=input('number',24,{min:1,max:2160});m.removeAttribute('aria-label');open('Feature a mode',[field('Mode',m,STAR),field('For how many hours?',n)],{list:h('button',{type:'submit',class:'btn main'},'Feature it')},function(b){run(b,'/feature',{mode:m.value,hours:n.value},'Mode switched on.')})};
-  $('always').onclick=function(){var g=modeChecks('Always on offer',S.baseModes,'always');open('Permanent modes',[h('p',{class:'dim'},'Each mode needs its own match server, so more modes means fewer players in each match. Solo is always on.'),g],{list:h('button',{type:'submit',class:'btn main'},'Save modes')},function(b){run(b,'/modes',{modes:g.values()},'Modes saved.')})};
+  $('always').onclick=function(){var g=modeChecks('Modes that are always on',S.baseModes,'always');open('Always-on modes',[h('p',{class:'dim'},'Each mode needs its own match server, so more modes means fewer players in each match. Solo is always on.'),g],{list:h('button',{type:'submit',class:'btn main'},'Save modes')},function(b){run(b,'/modes',{modes:g.values()},'Modes saved.')})};
   document.addEventListener('visibilitychange',function(){if(!document.hidden&&!dlg.open&&Date.now()-loadedAt>30000)refresh().catch(function(e){toast(e.message)})});
   draw();
 })();`;

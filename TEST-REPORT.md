@@ -7,7 +7,7 @@ What is verified, how, and what is not. Update with every release. Newest first.
 **Automated, all passing**
 - backend `npm test`: 447 tests in 34 files (community store, routes, admin page and projections; mode matching;
   a used or busy server is never restarted for another mode)
-- `fort_version.rs` unit tests: 7.40 accepted; 7.401, 44.00 and 2017 builds refused; unreadable builds let
+- `fort_version.rs` unit tests: 7.40 accepted; 7.401, 27.11, 44.00 and 2017 builds refused; unreadable builds let
   through; a version split across two reads still found
 - accesslint on the running pages: launcher Community screen (a player who can vote, one who cannot), admin
   page, and its vote and event dialogs: no violations

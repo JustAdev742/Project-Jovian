@@ -51,14 +51,14 @@ function OpenVote({ vote, mine, failed, onVote }: { vote: Vote; mine?: Mine["vot
         : "Choose one. Results appear when voting closes.";
   return (
     <Card className="p-5">
-      <h3 id={id} className="font-display text-md text-text text-balance break-words">{vote.title}</h3>
-      {vote.description && <p className="text-sm text-text-2 mt-1 leading-relaxed break-words">{vote.description}</p>}
+      <h3 id={id} className="font-display text-md text-text text-balance wrap-anywhere">{vote.title}</h3>
+      {vote.description && <p className="text-sm text-text-2 mt-1 leading-relaxed wrap-anywhere">{vote.description}</p>}
 
       {/* Someone who can't vote gets a list to read, not a row of buttons that do nothing. */}
       {mine && !canVote ? (
         <ul className="mt-3 grid gap-1.5 list-disc pl-5 marker:text-text-3">
           {vote.options.map((o) => (
-            <li key={o.id} className="text-base text-text break-words">{o.label}{o.description && <span className="block text-sm text-text-2">{o.description}</span>}</li>
+            <li key={o.id} className="text-base text-text wrap-anywhere">{o.label}{o.description && <span className="block text-sm text-text-2">{o.description}</span>}</li>
           ))}
         </ul>
       ) : (
@@ -84,8 +84,8 @@ function OpenVote({ vote, mine, failed, onVote }: { vote: Vote; mine?: Mine["vot
                 {chosen && <motion.span initial={{ scale: 0.5, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} transition={springSnappy}><Check size={13} strokeWidth={3} /></motion.span>}
               </span>
               <span className="min-w-0">
-                <span className="block text-base text-text break-words">{o.label}</span>
-                {o.description && <span className="block text-sm text-text-2 break-words">{o.description}</span>}
+                <span className="block text-base text-text wrap-anywhere">{o.label}</span>
+                {o.description && <span className="block text-sm text-text-2 wrap-anywhere">{o.description}</span>}
               </span>
             </button>
           );
@@ -107,7 +107,7 @@ function FinishedVote({ vote, choice }: { vote: Vote; choice?: string | null }) 
   const winner = vote.options.find((o) => o.id === vote.winner);
   return (
     <li className="py-4 first:pt-0 last:pb-0">
-      <h3 className="text-base font-semibold text-text break-words">{vote.title}</h3>
+      <h3 className="text-base font-semibold text-text wrap-anywhere">{vote.title}</h3>
       <p className="text-sm text-text-2 mt-0.5">
         {vote.status === "counting" ? "Voting has closed. The result is being checked."
           : winner ? `${winner.label} won, with ${plural(total, "vote")} cast.` : "No result."}
@@ -116,7 +116,7 @@ function FinishedVote({ vote, choice }: { vote: Vote; choice?: string | null }) 
         <ul className="mt-3 grid gap-2">
           {vote.options.map((o) => (
             <li key={o.id} className="grid grid-cols-[minmax(0,10rem)_1fr_2.5rem] items-center gap-3 text-sm">
-              <span className={`break-words ${o.id === vote.winner ? "text-text font-medium" : "text-text-2"}`}>
+              <span className={`wrap-anywhere ${o.id === vote.winner ? "text-text font-medium" : "text-text-2"}`}>
                 {o.label}{o.id === choice && <span className="text-text-3 font-normal"> (your vote)</span>}
               </span>
               <span className="h-2 rounded-full bg-surface-3 overflow-hidden" aria-hidden>
@@ -146,10 +146,10 @@ function EventRow({ event, going, count, ready, onRsvp }: {
       </time>
       <div className="min-w-0 flex-1">
         <div className="flex items-center gap-2 flex-wrap">
-          <h3 className="text-base font-semibold text-text break-words min-w-0">{event.title}</h3>
+          <h3 className="text-base font-semibold text-text wrap-anywhere min-w-0">{event.title}</h3>
           {live && <Badge tone="accent">Live now</Badge>}
         </div>
-        {event.summary && <p className="text-sm text-text-2 mt-0.5 leading-relaxed break-words">{event.summary}</p>}
+        {event.summary && <p className="text-sm text-text-2 mt-0.5 leading-relaxed wrap-anywhere">{event.summary}</p>}
         <p className="text-sm text-text-3 mt-1">
           {live ? `Ends ${formatWhen(event.endsAt)} (${formatFromNow(event.endsAt)}).` : `Starts ${formatWhen(event.startsAt)} (${formatFromNow(event.startsAt)}).`}
           {count > 0 && ` ${plural(count, "player")} going.`}
@@ -158,7 +158,7 @@ function EventRow({ event, going, count, ready, onRsvp }: {
         {event.body && (
           <details className="mt-1.5 text-sm">
             <summary className="text-accent hover:text-accent-hi cursor-pointer w-fit py-1">More about this event</summary>
-            <p className="text-text-2 leading-relaxed whitespace-pre-line break-words mt-1">{event.body}</p>
+            <p className="text-text-2 leading-relaxed whitespace-pre-line wrap-anywhere mt-1">{event.body}</p>
           </details>
         )}
       </div>
@@ -193,7 +193,7 @@ export default function Community({ user }: { user: Session | null }) {
   const nothing = feed && !feed.votes.length && !feed.events.length && !feed.announcements.length;
 
   return (
-    <motion.div variants={stageVariants} initial="initial" animate="animate" className="px-8 py-8 pb-12 max-w-5xl">
+    <motion.div variants={stageVariants} initial="initial" animate="animate" className="px-8 py-8 pb-12 max-w-5xl wrap-anywhere">
       <motion.header variants={stageItemVariants} className="mb-7">
         <h1 className="font-display text-3xl text-text">Community</h1>
         <p className="text-sm text-text-2 mt-1.5">{feed ? headline(feed) : failed ? "Couldn’t load this screen." : "Loading…"}</p>
@@ -234,7 +234,7 @@ export default function Community({ user }: { user: Session | null }) {
                 </div>
                 {upcoming.length > 0 && (
                   <ul className={`grid gap-1 text-sm text-text-2 ${open.length ? "mt-3" : ""}`}>
-                    {upcoming.map((v) => <li key={v.id} className="break-words"><span className="text-text">{v.title}</span> opens {formatWhen(v.opensAt)} ({formatFromNow(v.opensAt)}).</li>)}
+                    {upcoming.map((v) => <li key={v.id} className="wrap-anywhere"><span className="text-text">{v.title}</span> opens {formatWhen(v.opensAt)} ({formatFromNow(v.opensAt)}).</li>)}
                   </ul>
                 )}
               </Section>
@@ -265,8 +265,8 @@ export default function Community({ user }: { user: Session | null }) {
                 <ul className="grid gap-5">
                   {feed.announcements.map((a) => (
                     <li key={a.id}>
-                      <h3 className="text-base font-semibold text-text break-words">{a.title}</h3>
-                      <p className="text-sm text-text-2 mt-1 leading-relaxed whitespace-pre-line break-words">{a.body}</p>
+                      <h3 className="text-base font-semibold text-text wrap-anywhere">{a.title}</h3>
+                      <p className="text-sm text-text-2 mt-1 leading-relaxed whitespace-pre-line wrap-anywhere">{a.body}</p>
                       <p className="text-xs text-text-3 mt-1.5">{formatDate(a.at)}</p>
                     </li>
                   ))}
@@ -277,8 +277,8 @@ export default function Community({ user }: { user: Session | null }) {
               <ul className="grid gap-2">
                 {feed.modes.map((m) => (
                   <li key={m.mode} className="text-sm flex justify-between gap-3">
-                    <span className="text-text min-w-0 break-words">{m.label}</span>
-                    <span className="text-text-3 text-right">{m.until ? `Ends ${formatFromNow(m.until)}` : "Always on"}</span>
+                    <span className="text-text min-w-0 wrap-anywhere">{m.label}</span>
+                    <span className="text-text-3 text-right shrink-0">{m.until ? `Ends ${formatFromNow(m.until)}` : "Always on"}</span>
                   </li>
                 ))}
               </ul>

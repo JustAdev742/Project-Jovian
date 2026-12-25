@@ -1,9 +1,9 @@
 //! Which Fortnite a folder holds, read from the game's own program file.
 //!
 //! WHY THIS RUNS BEFORE ANYTHING ELSE. Launching replaces a library inside the build and writes a
-//! settings file into it. Cobalt and the match server are made for 7.40 alone, so doing that to any
-//! other version cannot work, and doing it to the current official game would tamper with a live,
-//! anti-cheat-protected install. A 1.10 folder got as far as both edits before the launch failed with
+//! settings file into it. Chapters 1 to 4 are the goal, but each version has to be made to work and
+//! proven, so `PLAYABLE` lists the ones that are. Doing it to the current official game would tamper with
+//! a live, anti-cheat-protected install, so anything after Chapter 4 is never on the list. A 1.10 folder got as far as both edits before the launch failed with
 //! "FortniteClient-Win64-Shipping_EAC.exe not found", which told the player nothing.
 //!
 //! It only ever refuses what it can positively identify. A build it cannot read is let through, because
@@ -12,7 +12,10 @@
 use std::io::Read;
 use std::path::Path;
 
-pub const SUPPORTED: &str = "7.40";
+/// Versions a match has really been played on. Add one here only after that.
+const PLAYABLE: &[&str] = &["7.40"];
+/// The last season Nova is meant to reach: 27.x closed Chapter 4.
+const LAST_MAJOR: u32 = 27;
 const WIN64: &str = "FortniteGame\\Binaries\\Win64";
 
 /// Every version number the program names itself with ("++Fortnite+Release-7.40"), as UTF-16 text.
@@ -48,13 +51,13 @@ fn versions_in(mut file: impl Read) -> std::io::Result<Vec<String>> {
     }
 }
 
-/// Ok when the folder is 7.40 or cannot be identified; otherwise the reason, fit to show the player.
+/// Ok when the folder is a playable version or cannot be identified; otherwise the reason, fit to show the player.
 pub fn check(base: &Path) -> Result<(), String> {
     let dir = base.join(WIN64);
     let versions = std::fs::File::open(dir.join("FortniteClient-Win64-Shipping.exe"))
         .and_then(versions_in)
         .unwrap_or_default();
-    if versions.iter().any(|v| v == SUPPORTED) {
+    if versions.iter().any(|v| PLAYABLE.contains(&v.as_str())) {
         return Ok(());
     }
 
@@ -65,7 +68,12 @@ pub fn check(base: &Path) -> Result<(), String> {
         None if has("BE") && !has("EAC") => "a 2017 version of Fortnite".to_string(),
         None => return Ok(()),
     };
-    Err(format!("This folder is {}. Nova only plays Fortnite {}, so choose a {} folder.", what, SUPPORTED, SUPPORTED))
+    let major: u32 = versions.first().and_then(|v| v.split('.').next()?.parse().ok()).unwrap_or(1);
+    Err(if major > LAST_MAJOR {
+        format!("This folder is {}. Nova is for Chapters 1 to 4, so it leaves newer versions alone.", what)
+    } else {
+        format!("This folder is {}. Nova can’t run that version yet. So far it runs {}.", what, PLAYABLE.join(", "))
+    })
 }
 
 #[tauri::command(async)]
@@ -96,12 +104,16 @@ mod tests {
         let ok = build("740", &[vec![0; 9], wide("++Fortnite+Release-7.40-CL-5046157")].concat(), &["EAC"]);
         assert_eq!(check(&ok), Ok(()));
         let live = build("live", &wide("++Fortnite+Release-44.00\0"), &["EAC_EOS"]);
-        assert!(check(&live).unwrap_err().contains("Fortnite 44.00"));
+        let said = check(&live).unwrap_err();
+        assert!(said.contains("Fortnite 44.00") && said.contains("leaves newer versions alone"));
         let near = build("7401", &wide("++Fortnite+Release-7.401\0"), &["EAC"]);
         assert!(check(&near).is_err());
         let old = build("2017", &wide("++Fortnite+Release-Cert-CL-3790078"), &["BE"]);
-        assert!(check(&old).unwrap_err().contains("2017"));
-        for b in [ok, live, near, old] { let _ = std::fs::remove_dir_all(b); }
+        let said = check(&old).unwrap_err();
+        assert!(said.contains("2017") && said.contains("yet"));
+        let last = build("2711", &wide("++Fortnite+Release-27.11\0"), &["EAC_EOS"]);
+        assert!(check(&last).unwrap_err().contains("yet"));
+        for b in [ok, live, near, old, last] { let _ = std::fs::remove_dir_all(b); }
     }
 
     #[test]
