@@ -146,6 +146,8 @@ async function main() {
     app.addHook('onRequest', async (request, reply) => {
       const path = request.url.split('?')[0];
       if (SELF_READ_PATHS.some((p) => path === p || path.startsWith(p + '/'))) return;
+      // The host's own health check, every 5s: 17,000 identical lines a day hiding the real ones.
+      if (String(request.headers['user-agent'] || '').startsWith('Render/')) return;
       console.log(`[HTTP] ${request.method} ${redactSecrets(request.url)}`);
     });
 
