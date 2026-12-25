@@ -208,7 +208,7 @@ export function registerDynamicServer(
 export function unregisterDynamicServer(address: string, port: number, playlist: string): void {
   const key = serverKey(address, port, (playlist || '*').toLowerCase());
   if (gameServers.delete(key)) {
-    matchOpenedAt.delete(key);
+    forgetServer(key);
     console.log(`[Matchmaking] Unregistered gameserver ${address}:${port}`);
   }
 }
@@ -321,6 +321,33 @@ function markMatchOpened(e?: GameServerEntry): void {
   }
 }
 
+/* WHO IS IN A MATCH. A server stops taking players a minute after its first one. If that player never got in,
+ * or has left, they press Play again and wait for a match that is "already being hosted", by an empty
+ * server, for good. So: note who was handed each server's address, and take them off when they ask to
+ * queue again, which they can only do from the menu. A server whose last player did that is empty. */
+const sentTo = new Map<string, Set<string>>();
+const emptied = new Set<string>();
+
+function noteSent(sessionId: string, accountId: string): void {
+  const mode = queueModes.get(sessionId);
+  const e = mode && accountId ? resolveGameServer(mode).entry : undefined;
+  if (!e) return;
+  const key = serverKey(e.address, e.port, e.playlist);
+  if (!sentTo.has(key)) sentTo.set(key, new Set());
+  sentTo.get(key)!.add(accountId);
+  emptied.delete(key);
+}
+
+function noteBackAtMenu(accountId: string): void {
+  for (const [key, who] of sentTo) if (who.delete(accountId) && who.size === 0) emptied.add(key);
+}
+
+function forgetServer(key: string): void {
+  matchOpenedAt.delete(key);
+  sentTo.delete(key);
+  emptied.delete(key);
+}
+
 /** How many players we've actually routed to this server (sessions are per playlist/region, and a
  *  server serves a playlist/region — so the session player count IS its occupancy). Falls back to
  *  whatever the host self-reported, whichever is higher. */
@@ -417,7 +444,7 @@ function reapDeadServers(): void {
       gameServers.delete(key);
       // Drop its join window too — otherwise the map grows forever, and if the same
       // address:port hosts again it would be born already "in progress".
-      matchOpenedAt.delete(key);
+      forgetServer(key);
       // And release the host-election reservation this server satisfied. Without this, a host that
       // dies WITHOUT unregistering (crash, power cut, killed process) keeps every other machine
       // answered with 'another-host-pending' for the full HOST_ELECTION_WAIT_MS — 150 seconds during
@@ -967,6 +994,9 @@ const playerSessionMap = new Map<string, string>();
 
 /** Version → its client's build id (bucketId[0]); echoed back so the client accepts the session. */
 const buildUniqueIds = new Map<string, string>();
+/** What a version's client sends there, seen in its own log. The map above is empty after this server
+ *  restarts, and a player already in the queue then turned their match down ("invalid build id … != 0"). */
+const KNOWN_BUILD_IDS: Record<string, string> = { '1.10': '2078489595' };
 
 /**
  * Chapter 1-era clients can put a NUMERIC playlist id in the bucketId instead of a name — 7.40 is
@@ -1031,6 +1061,7 @@ export async function matchmakingRoutes(fastify: FastifyInstance): Promise<void>
     const build = buildOfRequest(request);
     const playlistId = playableMode(forBuild(normalisePlaylist(bucketParts[3] || query.playlistId || SOLO), build));
     const nonce = generateUUID();
+    noteBackAtMenu(accountId);
     openTickets.push({ nonce, mode: playlistId, at: Date.now() });
     if (openTickets.length > 500) openTickets.shift();
     lastMode.set(accountId, playlistId);
@@ -1102,6 +1133,7 @@ export async function matchmakingRoutes(fastify: FastifyInstance): Promise<void>
   // it expects exactly { accountId, sessionId, key }.
   fastify.get('/fortnite/api/game/v2/matchmaking/account/:accountId/session/:sessionId', async (request, reply) => {
     const { accountId, sessionId } = request.params as { accountId: string; sessionId: string };
+    noteSent(sessionId, accountId); // asked just before connecting
     return reply.send({ accountId, sessionId, key: 'none' });
   });
 
@@ -1201,7 +1233,7 @@ export async function matchmakingRoutes(fastify: FastifyInstance): Promise<void>
       for (const [key, entry] of [...gameServers.entries()]) {
         if (entry.address === address && entry.port === port) {
           gameServers.delete(key);
-          matchOpenedAt.delete(key);
+          forgetServer(key);
           affectedPlaylists.push(entry.playlist);
           removed++;
         }
@@ -1209,7 +1241,7 @@ export async function matchmakingRoutes(fastify: FastifyInstance): Promise<void>
     } else {
       const key = serverKey(address, port, playlist);
       if (gameServers.delete(key)) {
-        matchOpenedAt.delete(key);
+        forgetServer(key);
         affectedPlaylists.push(playlist);
         removed++;
       }
@@ -1399,6 +1431,13 @@ export async function matchmakingRoutes(fastify: FastifyInstance): Promise<void>
           console.log(`[Serve] ${accountId.slice(0, 8)} -> restart its empty ${modeName(playlist)} server as ${modeName(other)}`);
           return ({ ...base, ...about(other), serve: true, idle, switchMode: true, reason: 'switch-mode' });
         }
+      }
+      // Their match is over or never began, nobody is in it, and it takes nobody new: start a fresh one.
+      const key = serverKey(mineEntry!.address, mineEntry!.port, mineEntry!.playlist);
+      if (anyMode && seenAllItsLife && emptied.has(key) && matchInProgress(mineEntry!) && targets.includes(playlist)
+          && decideHost(accountId, playlist, region).host) {
+        console.log(`[Serve] ${accountId.slice(0, 8)} -> restart its server: everyone it had is back at the menu`);
+        return ({ ...base, serve: true, idle: false, switchMode: true, reason: 'everyone-left' });
       }
       return ({
         ...base,
@@ -1754,7 +1793,7 @@ function buildSessionResponse(sessionId: string, s: GameSession | undefined, bui
     usesPresence: false,
     allowJoinViaPresence: true,
     allowJoinViaPresenceFriendsOnly: false,
-    buildUniqueId: buildUniqueIds.get(build) || '0',
+    buildUniqueId: buildUniqueIds.get(build) || KNOWN_BUILD_IDS[build] || '0',
     lastUpdated: new Date().toISOString(),
     started: true,
   };

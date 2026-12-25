@@ -1,5 +1,6 @@
 #include "replication.h"
 #include "helper.h"
+#include <unordered_map>
 
 int PrepConnections(UObject* NetDriver)
 {
@@ -68,7 +69,7 @@ int PrepConnections(UObject* NetDriver)
     return ReadyConnections;
 }
 
-void BuildConsiderList(UObject* NetDriver, std::vector<FNetworkObjectInfo*>& OutConsiderList, UObject* World)
+void BuildConsiderList(UObject* NetDriver, std::vector<UObject*>& OutConsiderList)
 {
     bool bSupportsNetworkObjectList = false;
 
@@ -115,17 +116,16 @@ void BuildConsiderList(UObject* NetDriver, std::vector<FNetworkObjectInfo*>& Out
         {
             Defines::CallPreReplication(Actor, NetDriver);
 
-            auto Info = new FNetworkObjectInfo();
-            Info->Actor = Actor;
-
-            OutConsiderList.push_back(Info);
+            OutConsiderList.push_back(Actor);
         }
     }
 
     Actors.Free();
 }
 
-UObject* FindChannel(UObject* Actor, UObject* Connection)
+// [Nova] Every open actor channel of a connection, by its actor. This used to be a search through all the channels
+// for each actor in the world, every tick, for every player.
+static void ListChannels(UObject* Connection, std::unordered_map<UObject*, UObject*>& OutChannels)
 {
     static auto OpenChannelsOffset = Connection->GetOffset("OpenChannels");
     auto OpenChannels = (TArray<UObject*>*)(__int64(Connection) + OpenChannelsOffset);
@@ -142,13 +142,10 @@ UObject* FindChannel(UObject* Actor, UObject* Connection)
             {
                 static auto ActorOffset = Channel->GetOffsetSlow("Actor");
 
-                if (*(UObject**)(__int64(Channel) + ActorOffset) == Actor)
-                    return Channel;
+                OutChannels.emplace(*(UObject**)(__int64(Channel) + ActorOffset), Channel); // the first one wins, as before
             }
         }
     }
-
-    return nullptr;
 }
 
 int* GetReplicationFrame(UObject* NetDriver)
@@ -180,7 +177,9 @@ int ServerReplicateActors(UObject* NetDriver)
         return 0;
     }
 
-    std::vector<FNetworkObjectInfo*> ConsiderList;
+    // [Nova] Kept between ticks for its memory. It held a new object per actor per tick that nothing ever freed.
+    static std::vector<UObject*> ConsiderList;
+    ConsiderList.clear();
     BuildConsiderList(NetDriver, ConsiderList);
 
     std::vector<UObject*> ConnectionsToClose;
@@ -218,20 +217,22 @@ int ServerReplicateActors(UObject* NetDriver)
                 Defines::SendClientAdjustment(PC);
         }
 
-        for (int i = 0; i < ConsiderList.size(); i++)
+        static std::unordered_map<UObject*, UObject*> Channels;
+        Channels.clear();
+        ListChannels(Connection, Channels);
+
+        for (auto Actor : ConsiderList)
         {
-            auto ActorInfo = ConsiderList.at(i);
 
             // std::cout << "Consider list size: " << ConsiderList.size() << '\n';
-
-            auto Actor = ActorInfo->Actor;
 
             if (!Actor)
                 continue;
 
             // std::cout << "Considering: " << Actor->GetFullName() << '\n';
 
-            auto Channel = FindChannel(Actor, Connection);
+            auto Found = Channels.find(Actor);
+            UObject* Channel = Found == Channels.end() ? nullptr : Found->second;
 
             /*
 
@@ -297,8 +298,6 @@ int ServerReplicateActors(UObject* NetDriver)
                 Defines::ReplicateActor(Channel);
         }
     }
-
-    ConsiderList.clear();
 
     return 0;
 }

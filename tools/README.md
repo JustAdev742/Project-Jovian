@@ -38,8 +38,13 @@ the settings and the build's own files back. It refuses to start while Fortnite 
 node tools/buildprobe/signin.mjs <build folder> 60            # does it sign in, and what does it ask for?
 node tools/buildprobe/signin.mjs <build folder> 60 --host     # does the match server open a match?
 node tools/buildprobe/signin.mjs <build folder> 75 --agent    # the whole chain: queue, host agent, match, join address
+node tools/buildprobe/signin.mjs <build folder> 220 --join    # a second real game joins that match and is put on the bus
 node tools/buildprobe/patterns.mjs <dump> <engine> [changelist]   # which match-server functions are found
 ```
+
+`--join` needs `nova-join-test.dll` (the match server built with `NOVA_TEST_JOIN`; never ship it) and about 5 GB of free
+memory for two games. `NOVA_TEST_WATCH` is how many seconds to watch after the island has loaded: 60 unless set, 200 to
+see the whole bus ride.
 
 `buildprobe.rs` makes the dump `patterns.mjs` reads (old builds are encrypted on disk). A dump is the game's own code:
 keep it out of the repo.

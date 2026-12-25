@@ -25,6 +25,6 @@ struct FNetworkObjectInfo
 
 int PrepConnections(UObject* NetDriver);
 
-void BuildConsiderList(UObject* NetDriver, std::vector<FNetworkObjectInfo*>& OutConsiderList, UObject* World = nullptr);
+void BuildConsiderList(UObject* NetDriver, std::vector<UObject*>& OutConsiderList);
 
 int ServerReplicateActors(UObject* NetDriver);

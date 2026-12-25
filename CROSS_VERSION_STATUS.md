@@ -25,6 +25,10 @@ What 1.10 needed that 7.40 did not, and that the next old build may need too:
 | ignores `-UserDir`, and shares its settings folder with every version | `lent_settings.rs` swaps them around the run |
 | joins its match only when the queue socket is closed with 1000 (7.40 joins on "Play") | `handleMatchmaker` in `xmpp.server.ts` closes it for every version but 7.40 |
 | match-server patterns | the 1.11 set fits at exactly one place each; `ReplaceBuildingActor` is missing |
+| its match server wants an encryption key for each player, from a session Nova does not have ("InvalidParams") | `letin.h` lets the player in without one |
+| the player's name is scrambled in memory, and the join address is not where 7.40 keeps it | `Helper::GetPlayerName` asks the game below 7.40 |
+| no replication graph: Nova's own replication sends the world (up to 3.3) | `replication.cpp`, which leaked and was slow |
+| the matchmaking build id is needed even right after the server restarted | `KNOWN_BUILD_IDS` in `matchmaking.routes.ts` |
 
 Matches carry their version (`playlist_defaultsolo@1.10`, `forBuild` in `matchmaking.routes.ts`), so versions never
 mix. Known gaps on 1.10: chat does not connect, so no friends or party invites in game; `profile0` is an empty stub, so the default hero is used; cosmetics newer than the build are

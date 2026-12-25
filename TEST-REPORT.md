@@ -2,6 +2,30 @@
 
 What is verified, how, and what is not. Update with every release. Newest first.
 
+## 2026-12-25 (2.1.1: a 1.10 player gets into the match)
+
+**Automated:** backend `npm test`, all passing (462 tests). New: `everyone-left.test.ts`, a match everyone has left is
+replaced instead of keeping the next player waiting.
+
+**Verified with two real 1.10 games on one PC** (`signin.mjs --join`: throwaway server, hidden desktop, joining 127.0.0.1)
+- the second game joins, loads the island, gets its character, its own skin and its own pickaxe
+- it stays in through the 45 s warm-up and the whole bus ride (about 2 min 15 s), is put out of the bus at the end of the
+  route, and is still connected when the storm phase begins. No crash in the last three runs
+- before the fixes the same test showed both faults: "InvalidParams", then the match server crashing as the player spawned
+
+**Freezes of 5 to 10 s in two of those runs were not Nova.** Another program was using 28 threads on this 16-thread PC. In
+the run that recorded it, there was no freeze from the warm-up until its second copy started, and the freezes began then.
+
+**Not verified**
+- joining from the player's own launcher through the live server and Tailscale: the test goes straight to the match
+- jumping, landing, looting, building, damage, the storm closing, the end of a match
+- a host and players on different PCs; more than one player
+- 7.40 with this match server: there is no 7.40 on the dev PC. The new hooks are not installed there, and the changed
+  replication is not used there
+
+**Known, not fixed:** about 40 world objects per joining player are sent before that player's game has loaded their part of the
+island (*"Static actor failed to load"*), mostly building foundations. What a player notices of that is not known.
+
 ## 2026-12-25 (2.1.0: Fortnite 1.10 on trial, versions kept apart, Epic's window)
 
 **Automated, all passing**

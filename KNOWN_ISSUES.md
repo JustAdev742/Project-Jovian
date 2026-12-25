@@ -18,6 +18,29 @@ signature catalog (`doctor/rules/signatures.mjs`) cites the entry each rule come
 
 ## Open — P1
 
+### `invalidparams-joining-1.10` · CONFIRMED · **FIXED 2026-12-25 (2.1.1)**, proven with two real 1.10 games on one PC
+Pressing Play found the match, then the game showed *"A PROBLEM OCCURRED: InvalidParams"*.
+
+**Cause.** 1.10's match server looks up an encryption key for the player in its online session. Nova's match server has
+no such session, so the answer was "invalid parameters" and it hung up. 7.40 never asks.
+**Fix.** `letin.h` answers that a missing key is fine and leaves encryption off. Match traffic goes over Tailscale,
+which encrypts it. Not installed on 7.40.
+
+### `getplayername-crashes-the-match-1.10` · CONFIRMED · **FIXED 2026-12-25 (2.1.1)**
+The match server crashed the moment a player was ready (0xC0000005, `FString::ToString` ← `Helper::GetPlayerName`). It
+read the join address at 7.40's position in the connection. Reading `PlayerNamePrivate` instead gave a scrambled name
+("probe" came out as `krl\d`), so the locker lookup found nobody and the player got a random skin.
+**Fix.** Below 7.40 the game itself is asked, through `PlayerState.GetPlayerName`. 7.40 is unchanged.
+**Proof.** `[Locker] loadout for probe` and the player's own character and pickaxe applied.
+
+### `hand-written-replication-leaks` · CONFIRMED · **FIXED 2026-12-25 (2.1.1)** · *up to 3.3 and from 19.40, not 7.40*
+Every tick made a new object for every actor in the world and freed none of them, and searched every channel for each
+actor of each player. The list is now reused, and the channels are looked up in a map built once per player per tick.
+
+### `everyone-left-server-waits-forever` · CONFIRMED BY TEST · **FIXED 2026-12-25 (server)**
+A match whose players had all gone back to the menu kept its place as the open match, so the next player queued for a
+match that could no longer take them. The host is now told to start a fresh one (`everyone-left.test.ts`).
+
 ### `host-starts-the-match-in-the-menu` · CONFIRMED · **FIXED 2026-12-25 (2.1.0)**, proven on 1.10, not run on 7.40
 Now and then the match server crashed a second after it loaded, before its lobby opened.
 

@@ -199,7 +199,7 @@ export const Config = {
   /** Paths */
   DATA_DIR: path.resolve(__dirname, '..', 'data'),
   CERTS_DIR: path.resolve(__dirname, '..', 'certs'),
-  CLOUDSTORAGE_DIR: path.resolve(__dirname, '..', 'data', 'cloudstorage'),
+  CLOUDSTORAGE_DIR: path.resolve(process.env.NOVA_CLOUDSTORAGE_DIR || path.join(__dirname, '..', 'data', 'cloudstorage')),
   PROFILES_DIR: path.resolve(__dirname, '..', 'data', 'profiles'),
 
   /** Database.

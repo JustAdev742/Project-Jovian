@@ -17,6 +17,7 @@
 #include "loot.h"
 #include "interaction.h"
 #include "modes.h"
+#include "letin.h"
 #include <intrin.h>
 #include <DbgHelp.h>
 #include <ctime>
@@ -249,6 +250,23 @@ DWORD WINAPI Initialize(LPVOID)
         return 1;
     }
 
+#ifdef NOVA_TEST_JOIN // test builds only (tools/buildprobe/signin.mjs --join): a player's game, told to join a match
+    {
+        std::string To = NovaModes::Env("NOVA_TEST_JOIN_URL");
+        auto Player = Helper::GetLocalPlayerController();
+        static auto Travel = FindObject<UFunction>("/Script/Engine.PlayerController.ClientTravel");
+        std::cout << std::format("[Nova test] joining: player {} travel {}\n", Player ? "found" : "MISSING", Travel ? "found" : "MISSING") << std::flush;
+
+        if (To.empty() || !Player || !Travel)
+            return 0;
+
+        const std::wstring Wide(To.begin(), To.end());
+        struct { FString URL; uint8_t TravelType; bool bSeamless; int Guid[4]; } Params{ Wide.c_str(), 0, false, {} };
+        Player->ProcessEvent(Travel, &Params);
+        return 0;
+    }
+#endif
+
     constexpr bool bHookPreLogin = false;
 
     if constexpr (bHookPreLogin)
@@ -402,6 +420,7 @@ DWORD WINAPI Initialize(LPVOID)
 
     NovaModes::ReadSettings();
     NovaModes::InstallTeams();
+    NovaLetIn::Install();
 
     MH_CreateHook((PVOID)CanActivateAbilityAddress, rettrue, nullptr); // TODO: Find a better fix
     MH_EnableHook((PVOID)CanActivateAbilityAddress);

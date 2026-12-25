@@ -1380,6 +1380,30 @@ std::string Helper::GetPlayerName(UObject* Controller)
 	if (!Connection)
 		return "NO_CONNECTION";
 
+	// [Nova] The URL below is read from a fixed position, and that position is wrong on the builds before 7.40 that
+	// have been tried: on 1.10 it is not a string, and reading it took the match down as its first player got in.
+	// The player's state has the same name, but keeps it scrambled ("probe" is stored as "krl\d"), so ask the game
+	// for it instead of reading the property.
+	if (Fortnite_Version < 7.4)
+	{
+		auto PlayerState = GetPlayerStateFromController(Controller);
+
+		if (!PlayerState)
+			return "";
+
+		static auto GetPlayerNameFn = FindObject<UFunction>("/Script/Engine.PlayerState.GetPlayerName");
+
+		if (!GetPlayerNameFn)
+			return "";
+
+		FString Name;
+		PlayerState->ProcessEvent(GetPlayerNameFn, &Name);
+
+		std::string Result = Name.Data.Data && Name.Data.Num() > 1 ? Name.ToString() : "";
+		Name.Free();
+		return Result;
+	}
+
 	auto RequestURL = *GetRequestURL(Connection);
 
 	if (RequestURL.Data.Data)
