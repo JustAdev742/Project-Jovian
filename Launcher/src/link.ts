@@ -31,6 +31,16 @@ export async function backendReachable(timeoutMs = 2500): Promise<boolean> {
   }
 }
 
+/** Is the local proxy itself running? It answers this without asking the server, which may be asleep. */
+async function proxyRunning(): Promise<boolean> {
+  try {
+    const { data } = await axios.get(`${BACKEND}/nova/proxy/status`, { timeout: 1500 });
+    return data?.proxy === true;
+  } catch {
+    return false;
+  }
+}
+
 let inFlight: Promise<LinkState> | null = null;
 
 /**
@@ -44,7 +54,7 @@ export async function ensureBackendLink(): Promise<LinkState> {
     const p2p = isP2pMode();
 
     // Already reachable — nothing to do (proxy already up, or a local backend is running).
-    if (await backendReachable()) {
+    if ((p2p && await proxyRunning()) || await backendReachable()) {
       return { ok: true, detail: "connected", mode: p2p ? "p2p" : "local" };
     }
 
@@ -69,7 +79,7 @@ export async function ensureBackendLink(): Promise<LinkState> {
     // The proxy needs a moment to bind. Poll rather than guessing a fixed delay.
     for (let i = 0; i < 20; i++) {
       await new Promise((r) => setTimeout(r, 500));
-      if (await backendReachable(1500)) {
+      if (await proxyRunning() || await backendReachable(1500)) {
         return { ok: true, detail: "connected", mode: "p2p" };
       }
     }

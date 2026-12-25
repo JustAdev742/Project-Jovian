@@ -138,6 +138,13 @@ function sendUpstream(req, res, body, attempt) {
 }
 
 const server = http.createServer((req, res) => {
+  // "Is the proxy up?" is a different question from "is the server up?", and the server may simply be
+  // asleep. The launcher needs the first one answered at once.
+  if (req.url === '/nova/proxy/status') {
+    res.writeHead(200, { 'content-type': 'application/json', 'access-control-allow-origin': req.headers.origin || '*' });
+    res.end(JSON.stringify({ proxy: true, target: TARGET }));
+    return;
+  }
   if (isLocal(req.url)) {
     toAgent.web(req, res);
     return;

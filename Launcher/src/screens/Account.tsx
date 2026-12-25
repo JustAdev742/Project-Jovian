@@ -9,7 +9,7 @@ import { UserRound, Mail, Gamepad2, KeyRound, Copy, Check, ShieldAlert } from "l
 import { Button, Card, CardHeader, Field, Badge } from "../ui/primitives";
 import { useToast } from "../ui/toast";
 import { getProfile, changePassword, type Profile, type Session } from "../auth";
-import { getAccountSummary, type AccountSummary } from "../novaApi";
+import { getPulse, type AccountSummary } from "../novaApi";
 import { formatDate, formatDateTime } from "../format";
 
 export default function Account({ user }: { user: Session | null }) {
@@ -27,10 +27,8 @@ export default function Account({ user }: { user: Session | null }) {
   useEffect(() => {
     if (!user?.accountId || !user?.token) return;
     getProfile(user.token).then(setProfile);
-    if (user.token) {
-      getAccountSummary(user.accountId, user.token, user.displayName).then(setSummary);
-    }
-  }, [user?.accountId, user?.token, user?.displayName]);
+    getPulse(user.token).then(({ me }) => { if (me) setSummary(me); });
+  }, [user?.accountId, user?.token]);
 
   const copyId = async () => {
     if (!user?.accountId) return;

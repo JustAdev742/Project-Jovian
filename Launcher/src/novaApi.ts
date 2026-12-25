@@ -39,51 +39,28 @@ export type ServerStats = {
 };
 
 export type AccountSummary = {
-  displayName: string;
   vbucks: number;
   level: number;
 };
 
 /**
- * Health + live server stats in one call. /nova/api/sessions is unauthenticated
- * and returns { sessions: [{ playerCount, ... }], totalActive }. If it doesn't
- * respond, the backend is offline.
+ * Everything the Home screen shows, in one ~100 byte answer: is the server up, how many are on, and
+ * (signed in) this player's V-Bucks and level.
+ *
+ * Those two numbers used to be read by downloading the player's whole V-Bucks and locker profiles,
+ * ~340 KB, every 5 seconds.
  */
-export async function getServerStats(): Promise<ServerStats> {
+export async function getPulse(token?: string): Promise<{ stats: ServerStats; me: { vbucks: number; level: number } | null }> {
   try {
-    const { data } = await axios.get(`${BACKEND}/nova/api/sessions`, { timeout: 2500 });
-    const sessions: any[] = Array.isArray(data?.sessions) ? data.sessions : [];
-    const players = sessions.reduce((n, s) => n + (Number(s?.playerCount) || 0), 0);
-    const matches = typeof data?.totalActive === "number" ? data.totalActive : sessions.length;
-    return { online: true, players, matches };
+    const { data } = await axios.get(`${BACKEND}/nova/api/pulse`, {
+      timeout: 5000,
+      headers: token ? { Authorization: `bearer ${token}` } : undefined,
+    });
+    if (typeof data?.players !== "number") throw new Error("not the Nova server");
+    return { stats: { online: true, players: data.players, matches: Number(data.matches) || 0 }, me: data.me ?? null };
   } catch {
-    return { online: false, players: 0, matches: 0 };
+    return { stats: { online: false, players: 0, matches: 0 }, me: null };
   }
-}
-
-/** Pull the player's V-Bucks (common_core) and level (athena) from the MCP profile. */
-export async function getAccountSummary(accountId: string, token: string, fallbackName = "Player"): Promise<AccountSummary> {
-  const summary: AccountSummary = { displayName: fallbackName, vbucks: 0, level: 0 };
-  const headers = { Authorization: `bearer ${token}`, "Content-Type": "application/json" };
-  const url = (profileId: string) =>
-    `${BACKEND}/fortnite/api/game/v2/profile/${accountId}/client/QueryProfile?profileId=${profileId}&rvn=-1`;
-
-  try {
-    const { data } = await axios.post(url("common_core"), {}, { headers, timeout: 3000 });
-    const profile = data?.profileChanges?.[0]?.profile;
-    const items: Record<string, any> = profile?.items || {};
-    for (const item of Object.values(items)) {
-      if (item?.templateId === "Currency:MtxPurchased") { summary.vbucks = Number(item.quantity) || 0; break; }
-    }
-  } catch { /* leave defaults */ }
-
-  try {
-    const { data } = await axios.post(url("athena"), {}, { headers, timeout: 3000 });
-    const attrs = data?.profileChanges?.[0]?.profile?.stats?.attributes;
-    if (attrs) summary.level = Number(attrs.level) || Number(attrs.accountLevel) || 0;
-  } catch { /* leave defaults */ }
-
-  return summary;
 }
 
 /**
@@ -156,30 +133,51 @@ export async function agentReady(): Promise<"ok" | "stale" | "down"> {
  * conclusion is that the app is at fault. It usually isn't: the coordinator is a single machine on a
  * home connection, and when its link drops every player sees it at once.
  *
- * Deliberately does NOT care which route answered. Any HTTP reply proves the round trip works, which
- * is the only question being asked here.
+ * SLOW IS NOT DOWN. The server sleeps when nobody is playing, and the first request is what wakes it,
+ * which takes about a minute. So a first probe that gets no answer in time is not a verdict: say
+ * "waking" (via `onWaking`) and wait it out before calling it unreachable.
  */
 export type ServiceHealth = {
   /** `checking` only until the first probe lands, so the UI never accuses the servers on no evidence. */
-  coordinator: "checking" | "ok" | "down";
+  coordinator: "checking" | "ok" | "down" | "waking";
   detail: string;
 };
 
-export async function coordinatorReachable(): Promise<ServiceHealth> {
+/** Is this really Nova answering? A platform's own "starting up" page also answers 200. */
+async function serverAnswers(timeout: number): Promise<boolean> {
+  const { data } = await axios.get(`${COORDINATOR}/nova/api/info`, { timeout });
+  return typeof data?.startedAt === "string";
+}
+
+const WAKE_LIMIT_MS = 120_000;
+
+export async function coordinatorReachable(onWaking?: () => void): Promise<ServiceHealth> {
+  let last: any;
   try {
-    await axios.get(`${COORDINATOR}/nova/api/info`, { timeout: 8000 });
-    return { coordinator: "ok", detail: "" };
+    if (await serverAnswers(8000)) return { coordinator: "ok", detail: "" };
   } catch (e: any) {
-    // Name the failure in the player's terms. "ECONNABORTED" tells them nothing; "took too long to
-    // answer" tells them it is a connection problem and not a crash.
-    const detail =
-      e?.code === "ECONNABORTED" || /timeout/i.test(String(e?.message))
-        ? "the servers took too long to answer"
-        : e?.response
-          ? `the servers replied with an error (${e.response.status})`
-          : "this PC can’t reach the servers";
-    return { coordinator: "down", detail };
+    last = e;
+    // No route to it at all (offline, or the name does not resolve) fails at once. That is not a
+    // server waking up, and waiting two minutes to say so would help nobody.
+    if (e?.code !== "ECONNABORTED" && !/timeout/i.test(String(e?.message)) && !e?.response) {
+      return { coordinator: "down", detail: "this PC can’t reach the servers" };
+    }
   }
+
+  onWaking?.();
+  const until = Date.now() + WAKE_LIMIT_MS;
+  while (Date.now() < until) {
+    try {
+      if (await serverAnswers(Math.min(90_000, until - Date.now()))) return { coordinator: "ok", detail: "" };
+    } catch (e: any) { last = e; }
+    await new Promise((r) => setTimeout(r, 2000));
+  }
+  // Name the failure in the player's terms. "ECONNABORTED" tells them nothing; "took too long to
+  // answer" tells them it is a connection problem and not a crash.
+  return {
+    coordinator: "down",
+    detail: last?.response ? `the servers replied with an error (${last.response.status})` : "the servers took too long to answer",
+  };
 }
 
 /**

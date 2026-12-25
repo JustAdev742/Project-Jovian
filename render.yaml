@@ -1,0 +1,36 @@
+# The Nova server on Render's free plan, with player data kept in Neon.
+#
+# The free plan's disk is wiped whenever the server sleeps, so NOVA_DATABASE_URL is required: without it
+# every account would vanish after 15 idle minutes (Main backend/src/durable.ts).
+#
+# The two generated secrets are made by Render and only visible in its dashboard. NOVA_JWT_SECRET signs
+# every login: changing it signs everyone out.
+services:
+  - type: web
+    name: project-nova
+    runtime: node
+    plan: free
+    region: singapore          # same region as the database
+    branch: main
+    rootDir: Main backend
+    buildCommand: npm ci --include=dev && npm run build
+    startCommand: node --max-old-space-size=384 dist/index.js
+    healthCheckPath: /nova/api/info
+    autoDeployTrigger: commit  # and, with rootDir, only when the server itself changes
+    envVars:
+      - key: NODE_VERSION
+        value: 24.15.0
+      - key: NOVA_DATABASE_URL
+        sync: false
+      - key: NOVA_JWT_SECRET
+        generateValue: true
+      - key: NOVA_AC_ADMIN_SECRET
+        generateValue: true
+      - key: NOVA_PUBLIC          # internet-facing: local-machine routes need the admin secret
+        value: "1"
+      - key: NOVA_HOST_ELECTION
+        value: "1"
+      - key: NOVA_MMS_URL         # the game reaches matchmaking through each player's own proxy
+        value: ws://127.0.0.1:3551
+      - key: NOVA_DISABLE_STANDALONE_XMPP
+        value: "1"

@@ -12,9 +12,10 @@ import { motion } from "motion/react";
 import { Play, Users, Swords, Coins, Trophy, FolderOpen, Radio } from "lucide-react";
 import { Button, Card, Stat, Badge, ProgressIndeterminate } from "../ui/primitives";
 import {
-  getServerStats, getAccountSummary, getBuildInfo,
+  getPulse, getBuildInfo,
   type ServerStats, type AccountSummary, type BuildInfo,
 } from "../novaApi";
+import { pollWhileActive } from "../activity";
 import { spring, stageVariants, stageItemVariants } from "../motion";
 import type { LauncherApi } from "../useLauncher";
 import type { Session } from "../auth";
@@ -33,19 +34,14 @@ export default function Home({ api, user }: { api: LauncherApi; user: Session | 
   // the game talking to this machine instead of the shared coordinator.
   useEffect(() => {
     let cancelled = false;
-    const tick = async () => {
-      const s = await getServerStats();
+    const stop = pollWhileActive(async () => {
+      const { stats: now, me } = await getPulse(user?.token);
       if (cancelled) return;
-      setStats(s);
-      if (s.online && user?.accountId && user?.token) {
-        const a = await getAccountSummary(user.accountId, user.token, user.displayName || "Player");
-        if (!cancelled) setAcct(a);
-      }
-    };
-    tick();
-    const id = window.setInterval(tick, 5000);
-    return () => { cancelled = true; window.clearInterval(id); };
-  }, [user?.accountId, user?.token, user?.displayName]);
+      setStats(now);
+      if (me) setAcct(me);
+    }, 10_000);
+    return () => { cancelled = true; stop(); };
+  }, [user?.token]);
 
   useEffect(() => { getBuildInfo().then(setInfo); }, [stats.online]);
 

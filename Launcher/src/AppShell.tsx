@@ -37,8 +37,8 @@ const NAV = [
  *
  * Everything downstream of an unreachable coordinator looks the same from the player's chair —
  * "Login Failed / Profile Query Failed", a match that never loads, hosting that never starts — and
- * the obvious conclusion is that the launcher is broken. It usually isn't. The coordinator is one
- * machine on a home connection, so when its link drops every player is cut off simultaneously.
+ * the obvious conclusion is that the launcher is broken. It usually isn't: everyone shares one
+ * coordinator, so when it is out of reach every player is cut off simultaneously.
  *
  * Two rules here:
  *   • Never accuse the servers without evidence. `checking` renders nothing, so a slow first probe
@@ -51,9 +51,10 @@ const NAV = [
  */
 function ServiceBanner({ health, mesh }: { health?: ServiceHealth; mesh?: MeshStatus | null }) {
   const serversDown = health?.coordinator === "down";
+  const waking = health?.coordinator === "waking";
   // Only worth mentioning once the mesh has actually reported back and said no.
-  const meshDown = !serversDown && mesh != null && !mesh.connected;
-  if (!serversDown && !meshDown) return null;
+  const meshDown = !serversDown && !waking && mesh != null && !mesh.connected;
+  if (!serversDown && !waking && !meshDown) return null;
 
   const tone = serversDown
     ? "border-danger/25 bg-danger/10 text-danger"
@@ -64,14 +65,22 @@ function ServiceBanner({ health, mesh }: { health?: ServiceHealth; mesh?: MeshSt
       <div className="flex items-start gap-2.5">
         <AlertTriangle aria-hidden size={15} className="mt-[2px] shrink-0" />
         <div className="min-w-0 text-xs leading-relaxed">
-          {serversDown ? (
+          {waking ? (
+            <>
+              <span className="font-semibold">Waking Project Nova’s servers…</span>{" "}
+              <span className="opacity-90">
+                They sleep when nobody is playing. This takes about a minute, and this message clears
+                by itself when they’re ready.
+              </span>
+            </>
+          ) : serversDown ? (
             <>
               <span className="font-semibold">Project Nova’s servers are unreachable</span>
               {health?.detail ? <span className="opacity-90"> — {health.detail}.</span> : "."}{" "}
               <span className="opacity-90">
                 You won’t be able to sign in, join or host until they’re back. This isn’t a problem
-                with your PC or with Nova itself — the servers run on a single machine, so everyone
-                is affected at the same time. Nova keeps checking and will clear this by itself.
+                with your PC or with Nova itself: everyone shares the same servers, so everyone is
+                affected at the same time. Nova keeps checking and will clear this by itself.
               </span>
             </>
           ) : (

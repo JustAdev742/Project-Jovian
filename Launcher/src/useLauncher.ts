@@ -6,6 +6,7 @@
 // carried over deliberately unchanged — several steps in it look arbitrary and are not, so the
 // comments explaining why a wait is 45 seconds or why a watcher was deleted travel with the code.
 import { useCallback, useEffect, useRef, useState } from "react";
+import axios from "axios";
 import { invoke } from "@tauri-apps/api/tauri";
 import { open } from "@tauri-apps/api/dialog";
 import { readBinaryFile, exists } from "@tauri-apps/api/fs";
@@ -22,6 +23,7 @@ import {
   proxyIsForwarding,
 } from "./novaApi";
 import type { ServiceHealth } from "./novaApi";
+import { isActive, pollWhileActive } from "./activity";
 import type { Session } from "./auth";
 
 export const PLAYLIST = "Playlist_DefaultSolo";
@@ -285,8 +287,12 @@ export function useLauncher(user: Session | null, notify: (t: { kind: "success" 
       if (cancelled) return;
       // Stay "available to host" while the launcher is open (entries expire server-side).
       if (announceRef.current) clearInterval(announceRef.current);
-      announceRef.current = setInterval(() => {
-        invoke("mesh_announce", { coordinator: COORDINATOR, accountId, region: REGION }).catch(() => {});
+      // Only while it means something: someone is here, or their game is running (this PC's own agent
+      // knows). A launcher left open overnight cannot host anything and used to keep the server awake.
+      announceRef.current = setInterval(async () => {
+        const playing = isActive() || await axios.get(`${AGENT}/nova/api/host/status`, { timeout: 1500 })
+          .then((r) => r.data?.configured === true, () => false);
+        if (playing) invoke("mesh_announce", { coordinator: COORDINATOR, accountId, region: REGION }).catch(() => {});
       }, 30000);
     })();
 
@@ -592,6 +598,8 @@ export function useLauncher(user: Session | null, notify: (t: { kind: "success" 
       //    who hosts, but it runs on Linux and cannot start a Fortnite server, so the machine it
       //    elects needs something local that can.
       setStatus("Connecting to Project Nova…");
+      // Wake the server BEFORE the game starts: Fortnite gives up on a login long before a minute.
+      await coordinatorReachable(() => setStatus("Waking Project Nova’s servers. This takes about a minute…"));
       await invoke("start_proxy", { coordinator: COORDINATOR, proxyDir: null });
 
       // Verify the connection is REAL before launching anything. Everything downstream — shared
@@ -958,7 +966,6 @@ export function useLauncher(user: Session | null, notify: (t: { kind: "success" 
   useEffect(() => {
     if (!p2pMode) { setHealth({ coordinator: "ok", detail: "" }); return; }
     let cancelled = false;
-    let timer: ReturnType<typeof setTimeout> | null = null;
     /* SELF-REPAIR, not just reporting.
      *
      * "Servers unreachable" is usually true, but there is one case where it is a lie the player has
@@ -975,7 +982,7 @@ export function useLauncher(user: Session | null, notify: (t: { kind: "success" 
      * never does any of this. */
     let repairTried = false;
     const tick = async () => {
-      let h = await coordinatorReachable();
+      let h = await coordinatorReachable(() => { if (!cancelled) setHealth({ coordinator: "waking", detail: "" }); });
       if (cancelled) return;
 
       if (h.coordinator === "down" && !repairTried) {
@@ -1000,10 +1007,9 @@ export function useLauncher(user: Session | null, notify: (t: { kind: "success" 
       }
 
       setHealth(h);
-      timer = setTimeout(tick, 30_000);
     };
-    void tick();
-    return () => { cancelled = true; if (timer) clearTimeout(timer); };
+    const stop = pollWhileActive(tick, 30_000);
+    return () => { cancelled = true; stop(); };
     // user?.token is a real dependency: the repair below needs a signed-in session to fetch a
     // tailnet key, so a token arriving after the first failed check must get a fresh attempt.
   }, [p2pMode, user?.token]);
