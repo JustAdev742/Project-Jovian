@@ -196,14 +196,18 @@ namespace NovaModes
 
 	inline void InstallTeams()
 	{
+		// Switched off means nothing is searched and nothing is hooked: the server is then exactly the one that
+		// has been hosting Solo all along.
+		if (!bTeams)
+			return;
+
 		__try
 		{
 			const uintptr_t Address = FindFunctionUsing(L"PickTeam for [%s] used beacon value [%d]");
 
-			// Reported even when switched off: the next log then shows whether turning it on can work.
 			printf("[Nova] PickTeam: %s0x%llx\n", Address ? "" : "not found ", Address ? Address - uintptr_t(GetModuleHandleW(nullptr)) : 0ull);
 
-			if (!Address || !bTeams)
+			if (!Address)
 			{
 				bTeams = false;
 				return;

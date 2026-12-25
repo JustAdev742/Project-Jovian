@@ -30,3 +30,29 @@ export function formatClock(iso?: string | null): string {
     hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false,
   }).format(d);
 }
+
+/** "Thursday 3:24 PM" this week, "31 Dec, 3:24 PM" further out. */
+export function formatWhen(iso: string): string {
+  const d = new Date(iso);
+  const days = Math.abs(d.getTime() - Date.now()) / 86_400_000;
+  return new Intl.DateTimeFormat(undefined, {
+    ...(days < 6 ? { weekday: "long" as const } : { day: "numeric" as const, month: "short" as const }),
+    hour: "numeric", minute: "2-digit",
+  }).format(d);
+}
+
+/** "in 5 hours", "in 3 days", "2 hours ago". */
+export function formatFromNow(iso: string): string {
+  const rel = new Intl.RelativeTimeFormat(undefined, { numeric: "auto" });
+  const minutes = (new Date(iso).getTime() - Date.now()) / 60_000;
+  const size = Math.abs(minutes);
+  if (size < 60) return rel.format(Math.round(minutes), "minute");
+  if (size < 48 * 60) return rel.format(Math.round(minutes / 60), "hour");
+  return rel.format(Math.round(minutes / 1440), "day");
+}
+
+/** "a week", "3 days", "12 hours": how long something lasts. */
+export function formatHours(hours: number): string {
+  const [n, unit] = hours >= 48 && hours % 24 === 0 ? [hours / 24, "day"] : [hours, "hour"];
+  return new Intl.NumberFormat(undefined, { style: "unit", unit, unitDisplay: "long" }).format(n);
+}

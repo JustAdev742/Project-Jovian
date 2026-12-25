@@ -12,6 +12,7 @@ mod net;
 mod carter;
 mod discord;
 mod doctor;
+mod fort_version;
 mod host;
 mod tailscale;
 mod ue4log;
@@ -435,6 +436,7 @@ async fn main() {
             host::free_port,
             host::inject_reboot,
             diagnostics::run_diagnostics,
+            fort_version::check_build,
             carter::launch_client_only,
             carter::launch_server_only,
             carter::server_launch_spec,

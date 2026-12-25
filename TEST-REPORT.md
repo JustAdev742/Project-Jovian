@@ -2,6 +2,32 @@
 
 What is verified, how, and what is not. Update with every release. Newest first.
 
+## 2026-12-25 (2.0.0: community, modes, version check)
+
+**Automated, all passing**
+- backend `npm test`: 447 tests in 34 files (community store, routes, admin page and projections; mode matching;
+  a used or busy server is never restarted for another mode)
+- `fort_version.rs` unit tests: 7.40 accepted; 7.401, 44.00 and 2017 builds refused; unreadable builds let
+  through; a version split across two reads still found
+- accesslint on the running pages: launcher Community screen (a player who can vote, one who cannot), admin
+  page, and its vote and event dialogs: no violations
+
+**Verified by use, on a throwaway server (`tools/community-demo.mjs`)**
+- launcher: vote, change the vote, sign up for an event, a refused save put back with a message, an
+  ineligible player, the smallest window (880×620)
+- admin page: duplicate choices refused, the "nobody could vote" warning, HTML in a title shown as text, a
+  team switch
+- the version check on real folders: the 2017 1.10 build and the live game (44.00) are both refused
+- live server start after sleep: 6 s from process start to listening (Render's own start-up comes on top and
+  is not in the log)
+
+**Not verified: needs a 7.40 client, and there is none on the dev PC**
+- the 2.0.0 game server DLL in a real match. With no mode set it asks for Solo the way it always has, and
+  hooks nothing new
+- any mode but Solo; separate teams; the match ending on the last team
+- whether 7.40 accepts the generated mode menu, news, urgent notice, login message and header
+- anything with two players
+
 ## 2026-11-08 (1.9.4 → 1.9.6, Phase 0)
 
 **Automated, all passing**

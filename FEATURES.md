@@ -34,15 +34,15 @@ services correctly. The launcher is Nova's own design and does not copy Epic's a
 | Feature | Status | Evidence | Phase |
 |---|---|---|---|
 | Solo, one player | PARTIAL | hosts and runs; the player is stuck on the loading screen (section 1) | P1 |
-| Solo, two or more players | BROKEN (probable) | the game's team picker put both players on team 3, and teammates can't damage each other (03; needs a two-client test) | P1 step 1 |
-| **Any other mode** | BROKEN | 31/31 hosted matches logged `Playlist_DefaultSolo`: hosts register "*", the launcher hard-codes Solo, nothing sets Defines::Playlist (03, 05 B) | P1 |
-| Duos / Squads / Trios | MISSING | needs the playlist pipeline, a party-aware team picker, team-based match end (03) | P1 step 2 |
+| Solo, two or more players | BROKEN (probable); a fix is built, switched off until played (community admin page, “Put players on separate teams”) | the game's team picker put both players on team 3, and teammates can't damage each other (03; needs a two-client test) | P1 step 1 |
+| **Any other mode** | UNTESTED | the server is started for one mode and players are matched only to a server of theirs (`modes.test.ts`); the DLL loads the playlist it is told to (`modes.h`). No mode but Solo has been played yet | P1 |
+| Duos / Squads / Trios | UNTESTED | pipeline, squad-filling team picker and last-team-standing are built, the last two switched off until played; squads fill in join order, not by party | P1 step 2 |
 | Playground + loot-only S7 LTMs | MISSING; closest after Solo | Playground code exists but can't be reached; LTMs are mutator-driven, S each once the pipeline exists (03) | P1 step 3 |
 | 50v50 family, Driftin' | MISSING | two buses, min player counts (03) | P2 |
 | Private matches | MISSING | client sends `player.option.customKey`, backend ignores it (03) | P2 |
 | Team Rumble, Disco Domination, Food Fight | MISSING (L each) | score-to-win rule; no reference server implements it (03) | P2 |
 | Creative | MISSING (L) | nothing turns it on; hub level only, no island ownership or saving (03) | P2+ |
-| Modes the menu offers vs can run | BROKEN | the `FrontEndPlaylistData` override shows 7 tiles regardless of server capability (03) | P1 step 1 |
+| Modes the menu offers vs can run | UNTESTED | once an admin offers another mode the menu lists exactly those; with nothing changed the game gets what it always got (`projections.test.ts`) | P1 step 1 |
 | Playlists in the 7.40 build | 124 | pak index = client `Adding Playlist` lines; full list in 03 appendix | — |
 
 ## 3. Locker and cosmetics
@@ -91,8 +91,8 @@ services correctly. The launcher is Nova's own design and does not copy Epic's a
 | Feature | Status | Evidence | Phase |
 |---|---|---|---|
 | In-game news | BROKEN | sent as `news.motds`, which 7.40 does not read; it reads `messages`/`platform_messages` (01 #7, 05 B) | P2 (first item) |
-| Admin announcements, events, schedules | MISSING; designed | 05 C | P2 |
-| Community voting that changes the featured mode | MISSING; designed; needs modes to work first | 05 C.5, C.8 | P2 |
+| Admin announcements, events, schedules | WORKS in the browser and launcher; UNTESTED in game | `/nova/api/admin/community`, launcher Community screen, `services/community/*.test.ts` | P2 |
+| Community voting that changes the featured mode | WORKS up to the menu; UNTESTED in game | ballots, hidden results, review time, tie-breaks and the featured mode are tested; whether 7.40 shows the new menu is not | P2 |
 | Showdown / tournament tiles | MISSING; 7.40 has the UI and calls the events service 37×/session | 05 B | P2 |
 | Historical live events | MISSING; none are in the 7.40 build; each needs its own build + Reboot | 05 A | P5 |
 | 7.40 world events (S8 lead-up cracks, snow, calendar props) | MISSING; assets are in the build, drivers unknown | 05 A.3 | P2/P5 |

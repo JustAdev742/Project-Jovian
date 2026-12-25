@@ -551,6 +551,14 @@ export function useLauncher(user: Session | null, notify: (t: { kind: "success" 
       return;
     }
 
+    // Before anything is started, closed or edited. Builds added before this check existed land here.
+    const wrong = await invoke("check_build", { path: launchPath }).then(() => null, String);
+    if (wrong) {
+      fail("Nova can’t play that version", wrong);
+      setIsLaunching(false);
+      return;
+    }
+
     const accountId = user.accountId;
     const token = user.token;
     const p2p = p2pMode;
@@ -860,6 +868,12 @@ export function useLauncher(user: Session | null, notify: (t: { kind: "success" 
       const hasEngine = await exists(await join(selected, "Engine"));
       if (!hasEngine) {
         fail("That folder isn’t a Fortnite build", "Pick the folder that contains the 'Engine' directory.");
+        return;
+      }
+      // Only 7.40 works, and launching edits files inside the folder, so say so now rather than at Play.
+      const wrong = await invoke("check_build", { path: selected }).then(() => null, String);
+      if (wrong) {
+        fail("Nova can’t play that version", wrong);
         return;
       }
       if (builds.length >= 16) {

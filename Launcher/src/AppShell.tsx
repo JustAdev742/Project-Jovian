@@ -14,7 +14,7 @@ import React from "react";
 import { NavLink, useNavigate } from "react-router-dom";
 import { motion } from "motion/react";
 import {
-  Gamepad2, Library, ScrollText, Settings as SettingsIcon,
+  Gamepad2, Megaphone, Library, ScrollText, Settings as SettingsIcon,
   UserRound, LogOut, Radio, Wifi, WifiOff, Download, AlertTriangle,
 } from "lucide-react";
 import { Mark } from "./ui/Mark";
@@ -26,6 +26,7 @@ import { clearSession } from "./auth";
 
 const NAV = [
   { to: "/play", label: "Play", icon: Gamepad2 },
+  { to: "/community", label: "Community", icon: Megaphone },
   { to: "/library", label: "Library", icon: Library },
   { to: "/logs", label: "Logs", icon: ScrollText },
   { to: "/account", label: "Account", icon: UserRound },
@@ -125,7 +126,7 @@ export default function AppShell({
 
   return (
     <div className={`ambient grain h-full w-full flex ${live ? "is-live" : ""}`}>
-      {/* Bypass block (WCAG 2.4.1). Five nav items sit before the content on every screen, and a
+      {/* Bypass block (WCAG 2.4.1). Six nav items sit before the content on every screen, and a
           keyboard user otherwise tabs through all of them to reach anything. Off-screen until
           focused, then it lands in place as the first thing Tab reaches. */}
       {/* Positioned off-screen rather than using .sr-only + focus:not-sr-only. Our .sr-only lives

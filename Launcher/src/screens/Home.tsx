@@ -9,13 +9,14 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { motion } from "motion/react";
-import { Play, Users, Swords, Coins, Trophy, FolderOpen, Radio } from "lucide-react";
+import { Play, Users, Swords, Coins, Trophy, FolderOpen, Radio, Megaphone } from "lucide-react";
 import { Button, Card, Stat, Badge, ProgressIndeterminate } from "../ui/primitives";
 import {
   getPulse, getBuildInfo,
   type ServerStats, type AccountSummary, type BuildInfo,
 } from "../novaApi";
 import { pollWhileActive } from "../activity";
+import { useCommunityFeed } from "../community";
 import { spring, stageVariants, stageItemVariants } from "../motion";
 import type { LauncherApi } from "../useLauncher";
 import type { Session } from "../auth";
@@ -44,6 +45,12 @@ export default function Home({ api, user }: { api: LauncherApi; user: Session | 
   }, [user?.token]);
 
   useEffect(() => { getBuildInfo().then(setInfo); }, [stats.online]);
+
+  // One line, and only when there is something to do about it: a vote beats an event, because it closes.
+  const { feed } = useCommunityFeed(5 * 60_000);
+  const vote = feed?.votes.find((v) => v.status === "open");
+  const event = feed?.events.find((e) => e.status === "live");
+  const note = vote ? { text: `Voting is open: ${vote.title}`, action: "Vote" } : event ? { text: `${event.title} is live`, action: "See the event" } : null;
 
   const cards = [
     { icon: <Users aria-hidden size={17} />, label: "Players", value: stats.online ? stats.players : "—", tone: "accent" as const },
@@ -117,6 +124,14 @@ export default function Home({ api, user }: { api: LauncherApi; user: Session | 
         {api.isLaunching && <ProgressIndeterminate tone={live ? "live" : "accent"} label="Launching" />}
       </Card>
       </motion.div>
+
+      {note && (
+        <motion.p variants={stageItemVariants} className="mt-4 flex items-center gap-2.5 text-sm text-text-2">
+          <Megaphone aria-hidden size={16} className="text-accent shrink-0" />
+          <span className="min-w-0 truncate">{note.text}</span>
+          <Link to="/community" className="shrink-0 font-medium text-accent hover:text-accent-hi underline underline-offset-4 py-1">{note.action}</Link>
+        </motion.p>
+      )}
 
       {/* ── Live figures ───────────────────────────────────────────────────────────────────── */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 mt-4">

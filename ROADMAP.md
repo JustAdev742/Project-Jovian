@@ -46,10 +46,11 @@ Order matters: nothing else is testable until a player gets past the loading scr
 
 From report 05's phased plan, plus the remaining modes from report 03.
 
-1. Announcements: admin CRUD, projected into the game's content page and the launcher (S).
-2. Events: CRUD, scheduler, timeline windows, participation; launcher Live/Upcoming (M).
+1. ~~Announcements: admin CRUD, projected into the game's content page and the launcher (S).~~ Built (2.0.0); the in-game part needs a 7.40 client to confirm.
+2. ~~Events: CRUD, scheduler, participation; launcher Live/Upcoming (M).~~ Built (2.0.0); timeline windows are not.
 3. Votes: electorate snapshot (accounts with play history), hidden results until close, review window,
-   winner applied as a time-limited featured mode in `FrontEndPlaylistData` (M). Depends on Phase 1 step 2.
+   winner applied as a time-limited featured mode in `FrontEndPlaylistData` (M). Built (2.0.0); playing a
+   mode other than Solo is still unproven.
 4. Showdown tiles: the 7.40 tournament UI driven by the events service (M).
 5. 50v50 family, Driftin', private matches, then Team Rumble / Disco Domination / Food Fight (M–L).
 6. Launcher home dashboard: friends online, party, events, votes, news, live servers, using real data

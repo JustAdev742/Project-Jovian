@@ -551,6 +551,21 @@ pub async fn launch_real_launcher(root: &str) -> Result<bool, String> {
     Ok(true)
 }
 
+/// Keep the build's own copy of the library Cobalt replaces, once, next to it, so the swap can be undone
+/// by renaming a file. It used to be deleted for good. A Cobalt from an earlier launch is not an original.
+/// Best effort: failing to keep a copy is no reason to stop someone playing.
+fn keep_original(dll: &std::path::Path) {
+    let kept = dll.with_extension("dll.original");
+    if kept.exists() {
+        return;
+    }
+    if let Ok(bytes) = std::fs::read(dll) {
+        if !bytes.windows(6).any(|w| w == b"Cobalt") {
+            let _ = std::fs::write(&kept, bytes);
+        }
+    }
+}
+
 #[tauri::command]
 async fn dll_replace(path: &str, app: AppHandle) -> Result<bool, String> {
     println!("Experience function called for path: {}", path);
@@ -569,6 +584,8 @@ async fn dll_replace(path: &str, app: AppHandle) -> Result<bool, String> {
         "Engine\\Binaries\\ThirdParty\\NVIDIA\\NVaftermath\\Win64\\GFSDK_Aftermath_Lib.x64.dll",
     );
     println!("NVIDIA DLL path: {:?}", nvidia_path);
+
+    keep_original(&nvidia_path);
 
     let mut attempts = 0;
     while nvidia_path.exists() {
@@ -961,6 +978,8 @@ pub async fn launch_fn(
     eor: bool,
     headless: bool,
 ) -> Result<bool, String> {
+    // First, before a single file is touched: see fort_version.rs.
+    crate::fort_version::check(std::path::Path::new(path))?;
     patch_local_engine_ini()?;
     // Also patch the build's own DefaultEngine.ini. Non-fatal: the Saved patch above is the
     // verified one, and this is the belt-and-braces copy that survives a Saved write not sticking.
@@ -1099,6 +1118,8 @@ pub async fn launch_server_only(
         return Err("Could not find FortniteClient-Win64-Shipping.exe".to_string());
     }
 
+    crate::fort_version::check(&base)?;
+
     // The XMPP / party-system INI has to be in place for THIS instance too. It was previously only
     // written by launch_fn, so a host whose flow reached the server launch first ran against
     // whatever Engine.ini happened to be on disk.
@@ -1149,6 +1170,8 @@ pub async fn launch_client_only(
     if !fort_binary.exists() {
         return Err("Could not find FortniteClient-Win64-Shipping.exe".to_string());
     }
+
+    crate::fort_version::check(&base)?;
 
     // Same reason as launch_server_only: this path can be the first one to start a game process.
     patch_local_engine_ini()?;

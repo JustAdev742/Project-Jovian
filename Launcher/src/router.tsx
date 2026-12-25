@@ -16,6 +16,7 @@ import Library from "./screens/Library";
 import Logs from "./screens/Logs";
 import Settings from "./screens/Settings";
 import Account from "./screens/Account";
+import Community from "./screens/Community";
 import { useLauncher } from "./useLauncher";
 import { loadSession, type Session } from "./auth";
 import { useUpdateCheck, UpdateProvider } from "./useUpdateCheck";
@@ -62,7 +63,7 @@ function Shell() {
      rather than back at the top of the rail. */
   useEffect(() => {
     const name = {
-      "/play": "Play", "/library": "Library", "/logs": "Logs",
+      "/play": "Play", "/community": "Community", "/library": "Library", "/logs": "Logs",
       "/account": "Account", "/settings": "Settings", "/signin": "Sign in",
     }[location.pathname];
     document.title = name ? `${name} · Project Nova` : "Project Nova";
@@ -141,6 +142,7 @@ function Shell() {
                     app silently pins itself to /play. The key alone is what AnimatePresence needs. */}
                 <Routes key={location.pathname}>
                   <Route path="/play" element={<Page><Home api={api} user={user} /></Page>} />
+                  <Route path="/community" element={<Page><Community user={user} /></Page>} />
                   <Route path="/library" element={<Page><Library api={api} /></Page>} />
                   <Route path="/logs" element={<Page><Logs /></Page>} />
                   <Route path="/account" element={<Page><Account user={user} /></Page>} />
