@@ -2,6 +2,31 @@
 
 What is verified, how, and what is not. Update with every release. Newest first.
 
+## 2026-12-25 (2.1.0: Fortnite 1.10 on trial, versions kept apart, Epic's window)
+
+**Automated, all passing**
+- backend `npm test`: 453 tests in 34 files. New: a 1.10 player and a 7.40 player never share a server, a host
+  or a reservation; each gets their own build id back; 1.7.2 to 2.5 identified by changelist
+- launcher unit tests: 1.10 identified from its program file, other 2017 builds still refused; an older
+  version's settings are swapped in and the usual ones come back, also after a launcher that closed mid-game
+
+**Verified with the real 1.10 build (`tools/buildprobe`, throwaway server, hidden desktop)**
+- signs in: account, party, chat, shop; still running after 60 s
+- hosts: the match server loads, all but one of the 24 functions it needs are found, UDP 7777 opens about 10 s later
+- the whole hosting chain (`signin.mjs --agent`): a 1.10 and a 7.40 player queue, the agent starts the build by
+  itself, the 1.10 player is sent to that match and the 7.40 player is not, and stopping it takes under a second
+- a 1.10 host shows a 1536x960 window if started like a 7.40 one, because it ignores `-nullrhi`. Started
+  through `hidden_run.rs` nothing appears
+
+**Verified on this PC:** Epic's launcher window is hidden without closing the program (run against the real one).
+
+**Not verified**
+- a person joining and playing a 1.10 match: bus, building, loot, damage, the end. Building edits will not work
+  (`ReplaceBuildingActor` is not known for 1.10)
+- the hidden Epic window during a real launch from Nova
+- the new Cobalt (nine NVIDIA Aftermath functions added for 1.10) on 7.40: there is no 7.40 on the dev PC
+- what hosting 1.10 costs a PC: unlike 7.40 it draws a full game nobody sees
+
 ## 2026-12-25 (2.0.0: community, modes, version check)
 
 **Automated, all passing**

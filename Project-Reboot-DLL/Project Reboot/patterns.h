@@ -162,6 +162,7 @@ static bool InitializePatterns()
 		CLStr = CLStr.substr(0, CLStr.find_first_of('+'));
 		CL = std::stoi(CLStr);
 		Engine_Version = CL <= 3775276 ? 416 : 419; // std::stoi(FullVersion.substr(0, FullVersion.find_first_of('-')));
+		// A family, not the exact version: as a number 1.10 would be 1.1, which sorts before 1.8.
 		Fortnite_Version = FullVersion.contains(("Next")) ? 2.4 : 1.8;
 	}
 
@@ -231,7 +232,10 @@ static bool InitializePatterns()
 		SetChannelActorPattern = "48 8B C4 55 53 48 8D A8 ? ? ? ? 48 81 EC ? ? ? ? 48 89 70 E8 48 8B D9 48 89 78 E0 48 8D 35 ? ? ? ? 4C 89 60 D8 48 8B FA 45 33 E4 4C 89 78 C8 44 89 A5 ? ? ? ? 45 8B FC 48 8B 41 28 48 8B 48 58 48 85 C9 0F 84 ? ? ? ?";
 		SendClientAdjustmentPattern = "40 53 48 83 EC 20 48 8B 99 ? ? ? ? 48 39 99 ? ? ? ? 74 0A 48 83 B9 ? ? ? ? ? 74 78 48 85 DB 75 0C 48 8B 99 ? ? ? ? 48 85 DB 74 67 80 BB ? ? ? ? ? 75 5E 48 8B 81 ? ? ? ? 33 D2 48 89 54 24 ? 48 3B C2 74 09";
 		
-		if (CL == 3807424) // 1.11
+		// 1.11, and 1.10: each of these fits 1.10 in exactly one place (tools/buildprobe/patterns.mjs on
+		// its decrypted code, 2026-12-25). Its ReplaceBuildingActor is not known, which only turns off
+		// building edits: Editing checks for it.
+		if (CL == 3807424 || CL == 3790078)
 		{
 			StaticFindObjectPattern = "4C 8B DC 49 89 5B 08 49 89 6B 18 49 89 73 20 57 41 56 41 57 48 83 EC 60 80 3D ? ? ? ? ? 41 0F B6 E9 49 8B F8 48 8B DA 4C 8B F1 74 51 48 8B 05";
 			SetChannelActorPattern = "48 8B C4 55 53 57 41 54 48 8D A8 ? ? ? ? 48 81 EC ? ? ? ? 45 33 E4 48 89 70 D8 44 89 A5";

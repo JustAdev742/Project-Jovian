@@ -1,7 +1,7 @@
 import { spawn, ChildProcess } from 'child_process';
 import path from 'path';
 import { Config } from '../../config';
-import { getHostDemand, registerDynamicServer, unregisterDynamicServer } from './matchmaking.routes';
+import { buildOf, forBuild, getHostDemand, registerDynamicServer, unregisterDynamicServer } from './matchmaking.routes';
 import { modeOf } from '../community/store';
 
 //==================================================================================================
@@ -49,7 +49,14 @@ export interface HostSpec {
   accountId?: string;
   /** Shown to other players in the server list. */
   name?: string;
+  /** This version ignores -nullrhi and would open a second game window: start it where nobody sees it. */
+  hidden?: boolean;
 }
+
+/** The launcher itself, run as `--run-hidden`. Only ever from our environment, never from a request. */
+const HIDDEN_RUNNER = process.env.NOVA_HIDDEN_RUNNER || '';
+/** The game's process id. Not `child.pid` when it runs under the hidden runner, which prints it first. */
+let gamePid: number | null = null;
 
 let spec: HostSpec | null = null;
 /** The mode the running (or starting) server plays. Registered under it, so only its players come. */
@@ -202,6 +209,7 @@ export function setHostSpec(next: HostSpec | null): { ok: boolean; error?: strin
     return { ok: false, error: `refusing to host with '${base}' — only ${ALLOWED_EXE} is allowed` };
   }
   if (!Array.isArray(next.args)) return { ok: false, error: 'args must be an array' };
+  if (next.hidden && !HIDDEN_RUNNER) return { ok: false, error: 'this version can only be hosted from the launcher' };
 
   if (!spec) specSetAt = Date.now();
   spec = {
@@ -237,14 +245,14 @@ export function isHosting(): boolean {
  *     is still asking the old one, and reusing it would mean never hosting, with nothing to show why.
  * 4 = starts the server in the mode the coordinator names, and restarts an empty one in another.
  */
-export const AGENT_PROTOCOL = 4;
+export const AGENT_PROTOCOL = 5;
 
 export function hostStatus() {
   return {
     agentProtocol: AGENT_PROTOCOL,
     configured: !!spec,
     hosting: isHosting(),
-    pid: isHosting() ? child!.pid : null,
+    pid: isHosting() ? gamePid : null,
     upSeconds: isHosting() ? Math.round((Date.now() - startedAt) / 1000) : 0,
     lastError,
     /** 'standalone' = decides from its own demand; 'agent' = obeys the coordinator. */
@@ -288,7 +296,8 @@ function startServer(as?: { mode?: unknown; options?: any }): void {
     Object.assign(env, modeEnv(mode, as?.options));
 
     console.log(`[HostRunner] Demand with no server — starting the gameserver${mode ? ` (${mode})` : ''}...`);
-    const proc = child = spawn(spec.exe, spec.args, {
+    const [exe, args] = spec.hidden ? [HIDDEN_RUNNER, ['--run-hidden', spec.cwd, spec.exe, ...spec.args]] : [spec.exe, spec.args];
+    const proc = child = spawn(exe, args, {
       cwd: spec.cwd,
       env,
       windowsHide: true,
@@ -303,6 +312,13 @@ function startServer(as?: { mode?: unknown; options?: any }): void {
     serverReady = false; // a brand new process is a client until the DLL goes in
     injectedAt = 0;
     bootedAt = 0;
+    gamePid = spec.hidden ? null : proc.pid ?? null;
+    if (spec.hidden) {
+      proc.stdout?.once('data', (chunk) => {
+        const pid = Number(/^NOVA_GAME_PID=(\d+)/.exec(String(chunk))?.[1]);
+        if (child === proc && pid) gamePid = pid;
+      });
+    }
     watchBoot(child.stdout);
 
     // `proc`, not `child`: after a restart in another mode, the OLD process's exit arrives while the new
@@ -374,7 +390,7 @@ async function register(): Promise<boolean> {
       body: JSON.stringify({
         address: publicAddress(),
         port: spec.port,
-        playlist: mode || spec.playlist,
+        playlist: forBuild(mode || spec.playlist, buildOf(spec.playlist)),
         region: spec.region,
         name,
         status,

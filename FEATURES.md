@@ -103,8 +103,9 @@ services correctly. The launcher is Nova's own design and does not copy Epic's a
 |---|---|---|---|
 | Backend per-build answers (season, lobby, keys, locker era) | PARTIAL | 4 endpoints vary by build; most C2–C4 rows unknown (CROSS_VERSION_STATUS, 02 §3.1) | P4 |
 | More than one build at once | MISSING | one global build id, no build on the server registry, one hotfix set (02 blocker 2) | P4 foundation |
-| Launcher build library and season picker | MISSING | one folder path; `_EAC.exe` required, C4 uses `_EAC_EOS.exe` (02 §3.4) | P4 foundation |
-| Game server for non-7.40 builds | UNTESTED (Reboot has 1.8–22.40 code, unrun under Nova); C4 needs a different server | 02 blocker 1, 5 | P4 |
+| Launcher build library and season picker | PARTIAL | several folders, each read for its version; 7.40 plays, 1.10 on trial, others refused with the reason; older versions keep their own settings. C4 uses `_EAC_EOS.exe` (02 §3.4) | P4 foundation |
+| Game server for non-7.40 builds | 1.10 OPENS A MATCH and players are routed to it (TEST-REPORT 2.1.0); nobody has played one. The rest UNTESTED (Reboot has 1.8–22.40 code); C4 needs a different server | 02 blocker 1, 5; CROSS_VERSION_STATUS | P4 |
+| Matches kept apart by version | WORKS in tests and on real 1.10 | `forBuild` in matchmaking.routes.ts | P4 foundation |
 | Client redirect for non-7.40 builds | MISSING | Cobalt has one 7.40 pattern; EOS hook is empty (02 §3.3) | P4 |
 
 ## 9. Launcher

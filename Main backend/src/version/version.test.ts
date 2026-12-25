@@ -79,6 +79,20 @@ describe('build registry — derived from the corpus, not from arithmetic', () =
 });
 
 describe('version identification', () => {
+  test('a Season 1 or 2 client, which names a branch instead of a version, is placed by its changelist', () => {
+    const v = identifyVersion({ 'user-agent': 'Fortnite/++Fortnite+Release-Cert-CL-3790078 Windows/10.0.17763.1.256.64bit' }, 7);
+    assert.deepEqual([v.id, v.major, v.minor, v.chapter, v.season, v.confidence], ['1.10', 1, 10, 1, 1, 'CONFIRMED']);
+    const s2 = identifyVersion({ 'user-agent': 'Fortnite/++Fortnite+Release-Next-CL-3870737 Windows/10' }, 7);
+    assert.deepEqual([s2.id, s2.major, s2.season], ['2.4.2', 2, 2]);
+  });
+
+  test('an unlisted changelist is not rounded to a neighbour', () => {
+    for (const ua of ['Release-Cert-CL-3790079', 'Release-Live-CL-3240987', 'Release-Live', 'Something-CL-3790078']) {
+      const v = identifyVersion({ 'user-agent': `Fortnite/++Fortnite+${ua} Windows/10` }, 7);
+      assert.deepEqual([v.major, v.confidence], [7, 'UNKNOWN'], ua);
+    }
+  });
+
   test('a real 7.40 User-Agent is identified exactly, and CONFIRMED', () => {
     const v = identifyVersion({ 'user-agent': UA_740 }, 7);
     assert.equal(v.major, 7);

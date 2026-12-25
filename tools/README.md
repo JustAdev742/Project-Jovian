@@ -29,6 +29,21 @@ The 7.40 client is at
 (the launcher records this path in `%LOCALAPPDATA%\Project Launcher\launcher-startup.log`).
 
 
+## `buildprobe/` — run a Fortnite build without seeing it
+
+For finding out whether another version works. All of it runs on a hidden desktop against a throwaway server, and puts
+the settings and the build's own files back. It refuses to start while Fortnite or the Nova launcher is running.
+
+```bash
+node tools/buildprobe/signin.mjs <build folder> 60            # does it sign in, and what does it ask for?
+node tools/buildprobe/signin.mjs <build folder> 60 --host     # does the match server open a match?
+node tools/buildprobe/signin.mjs <build folder> 75 --agent    # the whole chain: queue, host agent, match, join address
+node tools/buildprobe/patterns.mjs <dump> <engine> [changelist]   # which match-server functions are found
+```
+
+`buildprobe.rs` makes the dump `patterns.mjs` reads (old builds are encrypted on disk). A dump is the game's own code:
+keep it out of the repo.
+
 ### Binaries actually on this machine
 
 Both were found 2026-09-06 by searching the user's drives; neither is in the repo.

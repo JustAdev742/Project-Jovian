@@ -12,8 +12,11 @@ mod net;
 mod carter;
 mod discord;
 mod doctor;
+mod epic_window;
 mod fort_version;
+mod hidden_run;
 mod host;
+mod lent_settings;
 mod tailscale;
 mod ue4log;
 
@@ -219,6 +222,11 @@ fn start_backend(
     cmd.stdin(std::process::Stdio::null());
     cmd.stdout(std::process::Stdio::from(log));
     cmd.stderr(std::process::Stdio::from(log_err));
+    // How the agent starts a server that must not be seen (hidden_run.rs): this program, by another name.
+    // Given here and not with the server's command, so nothing that can reach the agent can choose it.
+    if let Ok(me) = env::current_exe() {
+        cmd.env("NOVA_HIDDEN_RUNNER", me);
+    }
     if let Some(p) = port {
         cmd.env("NOVA_PORT", p.to_string());
     }
@@ -355,7 +363,13 @@ async fn main() {
     // Record ANY panic (e.g. a failed webview/window init inside `.run()`) so a silent close leaves a
     // readable reason behind instead of vanishing.
     std::panic::set_hook(Box::new(|info| dbg_log(&format!("PANIC: {}", info))));
+    // Not the launcher at all: a match server that must not be seen. See hidden_run.rs.
+    let args: Vec<_> = env::args_os().skip(1).collect();
+    if args.first().is_some_and(|a| a == "--run-hidden") {
+        std::process::exit(hidden_run::run(&args[1..]));
+    }
     dbg_log("--- launcher start ---");
+    lent_settings::put_back_when_closed(std::time::Duration::ZERO); // if it closed while an older game ran
 
     // This assumed the dev machine (Program Files needs admin). Non-fatal — just note if it fails.
     if let Err(e) = create_dir_all("C:\\Program Files\\Project Launcher") {
@@ -458,7 +472,17 @@ async fn main() {
             anticheat::attest_now
         ])
         .run(tauri::generate_context!())
-        .unwrap_or_else(|e| dbg_log(&format!("tauri run FAILED: {:?}", e)));
+        .unwrap_or_else(|e| {
+            dbg_log(&format!("tauri run FAILED: {:?}", e));
+            // Seen once (2026-12-25, right after an install): WebView2 refused the window, the launcher
+            // closed without a word, and every later start was fine. So start again, once.
+            if env::var_os("NOVA_SECOND_TRY").is_none() {
+                std::thread::sleep(std::time::Duration::from_secs(2));
+                if let Ok(me) = env::current_exe() {
+                    let _ = std::process::Command::new(me).env("NOVA_SECOND_TRY", "1").spawn();
+                }
+            }
+        });
     dbg_log("--- launcher exited ---");
 }
 

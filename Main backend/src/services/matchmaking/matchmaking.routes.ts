@@ -11,6 +11,7 @@ import { verifyToken } from '../auth/token.service';
 import { getCurrency } from '../../database';
 import { getAthenaLevel } from '../mcp/profiles/athena';
 import { SOLO, hostSwitches, modeOf, notePlayed, offeredModes } from '../community/store';
+import { identifyVersion } from '../../version/identify';
 
 // ═══════════════════════════════════════════════════════════════════════════
 //  NOVA MATCHMAKING  —  gameserver routing table + P2P host registry
@@ -224,11 +225,34 @@ export function unregisterDynamicServer(address: string, port: number, playlist:
 // ───────────────────────────────────────────────────────────────────────────
 
 const SOLO_KEY = SOLO.toLowerCase();
+
+/* GAME VERSIONS. A 1.10 player cannot join a 7.40 match, so a match of any other version carries the
+ * version in its name: "playlist_defaultsolo@1.10". Everything below compares those names (servers,
+ * queues, reservations, sessions), so versions stay apart everywhere modes do. 7.40 carries no version:
+ * it is what every host and player without one is, and its matching is exactly what it was. Other
+ * versions play Solo only; the list of modes is 7.40's. */
+const HOME_BUILD = '7.40';
+const BUILD_TAG = /@(\d{1,2}(?:\.\d{1,2}){1,2})$/;
+/** The version a name carries; '' means 7.40. */
+export const buildOf = (playlist?: string): string => BUILD_TAG.exec(playlist || '')?.[1] ?? '';
+const bareMode = (playlist: string): string => playlist.replace(BUILD_TAG, '');
+export function forBuild(playlist: string, build?: string): string {
+  const named = `${bareMode(playlist)}@${build}`;
+  return build && build !== HOME_BUILD && BUILD_TAG.test(named) ? named : bareMode(playlist);
+}
+/** The version a player's game says it is. One that cannot be read counts as 7.40, as it always did. */
+function buildOfRequest(request: { headers: Record<string, unknown> }): string {
+  const v = identifyVersion(request.headers, 7);
+  return v.confidence === 'UNKNOWN' ? '' : buildOf(forBuild(SOLO, v.id));
+}
+
 export function modeKey(playlist?: string): string {
+  const build = buildOf(playlist);
+  if (build) return forBuild(SOLO_KEY, build);
   const m = modeOf(playlist || '');
   return m && !m.blocked ? m.name.toLowerCase() : SOLO_KEY;
 }
-const modeName = (key: string): string => modeOf(key)?.name ?? SOLO;
+const modeName = (key: string): string => modeOf(bareMode(key))?.name ?? SOLO;
 
 /** Agents that can start a server in a chosen mode (they say modes=1), and when each last asked. */
 const modeAgents = new Map<string, number>();
@@ -239,6 +263,7 @@ const MODE_AGENT_TTL_MS = 90_000;
 function playableMode(playlist: string, now = Date.now()): string {
   const key = modeKey(playlist);
   if (key === SOLO_KEY) return SOLO;
+  if (buildOf(key)) return forBuild(SOLO, buildOf(key));
   if (!offeredModes(now).some((m) => m.toLowerCase() === key)) return SOLO;
   const running = [...gameServers.values()].some((e) => isLive(e) && modeKey(e.playlist) === key);
   const canStart = [...modeAgents.values()].some((t) => now - t < MODE_AGENT_TTL_MS);
@@ -358,7 +383,7 @@ function resolveGameServer(
   const ready = (requireJoinable
     ? [...gameServers.values()].filter(isJoinable)
     : [...gameServers.values()].filter(isLive).filter(e => e.status === 'ready')
-  ).filter(e => !want || modeKey(e.playlist) === want);
+  ).filter(e => (want ? modeKey(e.playlist) === want : !buildOf(e.playlist)));
 
   const regionOk = (e: GameServerEntry) => e.region === '*' || !rg || e.region === rg;
   const byPlaylist = pl ? ready.filter(e => e.playlist === pl && regionOk(e)) : [];
@@ -495,7 +520,7 @@ export function getHostDemand(playlist?: string, region?: string): {
   waiting: number; needsHost: boolean; oldestWaitMs: number; hasServer: boolean;
 } {
   const now = Date.now();
-  const waiters = [...waitingPlayers.values()].filter((w) => !playlist || w.playlist === modeKey(playlist));
+  const waiters = [...waitingPlayers.values()].filter((w) => (playlist ? w.playlist === modeKey(playlist) : !buildOf(w.playlist)));
   const oldest = waiters.reduce((acc, w) => Math.min(acc, w.since), now);
   const hasServer = hasLiveGameServer(playlist, region);
   return {
@@ -940,8 +965,8 @@ interface GameSession {
 const activeSessions = new Map<string, GameSession>();
 const playerSessionMap = new Map<string, string>();
 
-/** The client's build id (bucketId[0]); echoed back so the client accepts the session. */
-let lastBuildUniqueId = '0';
+/** Version → its client's build id (bucketId[0]); echoed back so the client accepts the session. */
+const buildUniqueIds = new Map<string, string>();
 
 /**
  * Chapter 1-era clients can put a NUMERIC playlist id in the bucketId instead of a name — 7.40 is
@@ -1003,17 +1028,18 @@ export async function matchmakingRoutes(fastify: FastifyInstance): Promise<void>
     const query = request.query as Record<string, string>;
     const bucketParts = (query['bucketId'] || '').split(':');
     const region = bucketParts[2] || query['player.option.preferredRegion'] || 'NAE';
-    const playlistId = playableMode(normalisePlaylist(bucketParts[3] || query.playlistId || SOLO));
+    const build = buildOfRequest(request);
+    const playlistId = playableMode(forBuild(normalisePlaylist(bucketParts[3] || query.playlistId || SOLO), build));
     const nonce = generateUUID();
     openTickets.push({ nonce, mode: playlistId, at: Date.now() });
     if (openTickets.length > 500) openTickets.shift();
     lastMode.set(accountId, playlistId);
     if (lastMode.size > 2000) lastMode.delete(lastMode.keys().next().value as string);
     // Who has played, for votes and events. It must never be the reason someone cannot play.
-    try { notePlayed(accountId, playlistId); } catch (e: any) { console.warn(`[Community] could not note a queue: ${e?.message || e}`); }
+    try { notePlayed(accountId, bareMode(playlistId)); } catch (e: any) { console.warn(`[Community] could not note a queue: ${e?.message || e}`); }
     // Remember the client's build id (bucketId[0]); a missing/mismatched buildUniqueId
     // in the session response makes the client discard the session before connecting.
-    if (bucketParts[0]) lastBuildUniqueId = bucketParts[0];
+    if (bucketParts[0]) buildUniqueIds.set(build, bucketParts[0]);
 
     // Drop the player from any previous session.
     const prev = playerSessionMap.get(accountId);
@@ -1061,7 +1087,7 @@ export async function matchmakingRoutes(fastify: FastifyInstance): Promise<void>
         sessionId: session.sessionId,
         serverAddress: gs.address,
         serverPort: gs.port,
-        playlistId,
+        playlistId: bareMode(playlistId),
         region,
       }),
       signature: generateUUID(),
@@ -1085,7 +1111,7 @@ export async function matchmakingRoutes(fastify: FastifyInstance): Promise<void>
   fastify.get('/fortnite/api/matchmaking/session/:sessionId', async (request, reply) => {
     const { sessionId } = request.params as { sessionId: string };
     const s = activeSessions.get(sessionId);
-    return reply.send(buildSessionResponse(sessionId, s));
+    return reply.send(buildSessionResponse(sessionId, s, buildOfRequest(request)));
   });
 
   fastify.post('/fortnite/api/matchmaking/session/:sessionId/join', async (_req, reply) => {
@@ -1325,8 +1351,11 @@ export async function matchmakingRoutes(fastify: FastifyInstance): Promise<void>
 
     const mineEntry = address ? findServerAt(address, port) : undefined;
     // Which mode this answer is about: the one being served, else the one waited for longest.
-    const targets = unservedModes(region).filter((m) => anyMode || m === SOLO_KEY);
-    const warm = anyMode ? modeKey(playableMode(lastMode.get(accountId) || SOLO)) : SOLO_KEY;
+    // It can only run the version it has, which it names in `playlist`.
+    const build = buildOf(q.playlist);
+    const targets = unservedModes(region).filter((m) => buildOf(m) === build && (build || anyMode || m === SOLO_KEY));
+    const last = lastMode.get(accountId);
+    const warm = build ? forBuild(SOLO_KEY, build) : anyMode ? modeKey(playableMode(last && !buildOf(last) ? last : SOLO)) : SOLO_KEY;
     let playlist = mineEntry ? modeKey(mineEntry.playlist) : targets[0] ?? warm;
     const demand = getHostDemand(playlist, region);
     const mine = !!mineEntry && isLive(mineEntry);
@@ -1683,8 +1712,8 @@ export async function matchmakingRoutes(fastify: FastifyInstance): Promise<void>
   });
 }
 
-function buildSessionResponse(sessionId: string, s: GameSession | undefined): any {
-  const mode = s?.playlistId || queueModes.get(sessionId);
+function buildSessionResponse(sessionId: string, s: GameSession | undefined, build: string): any {
+  const mode = s?.playlistId || queueModes.get(sessionId) || (build ? forBuild(SOLO, build) : undefined);
   const gs = resolveGameServer(mode, s?.region);
   // The client asks this immediately before it connects, so from here on somebody may be inside.
   if (gs.entry) gs.entry.used = true;
@@ -1710,7 +1739,7 @@ function buildSessionResponse(sessionId: string, s: GameSession | undefined): an
       REGION_s: s?.region || 'NAE',
       GAMEMODE_s: 'FORTATHENA',
       ALLOWBROADCASTING_b: true,
-      PLAYLISTNAME_s: mode || SOLO,
+      PLAYLISTNAME_s: bareMode(mode || SOLO),
       ALLOWJOININPROGRESS_b: true,
       SESSIONKEY_s: sessionId.replace(/-/g, ''),
       BEACONPORT_i: 15009,
@@ -1725,7 +1754,7 @@ function buildSessionResponse(sessionId: string, s: GameSession | undefined): an
     usesPresence: false,
     allowJoinViaPresence: true,
     allowJoinViaPresenceFriendsOnly: false,
-    buildUniqueId: lastBuildUniqueId,
+    buildUniqueId: buildUniqueIds.get(build) || '0',
     lastUpdated: new Date().toISOString(),
     started: true,
   };

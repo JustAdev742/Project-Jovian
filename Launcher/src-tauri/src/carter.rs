@@ -391,24 +391,30 @@ pub fn kill_epic() {
 /// inside the window varies by machine speed and by whether EGL is installed at all. One PC would
 /// play fine while another failed every time on the same build.
 ///
-/// So the watchdog now leaves the bootstrapped instance completely alone and closes only an EGL
-/// that was started some other way — the storefront window popping up over the game, which is what
-/// this was ever meant to stop.
+/// So the watchdog keeps the bootstrapped instance running and closes only an EGL that was started some
+/// other way. The flag does not mean "no window", though: a storefront opened through Epic's web link
+/// carries it too. So a flagged one that appeared since this launch has its window hidden instead; one
+/// the player already had open is not touched.
 pub fn suppress_epic_launcher(seconds: u64) {
     std::thread::spawn(move || {
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(seconds);
         let mut system = System::new_all();
+        let is_epic = |p: &sysinfo::Process| p.name().eq_ignore_ascii_case("EpicGamesLauncher.exe");
+        let already: Vec<u32> = system.processes().values().filter(|p| is_epic(p)).map(|p| p.pid().as_u32()).collect();
 
         while std::time::Instant::now() < deadline {
             system.refresh_all();
+            let mut keep_hidden: Vec<u32> = Vec::new();
 
             for p in system.processes().values() {
                 if !p.name().eq_ignore_ascii_case("EpicGamesLauncher.exe") {
                     continue;
                 }
-                // The bootstrapper the GAME needs. Identified by its own command line rather than
-                // by timing, so this is a fact about the process instead of a guess.
+                // May be the bootstrapper the GAME needs, so it is never closed.
                 if is_eos_bootstrapper(p) {
+                    if !already.contains(&p.pid().as_u32()) {
+                        keep_hidden.push(p.pid().as_u32());
+                    }
                     continue;
                 }
                 println!("[Epic] Closing a stray Epic Games Launcher window (pid {}).", p.pid());
@@ -418,7 +424,13 @@ pub fn suppress_epic_launcher(seconds: u64) {
                     .spawn();
             }
 
-            std::thread::sleep(std::time::Duration::from_millis(1500));
+            // Checked often: a window that is up for a second and a half has already been seen.
+            for _ in 0..10 {
+                if crate::epic_window::hide(&keep_hidden) > 0 {
+                    crate::dbg_log("launch: hid the Epic Games Launcher's window");
+                }
+                std::thread::sleep(std::time::Duration::from_millis(150));
+            }
         }
     });
 }
@@ -514,6 +526,12 @@ pub async fn launch_real_launcher(root: &str) -> Result<bool, String> {
 
     kill_epic();
     println!("Killed Epic process.");
+
+    // 1.10 was shipped without one (measured 2026-12-25), so there is nothing for the game to look for.
+    if !resource_path.exists() {
+        crate::dbg_log("launch: this build has no FortniteLauncher.exe - skipped");
+        return Ok(true);
+    }
 
     let cmd = std::process::Command::new(resource_path.clone())
         .creation_flags(CREATE_NO_WINDOW | 0x00000004)
@@ -896,6 +914,8 @@ pub struct ServerLaunchSpec {
     pub cwd: String,
     pub args: Vec<String>,
     pub env: Vec<(String, String)>,
+    /// Start it on a hidden desktop: this version would otherwise show a second game. See hidden_run.rs.
+    pub hidden: bool,
 }
 
 #[tauri::command]
@@ -923,6 +943,7 @@ pub fn server_launch_spec(
         args: build_fortnite_args(&account_id, &token, eor, true),
         // Same OpenSSL constraint spawn_fortnite applies; see the note there.
         env: vec![("OPENSSL_ia32cap".to_string(), "~0x20000000".to_string())],
+        hidden: crate::fort_version::older(&base).is_some(),
     })
 }
 
@@ -979,7 +1000,14 @@ pub async fn launch_fn(
     headless: bool,
 ) -> Result<bool, String> {
     // First, before a single file is touched: see fort_version.rs.
-    crate::fort_version::check(std::path::Path::new(path))?;
+    let version = crate::fort_version::check(std::path::Path::new(path))?;
+    // Before the settings file below is edited, so the edit lands in this version's own copy.
+    if let Some(v) = crate::fort_version::older(std::path::Path::new(path)) {
+        crate::lent_settings::lend(&v);
+    } else {
+        crate::lent_settings::settle();
+    }
+    crate::dbg_log(&format!("launch: this folder is Fortnite {}", version.as_deref().unwrap_or("(unknown)")));
     patch_local_engine_ini()?;
     // Also patch the build's own DefaultEngine.ini. Non-fatal: the Saved patch above is the
     // verified one, and this is the belt-and-braces copy that survives a Saved write not sticking.
@@ -1008,19 +1036,21 @@ pub async fn launch_fn(
     let base = std::path::PathBuf::from(path);
     let mut fort_ac_path = base.clone();
     fort_ac_path.push("FortniteGame\\Binaries\\Win64\\FortniteClient-Win64-Shipping_EAC.exe");
-    if !fort_ac_path.exists() {
-        return Err("FortniteClient-Win64-Shipping_EAC.exe not found".to_string());
-    }
+    // Started suspended, so it never runs: it only has to exist. Early builds came with BattlEye alone
+    // and have no EasyAntiCheat program at all, which is not a reason to refuse them.
+    if fort_ac_path.exists() {
+        let mut fort_ac_cwd = base.clone();
+        fort_ac_cwd.push("FortniteGame\\Binaries\\Win64");
+        let fortnite_ac_process = std::process::Command::new(fort_ac_path)
+            .creation_flags(CREATE_NO_WINDOW | 0x00000004)
+            .current_dir(fort_ac_cwd)
+            .spawn();
 
-    let mut fort_ac_cwd = base.clone();
-    fort_ac_cwd.push("FortniteGame\\Binaries\\Win64");
-    let fortnite_ac_process = std::process::Command::new(fort_ac_path)
-        .creation_flags(CREATE_NO_WINDOW | 0x00000004)
-        .current_dir(fort_ac_cwd)
-        .spawn();
-
-    if fortnite_ac_process.is_err() {
-        return Err("Failed to launch FortniteClient-Win64-Shipping_EAC.exe".to_string());
+        if fortnite_ac_process.is_err() {
+            return Err("Failed to launch FortniteClient-Win64-Shipping_EAC.exe".to_string());
+        }
+    } else {
+        crate::dbg_log("launch: this build has no EasyAntiCheat program - skipped");
     }
     let res = launch_real_launcher(base.clone().to_str().unwrap()).await;
     if res.is_err() {
@@ -1068,6 +1098,8 @@ pub async fn launch_fn(
         child.id(),
         if headless { "server" } else { "client" }
     );
+
+    crate::lent_settings::put_back_when_closed(std::time::Duration::from_secs(10));
 
     // "Spawned" is not "running": Fortnite exits within seconds if it doesn't like its arguments or
     // environment, which is exactly the silent failure we chased on the second machine. Watch the

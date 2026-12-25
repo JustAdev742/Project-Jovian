@@ -17,7 +17,7 @@ import { clientById, eraConflict } from './clients';
 
 /** How much weight the identification carries. Mirrors the project-wide evidence grades. */
 export type VersionConfidence =
-  /** Parsed from the client's own User-Agent AND the major is in the build registry. */
+  /** Named by the client's own User-Agent (version, or a listed changelist) AND in the build registry. */
   | 'CONFIRMED'
   /** Parsed, but the major is outside the registry — the numbers are real, the era is inferred. */
   | 'STRONGLY_SUPPORTED'
@@ -77,6 +77,22 @@ const CL_RE = /CL-(\d+)/;
 const LIVE_RE = /Release-Live/;
 
 /**
+ * Seasons 1 and 2 shipped from the `Cert`, `Next` and `Live` branches, so their clients name a
+ * branch where later ones name a version: `++Fortnite+Release-Cert-CL-3790078` is 1.10. The
+ * changelist is exact, so a hit here is an identification; anything not listed stays UNKNOWN rather
+ * than being rounded to a neighbour.
+ *
+ * SOURCE: Reboot Launcher, common/lib/src/game/game_metadata.dart. Its rows for 1.10 and 7.40 agree
+ * with the strings in the real binaries (engine 4.19.0-3790078, Release-7.40-CL-5046157).
+ */
+const BRANCH_BUILDS: Readonly<Record<number, string>> = {
+  3700114: '1.7.2', 3724489: '1.8', 3729133: '1.8.1', 3741772: '1.8.2', 3757339: '1.9',
+  3775276: '1.9.1', 3790078: '1.10', 3807424: '1.11', 3825894: '2.1', 3841827: '2.2',
+  3847564: '2.3', 3858292: '2.4', 3870737: '2.4.2', 3889387: '2.5',
+};
+const BRANCH_RE = /Release-(Live|Cert|Next)\b/;
+
+/**
  * Pull the client id out of `Authorization: basic base64(clientId:secret)`.
  *
  * Case-insensitive on the scheme because Fortnite sends a lowercase `basic`, which is legal and has
@@ -107,9 +123,10 @@ export function identifyVersion(
   const ua = String(headers['user-agent'] ?? '');
   const signals: string[] = [];
 
-  const release = RELEASE_RE.exec(ua);
   const cl = CL_RE.exec(ua);
   const changelistOnly = cl ? parseInt(cl[1], 10) : undefined;
+  const branchBuild = BRANCH_RE.test(ua) ? BRANCH_BUILDS[changelistOnly ?? 0] : undefined;
+  const release = branchBuild ? ['', ...branchBuild.split('.')] : RELEASE_RE.exec(ua);
 
   // SECOND SIGNAL: the OAuth client id, from the Basic auth header the client sends on its very
   // first request. It does not depend on the User-Agent being parseable, which is the point.
@@ -150,7 +167,7 @@ export function identifyVersion(
     };
   }
 
-  signals.push('user-agent:Release');
+  signals.push(branchBuild ? 'changelist:branch-build' : 'user-agent:Release');
   const major = parseInt(release[1], 10);
   const minor = parseInt(release[2], 10);
 
@@ -175,7 +192,7 @@ export function identifyVersion(
     // chapter. Saying CONFIRMED there would be exactly the silent upgrade the project forbids.
     confidence: era ? 'CONFIRMED' : 'STRONGLY_SUPPORTED',
     signals,
-    id: `${major}.${String(minor).padStart(2, '0')}`,
+    id: branchBuild ?? `${major}.${String(minor).padStart(2, '0')}`,
     platform: client?.platform,
     eraConflict: conflict ?? undefined,
   };

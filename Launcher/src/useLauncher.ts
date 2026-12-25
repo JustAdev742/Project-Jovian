@@ -541,7 +541,7 @@ export function useLauncher(user: Session | null, notify: (t: { kind: "success" 
     setStatus("");
     const launchPath = path || builds[0]?.path;
     if (!launchPath) {
-      fail("No game build selected", "Add your Fortnite 7.40 folder in Library first.");
+      fail("No game build selected", "Add your Fortnite folder in Library first.");
       setIsLaunching(false);
       return;
     }
@@ -552,12 +552,17 @@ export function useLauncher(user: Session | null, notify: (t: { kind: "success" 
     }
 
     // Before anything is started, closed or edited. Builds added before this check existed land here.
-    const wrong = await invoke("check_build", { path: launchPath }).then(() => null, String);
-    if (wrong) {
-      fail("Nova can’t play that version", wrong);
+    let version: string | null;
+    try {
+      version = await invoke<string | null>("check_build", { path: launchPath });
+    } catch (e) {
+      fail("Nova can’t play that version", String(e));
       setIsLaunching(false);
       return;
     }
+    // Players only meet others on the same version: the servers read it from this name (forBuild in
+    // matchmaking.routes.ts). 7.40 goes without one.
+    const playlist = version && version !== "7.40" ? `${PLAYLIST}@${version}` : PLAYLIST;
 
     const accountId = user.accountId;
     const token = user.token;
@@ -707,7 +712,7 @@ export function useLauncher(user: Session | null, notify: (t: { kind: "success" 
       for (let attempt = 0; attempt < 6; attempt++) {
         setStatus(attempt === 0 ? "Finding a match…" : "Waiting for the best host to start…");
         decision = await invoke("p2p_should_i_host", {
-          coordinator: COORDINATOR, accountId, playlist: PLAYLIST, region: REGION,
+          coordinator: COORDINATOR, accountId, playlist, region: REGION,
         });
         if (decision?.reason !== "better-host-available") break;
         await new Promise((r) => setTimeout(r, decision?.retryMs || 5000));
@@ -755,7 +760,7 @@ export function useLauncher(user: Session | null, notify: (t: { kind: "success" 
             body: JSON.stringify({
               ...spec,
               port: 7777,
-              playlist: PLAYLIST,
+              playlist,
               region: REGION,
               // The address OTHER players are sent to. Only ever a mesh IP — see above.
               address: meshIp,
@@ -871,9 +876,11 @@ export function useLauncher(user: Session | null, notify: (t: { kind: "success" 
         return;
       }
       // Launching edits files inside the folder, so a version Nova can't run yet is refused now, not at Play.
-      const wrong = await invoke("check_build", { path: selected }).then(() => null, String);
-      if (wrong) {
-        fail("Nova can’t play that version", wrong);
+      let version: string | null;
+      try {
+        version = await invoke<string | null>("check_build", { path: selected });
+      } catch (e) {
+        fail("Nova can’t play that version", String(e));
         return;
       }
       if (builds.length >= 16) {
@@ -898,7 +905,13 @@ export function useLauncher(user: Session | null, notify: (t: { kind: "success" 
       };
       setBuilds((b) => [item, ...b]);
       setPath(selected);
-      notify({ kind: "success", title: `Added ${item.name}` });
+      if (version && version !== "7.40") {
+        notify({
+          kind: "warn",
+          title: `Added ${item.name}, on trial`,
+          body: `Fortnite ${version} signs in and opens a match in our tests, but nobody has played one yet. You only meet players on the same version.`,
+        });
+      } else notify({ kind: "success", title: `Added ${item.name}` });
     } catch (e) {
       fail("Couldn’t add that build", String(e));
     }

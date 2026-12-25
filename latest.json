@@ -1,11 +1,11 @@
 {
-  "version": "1.9.9",
-  "notes": "Fixes for signing in and updating.\n\nUpdates can now be installed from the sign-in screen. Before, the update button was only inside Settings, so anyone who couldn't sign in couldn't get the update that would have fixed it.\n\nSigning in or creating an account now waits for the server if it is asleep, and says so, instead of telling you to check your internet connection.\n\nIf you are on 1.9.7 or older, please download and run this installer yourself once. The old version can't update itself from the sign-in screen. Accounts made before 25 December did not carry over to the new server, so you will need to register again.\n\nThis also includes everything in 1.9.8: the new server, and a launcher that uses a fraction of the data it used to.",
-  "pub_date": "2026-12-25T09:00:07Z",
+  "version": "2.0.0",
+  "notes": "The Community update.\n\nNew: a Community screen. Vote on which mode comes next, see what's live and what's coming up, say you're going, and read the news. Results stay hidden until voting closes. The Play screen tells you when a vote is open.\n\nOther modes are on the way. Nova can now run a match server for modes besides Solo and send you only to servers playing the mode you picked. Solo is still the only mode switched on, because the others haven't been played on Nova yet.\n\nClearer about Fortnite versions. Fortnite 7.40 is the only version Nova can run so far. More of Chapters 1 to 4 will follow, one version at a time. The launcher now checks a folder when you add it and when you press Play, and tells you if it's a version Nova can't run yet, before it changes anything in it. It also keeps a copy of the one game file it replaces.\n\nYou can update from inside the launcher if you're on 1.9.8 or newer. On anything older, download and run the installer below.",
+  "pub_date": "2026-12-25T09:45:51Z",
   "platforms": {
     "windows-x86_64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRR2locnZRRnY2bWJrcVFaeXRTcnNjMGRlQmxqTzBtWS9iVytBSVR6b2ZKWmpSakpRNVZ2dGhXeTZMcEZyVVRIS0JLZzJsVmwwdXRqaHRxZ0c1a0NyUHJ4dHJIK1BDL2dJPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4MTg5MjA3CWZpbGU6UHJvamVjdCBMYXVuY2hlcl8xLjkuOV94NjQtc2V0dXAubnNpcy56aXAKTW9JWENPTjNtNEdrK0cvWFA3TkswWHVKK3lOSnFuUlozTEowcnY2dmwwekI4MTcwMXNXOUlQZVdhMGlsMyt0bEVMenlOSzM3YkFXYktJNzM5Y2ZUQWc9PQo=",
-      "url": "https://github.com/JustAdev742/Project-Jovian/releases/download/v1.9.9/Project.Launcher_1.9.9_x64-setup.nsis.zip"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRR2locnZRRnY2bVFocTdHMlg0Y2M2QkUrSVprUUJDYnY3TmFpN2gzdFBneDFYM2ZxUDhpMi9vcFlaSXFHMlRFa1FVVGRWL2RpOTlvNHZNbWs2L2tCUGFnQkdvc3p5c1FNPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4MTkxOTUwCWZpbGU6UHJvamVjdCBMYXVuY2hlcl8yLjAuMF94NjQtc2V0dXAubnNpcy56aXAKb0NBcDg3TVh4dFdNZWJEWXJobmt1THlLMlo5Q3Q4NTkwa2tzN28rUXZaZDJFM1E2aDFEaTBHdWJOOGRBdkR4V3huZzlrTDZob3JSdkw4UEMyN1hTQlE9PQo=",
+      "url": "https://github.com/JustAdev742/Project-Jovian/releases/download/v2.0.0/Project.Launcher_2.0.0_x64-setup.nsis.zip"
     }
   }
 }

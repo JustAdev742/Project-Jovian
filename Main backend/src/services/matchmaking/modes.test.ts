@@ -36,14 +36,15 @@ const register = (acct: string, playlist: string, status = 'ready') =>
   app.inject({ method: 'POST', url: '/nova/api/gameserver/register', payload: { address: ip(acct), port: 7777, playlist, region: 'OCE', status } });
 const leave = (acct: string) => app.inject({ method: 'POST', url: '/nova/api/gameserver/unregister', payload: { address: ip(acct), port: 7777, playlist: '*' } });
 /** Press Play: the ticket, then the queue socket that carries it. */
-const queue = async (mode: string) => {
-  const r = (await app.inject({ url: `/fortnite/api/game/v2/matchmakingservice/ticket/player/x?bucketId=1:0:OCE:${mode}`, headers: { authorization: `bearer ${token}` } })).json();
+const UA_110 = 'Fortnite/++Fortnite+Release-Cert-CL-3790078 Windows/10.0.26100.1.768.64bit';
+const queue = async (mode: string, ua?: string, net = '1') => {
+  const r = (await app.inject({ url: `/fortnite/api/game/v2/matchmakingservice/ticket/player/x?bucketId=${net}:0:OCE:${mode}`, headers: { authorization: `bearer ${token}`, ...(ua ? { 'user-agent': ua } : {}) } })).json();
   const session = `s${Math.random()}`;
   const got = mm.claimTicket(`Epic-Signed ${r.ticketType} ${r.payload} ${r.signature}`, session);
   waiting.push(mm.matchmakingStarted(got));
   return { got, session, ticket: JSON.parse(r.payload) };
 };
-const session = async (id: string) => (await app.inject(`/fortnite/api/matchmaking/session/${id}`)).json();
+const session = async (id: string, ua?: string) => (await app.inject({ url: `/fortnite/api/matchmaking/session/${id}`, headers: ua ? { 'user-agent': ua } : {} })).json();
 
 before(async () => {
   const { Config } = await import('../../config');
@@ -151,6 +152,53 @@ describe('restarting an empty server in another mode', () => {
     await register(A, SOLO, 'starting');
     await queue(SOLO); await queue(BLITZ);
     assert.equal((await ask(A, up)).switchMode, undefined);
+  });
+});
+
+/** 1.10 beside 7.40. A client dropped into another version's match cannot connect, so nothing may cross. */
+describe('two versions of the game', () => {
+  const OLD = `${SOLO.toLowerCase()}@1.10`;
+  const askOld = async (acct: string, extra = '&modes=1') =>
+    (await app.inject(`/nova/api/host/should-i-serve?accountId=${acct}&playlist=${OLD}&region=OCE&address=${ip(acct)}&port=7777${extra}`)).json();
+
+  test('only a 7.40 agent hosts a 7.40 player, and only a 1.10 agent a 1.10 one', async () => {
+    const q = await queue(BLITZ, UA_110);
+    assert.equal(q.got, `${SOLO}@1.10`, 'the modes on offer are 7.40’s, so an older game plays Solo');
+    assert.equal(q.ticket.playlistId, SOLO, 'the game itself never sees the version tag');
+    assert.deepEqual([(await ask(A)).serve, (await ask(A)).reason, (await ask(A, '')).serve], [false, 'no-demand', false]);
+    const v = await askOld(B);
+    assert.deepEqual([v.serve, v.mode], [true, SOLO]);
+    await queue(SOLO);
+    assert.equal((await ask(A)).serve, true, 'the 1.10 reservation does not hold up 7.40');
+  });
+  test('each player is sent to a match of their own version, with their own build id', async () => {
+    const now = await queue(SOLO, undefined, '5046157');
+    const old = await queue(SOLO, UA_110, '3785908');
+    await register(B, OLD);
+    assert.equal(mm.hasLiveGameServer(SOLO), false);
+    assert.equal(mm.hasLiveGameServer(`${SOLO}@1.10`), true);
+    assert.equal((await session(now.session)).serverAddress, '127.0.0.1', 'no 7.40 match, so not the 1.10 one');
+    await register(A, SOLO);
+    const [a, b] = [await session(now.session), await session(old.session, UA_110)];
+    assert.deepEqual([a.serverAddress, a.buildUniqueId, a.attributes.PLAYLISTNAME_s], [ip(A), '5046157', SOLO]);
+    assert.deepEqual([b.serverAddress, b.buildUniqueId, b.attributes.PLAYLISTNAME_s], [ip(B), '3785908', SOLO]);
+    assert.equal((await session('never-seen', UA_110)).serverAddress, ip(B), 'known from the game alone, after a restart here');
+    assert.equal((await session('never-seen')).serverAddress, ip(A));
+  });
+  test('a 1.10 host is never restarted for a 7.40 player, or warmed up for one', async () => {
+    await register(B, OLD);
+    await queue(SOLO); await queue(BLITZ);
+    assert.equal((await askOld(B, '&modes=1&up=0')).switchMode, undefined);
+    await leave(B);
+    assert.equal((await askOld(B)).serve, false);
+  });
+  test('the tag holds a version and nothing else', () => {
+    assert.equal(mm.forBuild(SOLO, '7.40'), SOLO);
+    assert.equal(mm.forBuild(SOLO, 'unknown'), SOLO);
+    assert.equal(mm.forBuild(`${SOLO}@1.10`, ''), SOLO);
+    assert.equal(mm.forBuild(`${SOLO}@1.10`, '2.5'), `${SOLO}@2.5`);
+    assert.equal(mm.modeKey('Playlist_Evil@1.10:x'), SOLO.toLowerCase());
+    assert.equal(mm.modeKey(`${BLITZ}@1.7.2`), 'playlist_defaultsolo@1.7.2');
   });
 });
 

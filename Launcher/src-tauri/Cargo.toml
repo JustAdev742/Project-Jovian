@@ -1,6 +1,6 @@
 [package]
 name = "sololauncher"
-version = "2.0.0"
+version = "2.1.0"
 description = "solo Launcher"
 authors = ["secret_Project"]
 edition = "2021"

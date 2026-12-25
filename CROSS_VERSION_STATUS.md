@@ -8,6 +8,32 @@ things the evidence covers. It is not "done", and the remaining gap is evidence,
 
 ---
 
+## 1.10 runs (2026-12-25)
+
+The first build besides 7.40 to run on Nova: `++Fortnite+Release-Cert-CL-3790078`, engine 4.19. It signs in, hosts,
+and a queued 1.10 player is sent to its match (TEST-REPORT, 2.1.0). Nobody has played one yet, so the launcher
+offers it "on trial" (`TRIAL` in `fort_version.rs`); it moves to `PLAYABLE` after a real match.
+
+What 1.10 needed that 7.40 did not, and that the next old build may need too:
+
+| difference | what Nova does |
+|---|---|
+| names a branch and changelist, not a version | `BRANCH_BUILDS` in `version/identify.ts` (1.7.2 to 2.5) |
+| BattlEye only: no `_EAC.exe`, no `FortniteLauncher.exe` | the launcher skips what a build does not have |
+| calls NVIDIA Aftermath as it starts, the library Cobalt stands in for | `aftermath.cpp` answers "not available" |
+| ignores `-nullrhi`: a host opens a second game window | `hidden_run.rs` starts it on a hidden desktop |
+| ignores `-UserDir`, and shares its settings folder with every version | `lent_settings.rs` swaps them around the run |
+| match-server patterns | the 1.11 set fits at exactly one place each; `ReplaceBuildingActor` is missing |
+
+Matches carry their version (`playlist_defaultsolo@1.10`, `forBuild` in `matchmaking.routes.ts`), so versions never
+mix. Known gaps on 1.10: `profile0` is an empty stub, so the default hero is used; cosmetics newer than the build are
+sent and ignored; Solo only.
+
+**To add a version:** `tools/buildprobe/buildprobe.rs` and `patterns.mjs` say what fits, `signin.mjs` whether it signs
+in, `--host` and `--agent` whether it hosts. Then add it to `TRIAL`.
+
+---
+
 ## Measured, by driving the real handlers with real User-Agents
 
 | build | chapter/season | seasonNumber | lobby stage | chunk keys |
