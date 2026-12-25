@@ -27,7 +27,8 @@ What is verified, how, and what is not. Update with every release. Newest first.
   (`ReplaceBuildingActor` is not known for 1.10)
 - the hidden Epic window during a real launch from Nova
 - the new Cobalt (nine NVIDIA Aftermath functions added for 1.10) on 7.40: there is no 7.40 on the dev PC
-- what hosting 1.10 costs a PC: unlike 7.40 it draws a full game nobody sees
+- what hosting 1.10 costs once players are in the match. Empty, on the dev PC (16 threads): 21% of the processor,
+  5% of the graphics card, 2.4 GB of memory
 
 ## 2026-12-25 (2.0.0: community, modes, version check)
 
