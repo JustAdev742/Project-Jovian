@@ -7,6 +7,7 @@ import { motion, AnimatePresence } from "motion/react";
 import { ArrowRight } from "lucide-react";
 import { Button, Field } from "../ui/primitives";
 import { Mark } from "../ui/Mark";
+import UpdateNotice from "../ui/UpdateNotice";
 import { tween, tweenExit } from "../motion";
 import { useToast } from "../ui/toast";
 import { register, login, checkAvailability, saveSession, type AuthError } from "../auth";
@@ -19,6 +20,8 @@ export default function SignIn() {
 
   const [mode, setMode] = useState<Mode>("signin");
   const [busy, setBusy] = useState(false);
+  /** The server was asleep and is starting. A minute of "Signing in…" would look like a hang. */
+  const [waking, setWaking] = useState(false);
 
   const [loginId, setLoginId] = useState("");
   const [username, setUsername] = useState("");
@@ -65,10 +68,11 @@ export default function SignIn() {
     setBusy(true);
 
     const result = mode === "signin"
-      ? await login(loginId.trim(), password)
-      : await register(username.trim(), email.trim(), password);
+      ? await login(loginId.trim(), password, () => setWaking(true))
+      : await register(username.trim(), email.trim(), password, () => setWaking(true));
 
     setBusy(false);
+    setWaking(false);
 
     if (!result.ok) {
       // Mark the field that's actually wrong. A network failure has no field, so it becomes a
@@ -118,6 +122,8 @@ export default function SignIn() {
           <h1 className="font-display text-2xl text-text">Project Nova</h1>
           <p className="text-sm text-text-2 mt-2">Player-hosted matches. No servers, no queues.</p>
         </div>
+
+        <UpdateNotice />
 
         <form onSubmit={submit} noValidate className="space-y-4">
           <AnimatePresence mode="popLayout" initial={false}>
@@ -198,10 +204,14 @@ export default function SignIn() {
           <motion.div layout className="pt-1">
             <Button type="submit" size="lg" loading={busy} className="w-full">
               {busy
-                ? (mode === "signin" ? "Signing in…" : "Creating your account…")
+                ? (waking ? "Waking the servers…" : mode === "signin" ? "Signing in…" : "Creating your account…")
                 : (mode === "signin" ? "Sign in" : "Create account")}
               {!busy && <ArrowRight aria-hidden size={17} />}
             </Button>
+            {/* Always mounted, so a screen reader hears the text arrive. */}
+            <p role="status" className={`text-sm text-text-2 text-center ${waking ? "mt-3" : ""}`}>
+              {waking && "The servers sleep when nobody is playing. This takes about a minute."}
+            </p>
           </motion.div>
         </form>
 

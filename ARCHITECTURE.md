@@ -36,8 +36,10 @@ Fortnite client  ──(curl hook)──►  Main backend :3551  ──►  loca
 ### The coordinator since 2026-12-25: small, sleeping, and with no disk of its own
 
 The home server (`clientfinder`, Tailscale Funnel) went offline around 2026-11-10. The coordinator now
-runs on Render's free plan, defined by [render.yaml](render.yaml), and **deploys itself on every push
-to `main` that touches `Main backend/`**. Three facts shape everything else:
+runs on Render's free plan, defined by [render.yaml](render.yaml). **A push does NOT deploy it**: Render
+is not connected to this GitHub repository, so after pushing `Main backend/` changes, start a deploy in
+its dashboard (or with its `trigger_deploy` tool) and check the commit it reports. Three facts shape
+everything else:
 
 1. **It sleeps after 15 minutes with no requests, and its disk is wiped each time.** SQLite is still
    the live database; `Main backend/src/durable.ts` keeps a copy of every durable row in Neon and
@@ -216,7 +218,7 @@ be true on a player's machine.
 
 | copy | what runs | how it updates | current? |
 |---|---|---|---|
-| coordinator (Render) | `node dist/index.js` — **compiled there** | a push to `main` | always |
+| coordinator (Render) | `node dist/index.js` — **compiled there** | a manual deploy after pushing `main` | **only if deployed** |
 | dev tree (`Main backend/`) | `tsx src/index.ts` via `npm run dev` | you are editing it | always |
 | **installer payload** (`Launcher/src-tauri/resources/Backend-Coordinator/dist`) | **compiled JS** | staged into the installer at build time | **only if staged** |
 

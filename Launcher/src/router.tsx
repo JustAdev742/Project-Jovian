@@ -91,7 +91,12 @@ function Shell() {
      failure so the UI can say so, re-checks periodically, and retries the moment the machine comes
      back online. The previous version fired once 2.5s after launch and threw the failure away,
      which is why the update button sometimes never appeared. */
+  const signedInRef = useRef(!!user);
+  signedInRef.current = !!user;
   const onUpdateAvailable = useCallback((version: string) => {
+    // Signed out, "Go to Settings" is a dead end: Settings needs a session. The sign-in screen offers
+    // the update itself (UpdateNotice), so there is nothing to announce over it.
+    if (!signedInRef.current) return;
     notify({
       kind: "info",
       title: `Nova ${version} is available`,
@@ -106,6 +111,7 @@ function Shell() {
   const signedIn = !!user;
 
   return (
+    <UpdateProvider value={updateCheck}>
     <Routes>
       <Route path="/signin" element={signedIn ? <Navigate to="/play" replace /> : <SignIn />} />
       <Route
@@ -114,7 +120,6 @@ function Shell() {
           !signedIn ? (
             <Navigate to="/signin" replace />
           ) : (
-            <UpdateProvider value={updateCheck}>
             <AppShell
               user={user}
               role={api.role}
@@ -144,11 +149,11 @@ function Shell() {
                 </Routes>
               </AnimatePresence>
             </AppShell>
-            </UpdateProvider>
           )
         }
       />
     </Routes>
+    </UpdateProvider>
   );
 }
 

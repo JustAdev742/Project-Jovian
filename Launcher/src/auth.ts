@@ -7,7 +7,7 @@
 // account on any other PC. Both facts point the same way, so in P2P mode auth talks to the
 // coordinator directly, and only a single-PC setup uses the local backend.
 import axios from "axios";
-import { BACKEND, COORDINATOR, p2pMode } from "./novaApi";
+import { BACKEND, COORDINATOR, coordinatorReachable, p2pMode } from "./novaApi";
 
 export function authBase(): string {
   return p2pMode() ? COORDINATOR : BACKEND;
@@ -75,7 +75,17 @@ export function clearSession(): void {
 }
 
 /** Shared shape for the two POSTs below — both return either a session or a field-tagged error. */
-async function post(path: string, body: unknown): Promise<AuthResult> {
+async function post(path: string, body: unknown, onWaking?: () => void): Promise<AuthResult> {
+  // Make sure the server is awake BEFORE sending. It sleeps when nobody is playing, and a sleeping one
+  // holds the request for about a minute and then runs it: giving up and sending a sign-up again would
+  // answer "that username is taken", by the account the first try had just made.
+  if (p2pMode()) {
+    const server = await coordinatorReachable(onWaking);
+    if (server.coordinator === "down") {
+      const detail = server.detail.charAt(0).toUpperCase() + server.detail.slice(1);
+      return { ok: false, error: { field: "network", message: `${detail}. If this keeps happening, check for a Nova update.` } };
+    }
+  }
   try {
     const { data } = await axios.post(`${authBase()}${path}`, body, {
       timeout: 15000,
@@ -100,12 +110,12 @@ async function post(path: string, body: unknown): Promise<AuthResult> {
   }
 }
 
-export async function register(username: string, email: string, password: string): Promise<AuthResult> {
-  return post("/nova/api/launcher/register", { username, email, password });
+export async function register(username: string, email: string, password: string, onWaking?: () => void): Promise<AuthResult> {
+  return post("/nova/api/launcher/register", { username, email, password }, onWaking);
 }
 
-export async function login(loginId: string, password: string): Promise<AuthResult> {
-  return post("/nova/api/launcher/login", { login: loginId, password });
+export async function login(loginId: string, password: string, onWaking?: () => void): Promise<AuthResult> {
+  return post("/nova/api/launcher/login", { login: loginId, password }, onWaking);
 }
 
 /** Live "is this taken" for the sign-up form, so it's known before pressing the button. */
