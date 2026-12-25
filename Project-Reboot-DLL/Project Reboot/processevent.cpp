@@ -528,6 +528,23 @@ bool ServerReadyToStartMatch(UObject* PlayerController, UFunction* Function, voi
 
 bool ReadyToStartMatch(UObject* GameMode, UFunction* Function, void* Parameters)
 {
+	/* [Nova] ONLY A MATCH MAY START A MATCH. The menu has a game mode too, and it asks this as well. The hooks
+	 * go in right after the travel is ordered, but the travel itself waits for the next frame, so now and then
+	 * the menu asks first. Everything below then ran on the menu's world and Listen() crashed: seen on 1.10,
+	 * 2026-12-25, one run in five, "Failed to find property 'GamePhase'" just before. */
+	static auto AthenaGameMode = FindObject("/Script/FortniteGame.FortGameModeAthena");
+
+	if (AthenaGameMode && !GameMode->IsA(AthenaGameMode))
+	{
+		static bool bSaid = false;
+
+		if (!bSaid)
+			std::cout << "[Nova] asked to start a match in the menu - waiting for the island\n";
+
+		bSaid = true;
+		return false;
+	}
+
 	/* static auto WarmupClass = Defines::bIsCreative ? FindObject("/Script/FortniteGame.FortPlayerStartCreative") : FindObject("/Script/FortniteGame.FortPlayerStartWarmup");
 
 	if (!WarmupClass)

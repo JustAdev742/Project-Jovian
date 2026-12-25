@@ -676,6 +676,11 @@ DWORD WINAPI Initialize(LPVOID)
     const wchar_t* LevelWCSTR = LevelWStr.c_str();
     FString Level = LevelWCSTR;
 
+#ifdef NOVA_FORCE_MENU_RACE // test builds only: lets the menu ask first, every time
+    AddHook("/Script/Engine.GameMode.ReadyToStartMatch", ReadyToStartMatch);
+    Sleep(3000);
+#endif
+
     PC->ProcessEvent(SwitchLevel, &Level);
 
     Defines::bTraveled = true;

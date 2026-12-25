@@ -18,6 +18,21 @@ signature catalog (`doctor/rules/signatures.mjs`) cites the entry each rule come
 
 ## Open — P1
 
+### `host-starts-the-match-in-the-menu` · CONFIRMED · **FIXED 2026-12-25 (2.1.0)**, proven on 1.10, not run on 7.40
+Now and then the match server crashed a second after it loaded, before its lobby opened.
+
+**Cause.** `SwitchLevel` only orders the travel; it happens on the next frame. The hooks go in right after it, among
+them `GameMode.ReadyToStartMatch`. The menu has a game mode that asks the same thing, so if it asked first, our hook
+ran the match start on the menu's world and `Server::Listen()` read through a bad pointer.
+
+**Evidence.** One of five hosting runs on 1.10. `cobalt.log` has *"Failed to find property 'GamePhase'"* just before
+*"Setting playlist"*, the game's log has no `LoadMap` for the island, and the crash stack is
+`ProcessEventDetour → ReadyToStartMatch → Listen`. The code is the same for 7.40, so it can happen there too.
+
+**Fix.** The hook leaves any game mode that is not a `FortGameModeAthena` alone (`processevent.cpp`).
+**Proof.** Built with `NOVA_FORCE_MENU_RACE`, which holds the gap open for 3 s so the menu always asks first: the hook
+waited, the island loaded, the match opened and a player was sent to it.
+
 ### `processevent-signature-misses-on-7.40` · CONFIRMED · **FIXED — VERIFIED IN PLAY 2026-09-19 (1.8.9)** · *was: hosting is down on 7.40*
 Hosting aborts before the lobby opens, with a message box: *"Unable to find ProcessEventAddress
 aborting.."*. The gameserver starts, Cobalt initialises inside it, Reboot is injected — and then the

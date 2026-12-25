@@ -73,7 +73,11 @@ launcher's origin, voice screen and settings. Requires Phase 1 step 0b (forgeabl
 From report 02. **Foundation first:** a multi-build launcher library, version per login session,
 matchmaking and the server registry split by build, per-build hotfixes, Cobalt build detection with a
 second redirect strategy (string-based, Starfall-style) beside the untouched 7.40 path. Then, one
-season at a time, each a release that is played before the next:
+season at a time, each a release that is played before the next.
+
+**Started 2026-12-25 with 1.10** (2.1.0), because that build was on the PC: matchmaking and hosting are split by
+version, the launcher holds several folders, and 1.10 signs in, hosts and gets players sent to its match. It is on trial
+until somebody has played one. The order for the rest; each needs its build on the PC first:
 
 1. C1 S7–8 (7.30, 8.51): cheapest proof Cobalt and Reboot work beyond 7.40.
 2. C1 S5–6 and S9–10.

@@ -5,16 +5,16 @@
  *   node tools/buildprobe/signin.mjs <build folder> [seconds, default 45] [--host | --agent] [-options for the game...]
  *
  * Starts a throwaway server on 3551 (temp database, one new account), then the build with no sound and
- * on a hidden desktop (1.10 ignores -nullrhi), signed in as that account the way the launcher does it. Prints every kind of request
- * it made, then ends it. The Cobalt that was last built takes the build's Aftermath slot for the run;
+ * on a hidden desktop (1.10 ignores -nullrhi), signed in as that account the way the launcher does it.
+ * Prints every kind of request it made, then ends it. The Cobalt that was last built takes the build's Aftermath slot for the run;
  * whatever was there is put back.
  *
  * With --host it also loads the match server that was last built, once the game has signed in, and
- * reports whether a match opened on UDP 7777. Give that about 110 seconds.
+ * reports whether a match opened on UDP 7777. 60 seconds is enough.
  *
  * With --agent the whole hosting chain runs instead: the launcher's proxy on 3551 and a real host agent
- * on 3552, taking orders from a throwaway server on 3560; one player of the build's version and one 7.40 player queue, and the agent has to
- * start the build by itself. Only the first player may be let in. NOVA_TEST_LAUNCHER=<launcher exe> uses
+ * on 3552, taking orders from a throwaway server on 3560. One player of the build's version and one 7.40
+ * player queue, and the agent has to start the build by itself. Only the first player may be let in. NOVA_TEST_LAUNCHER=<launcher exe> uses
  * the real launcher as the hidden runner. NOVA_TEST_UA names the build (default: 1.10's).
  *
  * Every version shares %LOCALAPPDATA%\FortniteGame\Saved, so Config and Logs are put back afterwards.

@@ -15,6 +15,8 @@ What is verified, how, and what is not. Update with every release. Newest first.
 - hosts: the match server loads, all but one of the 24 functions it needs are found, UDP 7777 opens about 10 s later
 - the whole hosting chain (`signin.mjs --agent`): a 1.10 and a 7.40 player queue, the agent starts the build by
   itself, the 1.10 player is sent to that match and the 7.40 player is not, and stopping it takes under a second
+- found by repeating that chain: in one run of five the match server crashed as the match opened. Fixed, and proven
+  with a build that forces the same order of events every time (KNOWN_ISSUES, `host-starts-the-match-in-the-menu`)
 - a 1.10 host shows a 1536x960 window if started like a 7.40 one, because it ignores `-nullrhi`. Started
   through `hidden_run.rs` nothing appears
 
