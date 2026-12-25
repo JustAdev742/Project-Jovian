@@ -10,6 +10,7 @@
 #include "calendar.h"
 #include "loot.h"
 #include "team.h"
+#include "modes.h"
 #include "events.h"
 #include <fstream>
 #include "moderation.h"
@@ -564,7 +565,7 @@ bool ReadyToStartMatch(UObject* GameMode, UFunction* Function, void* Parameters)
 		if (cpyplaylist.find(" ") != std::string::npos)
 			cpyplaylist = cpyplaylist.substr(cpyplaylist.find(" ") + 1);
 
-		auto Playlist = FindObjectSlow(cpyplaylist);
+		auto Playlist = NovaModes::FindPlaylist(cpyplaylist);
 
 		std::cout << "Setting playlist to: " << (Playlist ? Playlist->GetName() : "UNDEFINED") << '\n';
 
@@ -984,7 +985,8 @@ bool ClientOnPawnDied(UObject* DeadController, UFunction* fn, void* Parameters)
 		// (PlayersLeft hit 0): firing EndMatch there is what tore the server down under the departing
 		// client. A plain `!bWasLogout` skipped BOTH cases, so a runner-up quit hung the match.
 		// if (*TeamsLeft <= 1) // && (int)Playlist->WinCondition <= 1
-		if (PlayersLeftPtr && *PlayersLeftPtr <= 1 && !Defines::bIsPlayground && !(bWasLogout && *PlayersLeftPtr <= 0))
+		// [Nova] ...or on the last TEAM, once teams are real (see modes.h). Two teammates left is a win.
+		if (PlayersLeftPtr && (*PlayersLeftPtr <= 1 || NovaModes::LastTeamStanding(AlivePlayers, DeadController)) && !Defines::bIsPlayground && !(bWasLogout && *PlayersLeftPtr <= 0))
 		{
 			static auto ClientNotifyWon = FindObject<UFunction>("/Script/FortniteGame.FortPlayerControllerAthena.ClientNotifyTeamWon");
 

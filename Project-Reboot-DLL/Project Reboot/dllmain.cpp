@@ -16,6 +16,7 @@
 #include "edit.h"
 #include "loot.h"
 #include "interaction.h"
+#include "modes.h"
 #include <intrin.h>
 #include <DbgHelp.h>
 #include <ctime>
@@ -398,6 +399,9 @@ DWORD WINAPI Initialize(LPVOID)
             bSetGIsClientSuccessful = GIsClientAddr;
         }
     }
+
+    NovaModes::ReadSettings();
+    NovaModes::InstallTeams();
 
     MH_CreateHook((PVOID)CanActivateAbilityAddress, rettrue, nullptr); // TODO: Find a better fix
     MH_EnableHook((PVOID)CanActivateAbilityAddress);

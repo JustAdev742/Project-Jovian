@@ -223,6 +223,7 @@
     <ClInclude Include="replication.h" />
     <ClInclude Include="server.h" />
     <ClInclude Include="structs.h" />
+    <ClInclude Include="modes.h" />
     <ClInclude Include="team.h" />
     <ClInclude Include="zone.h" />
   </ItemGroup>
