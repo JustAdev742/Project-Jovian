@@ -29,12 +29,39 @@ Fortnite client  ──(curl hook)──►  Main backend :3551  ──►  loca
         ├─ /nova/api/host/*, /nova/api/logs, /nova/api/components  ─►  host agent 127.0.0.1:3552
         │     (kept LOCAL — proxy.js:37 LOCAL_PREFIXES)                (Main backend, NOVA_COORDINATOR set)
         ▼
-   coordinator  https://clientfinder.tail0a8fd0.ts.net:8443
-   (Linux; Main backend via `tsx src/index.ts`; NOVA_HOST_ELECTION=1)
+   coordinator  https://project-nova-4doh.onrender.com
+   (Render free plan, Singapore; compiled Main backend; player data in Neon Postgres)
 ```
 
+### The coordinator since 2026-12-25: small, sleeping, and with no disk of its own
+
+The home server (`clientfinder`, Tailscale Funnel) went offline around 2026-11-10. The coordinator now
+runs on Render's free plan, defined by [render.yaml](render.yaml), and **deploys itself on every push
+to `main` that touches `Main backend/`**. Three facts shape everything else:
+
+1. **It sleeps after 15 minutes with no requests, and its disk is wiped each time.** SQLite is still
+   the live database; `Main backend/src/durable.ts` keeps a copy of every durable row in Neon and
+   restores it on start. It is on only when `NOVA_DATABASE_URL` is set. A new table that must survive
+   has to be added to `MAIN_TABLES` there. Login tokens and telemetry are deliberately not copied.
+2. **Traffic is the budget** (5 GB a month, shared with the account's other Render services).
+   `nova-proxy/edge.js` on the player's PC answers fixed requests from the local agent, keeps shared
+   pages (the server labels them with `x-nova-shared`), and rebuilds lockers from a compact form.
+   Measured on the wire: one login 1.3 MB → 26 KB; an hour with the launcher and game open
+   241 MB → 0.15 MB. A new page that is the same for everyone belongs in `SHARED` (middleware/lean.ts).
+3. **Anything that polls keeps it awake.** The launcher polls only while someone is there
+   (`Launcher/src/activity.ts`), and the host agent holds one question open instead of asking every 3s.
+
+Secrets live only in Render's dashboard. `NOVA_JWT_SECRET` signs every login; changing it signs
+everyone out. `NOVA_AC_ADMIN_SECRET` opens the admin and doctor dashboards.
+
+To bring an old `nova.db` in: run the backend once on a PC with that file as `NOVA_DB_PATH` and
+`NOVA_DATABASE_URL` set. Rows the copy lacks are uploaded; rows it already has win. Then restart the
+Render service so it loads them.
+
+Sections below that describe the Linux box, Funnel or `~/nova-backend` are history.
+
 **The split is the thing to understand.** Host-control traffic and game traffic take *different
-paths*: the coordinator is reachable over the public internet through Tailscale Funnel, but the game
+paths*: the coordinator is reachable over the public internet, but the game
 socket needs actual tailnet membership. A machine can therefore announce itself as a host, be
 elected, and register an address no player can route to. That was the confirmed cross-machine
 failure of 2026-08-15 (see [KNOWN_ISSUES.md](KNOWN_ISSUES.md) §Closed).
@@ -47,8 +74,8 @@ failure of 2026-08-15 (see [KNOWN_ISSUES.md](KNOWN_ISSUES.md) §Closed).
 2. **`FortniteGame.log` is not in the build folder.** It is in
    `%LOCALAPPDATA%\FortniteGame\Saved\Logs\`. Three launcher self-check codes look in the wrong place
    and have therefore never had data.
-3. **The coordinator runs source, not `dist/`.** `node_modules/.bin/tsx src/index.ts`; there is no
-   `dist/` on the box.
+3. **The coordinator runs compiled `dist/`** since 2026-12-25 (Render builds it). The old home server ran
+   sources through tsx.
 
 ---
 
@@ -189,7 +216,7 @@ be true on a player's machine.
 
 | copy | what runs | how it updates | current? |
 |---|---|---|---|
-| coordinator (`~/nova-backend`) | `tsx src/index.ts` — **sources** | `git pull` on the box | always |
+| coordinator (Render) | `node dist/index.js` — **compiled there** | a push to `main` | always |
 | dev tree (`Main backend/`) | `tsx src/index.ts` via `npm run dev` | you are editing it | always |
 | **installer payload** (`Launcher/src-tauri/resources/Backend-Coordinator/dist`) | **compiled JS** | staged into the installer at build time | **only if staged** |
 
