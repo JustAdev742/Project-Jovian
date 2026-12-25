@@ -2,6 +2,7 @@ import { spawn, ChildProcess } from 'child_process';
 import path from 'path';
 import { Config } from '../../config';
 import { getHostDemand, registerDynamicServer, unregisterDynamicServer } from './matchmaking.routes';
+import { modeOf } from '../community/store';
 
 //==================================================================================================
 //  HOST RUNNER — the backend owns the gameserver process.
@@ -51,6 +52,11 @@ export interface HostSpec {
 }
 
 let spec: HostSpec | null = null;
+/** The mode the running (or starting) server plays. Registered under it, so only its players come. */
+let mode = '';
+/** The coordinator said nobody has ever been sent to our server, so it may be restarted in another. */
+let idle = false;
+let leaving: Promise<void> = Promise.resolve();
 /** When the launcher handed us the spec — i.e. when this player's game was launched. */
 let specSetAt = 0;
 
@@ -229,8 +235,9 @@ export function isHosting(): boolean {
  * 3 = asks with a held question (askCoordinator), and serves nova-proxy's fixed answers and locker set.
  *     Also the first one started against the server at its new address: an agent left over from 1.9.7
  *     is still asking the old one, and reusing it would mean never hosting, with nothing to show why.
+ * 4 = starts the server in the mode the coordinator names, and restarts an empty one in another.
  */
-export const AGENT_PROTOCOL = 3;
+export const AGENT_PROTOCOL = 4;
 
 export function hostStatus() {
   return {
@@ -259,15 +266,29 @@ function publicAddress(): string {
   return (spec?.address || '').trim() || '127.0.0.1';
 }
 
-function startServer(): void {
+/**
+ * What the game server is told about the match, as environment variables Reboot reads.
+ * The coordinator names a mode; the asset path comes from this build's own list, never from the network.
+ */
+export function modeEnv(name: string, options: { teams?: unknown; teamEnd?: unknown } = {}): Record<string, string> {
+  const m = modeOf(name);
+  const env: Record<string, string> = { NOVA_PLAYLIST: '', NOVA_TEAMS: options.teams === true ? '1' : '', NOVA_TEAM_END: options.teamEnd === true ? '1' : '' };
+  if (m && !m.blocked) env.NOVA_PLAYLIST = `${m.path}.${m.path.split('/').pop()}`;
+  return env;
+}
+
+function startServer(as?: { mode?: unknown; options?: any }): void {
   if (!spec || isHosting()) return;
+  mode = modeOf(String(as?.mode || ''))?.name || '';
+  idle = false;
 
   try {
     const env = { ...process.env };
     for (const [k, v] of spec.env || []) env[k] = v;
+    Object.assign(env, modeEnv(mode, as?.options));
 
-    console.log(`[HostRunner] Demand with no server — starting the gameserver...`);
-    child = spawn(spec.exe, spec.args, {
+    console.log(`[HostRunner] Demand with no server — starting the gameserver${mode ? ` (${mode})` : ''}...`);
+    const proc = child = spawn(spec.exe, spec.args, {
       cwd: spec.cwd,
       env,
       windowsHide: true,
@@ -284,15 +305,19 @@ function startServer(): void {
     bootedAt = 0;
     watchBoot(child.stdout);
 
-    child.on('error', (e) => {
+    // `proc`, not `child`: after a restart in another mode, the OLD process's exit arrives while the new
+    // one is starting, and must not clear it.
+    proc.on('error', (e) => {
+      if (child !== proc) return;
       lastError = String(e?.message || e);
       console.error(`[HostRunner] Failed to start the gameserver: ${lastError}`);
       child = null;
       void deregister();
     });
 
-    child.on('exit', (code, signal) => {
+    proc.on('exit', (code, signal) => {
       console.log(`[HostRunner] Gameserver exited (code=${code} signal=${signal})`);
+      if (child !== proc) return;
       child = null;
       serverReady = false;
       injectedAt = 0;
@@ -312,7 +337,7 @@ function startServer(): void {
 export function stopServer(reason: string): void {
   if (!isHosting()) return;
   console.log(`[HostRunner] Stopping the gameserver (${reason})`);
-  void deregister();
+  leaving = deregister();
   try { child!.kill(); } catch { /* already gone */ }
   child = null;
   bootedAt = 0;
@@ -349,7 +374,7 @@ async function register(): Promise<boolean> {
       body: JSON.stringify({
         address: publicAddress(),
         port: spec.port,
-        playlist: spec.playlist,
+        playlist: mode || spec.playlist,
         region: spec.region,
         name,
         status,
@@ -458,7 +483,8 @@ async function askCoordinator(): Promise<void> {
   // still ahead, hold only until then, so the next question can carry it.
   const lobbyIn = PREWARM_AFTER_MS >= 0 && specSetAt ? specSetAt + PREWARM_AFTER_MS - Date.now() : Infinity;
   const lobby = !hosting && lobbyIn <= 0;
-  const wait = hosting ? 0 : Math.max(1, Math.min(HOLD_SECONDS, lobbyIn > 0 ? Math.ceil(lobbyIn / 1000) : HOLD_SECONDS));
+  // While hosting, only an empty server has anything to be told at once ("restart in another mode").
+  const wait = hosting && !idle ? 0 : Math.max(1, Math.min(HOLD_SECONDS, lobbyIn > 0 ? Math.ceil(lobbyIn / 1000) : HOLD_SECONDS));
 
   const url =
     `${COORDINATOR}/nova/api/host/should-i-serve` +
@@ -466,7 +492,8 @@ async function askCoordinator(): Promise<void> {
     `&playlist=${encodeURIComponent(asked.playlist)}` +
     `&region=${encodeURIComponent(asked.region)}` +
     `&address=${encodeURIComponent(publicAddress())}` +
-    `&port=${asked.port}&wait=${wait}&seen=${encodeURIComponent(seenKey)}` +
+    `&port=${asked.port}&wait=${wait}&seen=${encodeURIComponent(seenKey)}&modes=1` +
+    (hosting ? `&up=${Math.round((Date.now() - startedAt) / 1000)}` : '') +
     (lobby ? '&lobby=1' : '');
 
   let verdict: any;
@@ -486,7 +513,7 @@ async function askCoordinator(): Promise<void> {
   }
   if (spec !== asked) return; // the launcher changed its mind while we were waiting
 
-  const line = `${verdict.serve ? 'serve' : 'stand down'} — ${verdict.reason} (waiting ${verdict.waiting}, in match ${verdict.occupancy})`;
+  const line = `${verdict.serve ? 'serve' : 'stand down'} — ${verdict.reason}${verdict.serve && verdict.mode ? ` ${verdict.mode}` : ''} (waiting ${verdict.waiting}, in match ${verdict.occupancy})`;
   if (line !== lastVerdict) {
     console.log(`[HostRunner] Coordinator says: ${line}`);
     lastVerdict = line;
@@ -496,11 +523,16 @@ async function askCoordinator(): Promise<void> {
   // "serve" is never held: if this machine fails to start, it must hear it again in a few seconds.
   const held = typeof verdict.key === 'string' && !verdict.serve;
   seenKey = held ? verdict.key : '';
-  askAt = Date.now() + (hosting ? HOSTING_ASK_MS : held ? 0 : Config.HOST_AGENT_POLL_MS);
+  idle = isHosting() && held && verdict.idle === true;
+  askAt = Date.now() + (isHosting() ? (idle ? 0 : HOSTING_ASK_MS) : held ? 0 : Config.HOST_AGENT_POLL_MS);
 
   if (!isHosting() && verdict.serve) {
     console.log(`[HostRunner] Coordinator elected this machine as host — starting the gameserver`);
-    startServer();
+    startServer(verdict);
+  } else if (isHosting() && verdict.switchMode === true && modeOf(String(verdict.mode))) {
+    stopServer(`nobody is in it, and players are waiting for ${verdict.mode}`);
+    await leaving; // or the goodbye could land after the new server's hello and remove it
+    if (spec === asked) startServer(verdict);
   }
 }
 

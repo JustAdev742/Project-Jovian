@@ -3,7 +3,7 @@ import { WebSocketServer, WebSocket } from 'ws';
 import { Config } from '../../config';
 import { verifyToken } from '../auth/token.service';
 import { validateToken, getAccount } from '../../database';
-import { hasLiveGameServer, matchmakingStarted, matchmakingEnded } from '../matchmaking/matchmaking.routes';
+import { claimTicket, hasLiveGameServer, matchmakingStarted, matchmakingEnded } from '../matchmaking/matchmaking.routes';
 import { recordDiagnostic } from '../nova/diagnostics';
 
 /**
@@ -257,7 +257,7 @@ function handleXmppConnection(ws: WebSocket, req: http.IncomingMessage): void {
         detail: `WebSocket upgrade on a non-root path was routed to the matchmaker and registered a waiter (subprotocol "${rawHeader || negotiated || 'none'}"). Real matchmaking connects to the root path, so this is fabricated demand.`,
       });
     }
-    handleMatchmaker(ws);
+    handleMatchmaker(ws, String(req.headers.authorization || ''));
     return;
   }
 
@@ -704,20 +704,21 @@ function removeClient(ws: WebSocket, accountId: string, joinedMUCs: string[]): v
   console.log(`[XMPP] Client disconnected: ${client.displayName} (${client.accountId})`);
 }
 
-function handleMatchmaker(ws: WebSocket): void {
-  console.log(`[Matchmaker] WebSocket client connected`);
+function handleMatchmaker(ws: WebSocket, ticket: string): void {
 
   // This socket opening IS the in-game Play press, and it closing is the player leaving
   // matchmaking. Recording both is what lets the launcher start a gameserver on demand and shut it
   // down again, instead of running one for the launcher's entire lifetime.
-  const waiterId = matchmakingStarted();
+  const sessionId = makeID();
+  const mode = claimTicket(ticket, sessionId);
+  const waiterId = matchmakingStarted(mode);
+  console.log(`[Matchmaker] WebSocket client connected (${mode})`);
 
   // State machine: Connecting → Waiting → Queued → SessionAssignment → Play
   // The client only LEAVES the matchmaking screen (then fetches session info and connects to
   // the game server) when it receives the FINAL frame named "Play".
   // matchId/sessionId are minted ONCE so SessionAssignment and Play agree.
   const matchId = makeID();
-  const sessionId = makeID();
 
   // ONE ticket id for the whole matchmaking session. Every StatusUpdate must repeat this exact
   // value: the client latches onto the first ticket it is given and rejects any later frame
@@ -759,7 +760,7 @@ function handleMatchmaker(ws: WebSocket): void {
     poll = setInterval(() => {
       if (done) { if (poll) clearInterval(poll); return; }
       ticks++;
-      if (hasLiveGameServer()) {
+      if (hasLiveGameServer(mode)) {
         if (poll) clearInterval(poll);
         console.log(`[Matchmaker] Live gameserver detected — proceeding to Play`);
         sendPlay();

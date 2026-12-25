@@ -10,6 +10,7 @@ import { refuseOnPublicBackend } from '../nova/diagnostics.routes';
 import { verifyToken } from '../auth/token.service';
 import { getCurrency } from '../../database';
 import { getAthenaLevel } from '../mcp/profiles/athena';
+import { SOLO, hostSwitches, modeOf, notePlayed, offeredModes } from '../community/store';
 
 // ═══════════════════════════════════════════════════════════════════════════
 //  NOVA MATCHMAKING  —  gameserver routing table + P2P host registry
@@ -28,6 +29,8 @@ import { getAthenaLevel } from '../mcp/profiles/athena';
 // ═══════════════════════════════════════════════════════════════════════════
 
 interface GameServerEntry {
+  /** A player has been sent to it at least once. Such a server is never restarted in another mode. */
+  used?: boolean;
   address: string;              // what the client connects to (IP or tunnel host)
   port: number;
   playlist: string;             // lowercased playlist id, or '*' for any
@@ -188,6 +191,7 @@ export function registerDynamicServer(
     name,
     players: existing?.players ?? 0,
     maxPlayers: existing?.maxPlayers ?? 100,
+    used: existing?.used,
     status,
     lastSeen: Date.now(),
   });
@@ -206,6 +210,65 @@ export function unregisterDynamicServer(address: string, port: number, playlist:
     matchOpenedAt.delete(key);
     console.log(`[Matchmaking] Unregistered gameserver ${address}:${port}`);
   }
+}
+
+// ───────────────────────────────────────────────────────────────────────────
+//  MODES
+//
+//  A game server plays one mode, chosen when it starts. So "is there a server for this player" has to
+//  mean "for this mode", or someone who picked Blitz is dropped into Solo.
+//
+//  Everything that is not a hostable 7.40 mode counts as Solo: '*' and unknown names from hosts that
+//  predate this (they only ever ran Solo), and any mode nobody offers. With no extra modes on offer
+//  that is every server and every player, and matching works exactly as it did before.
+// ───────────────────────────────────────────────────────────────────────────
+
+const SOLO_KEY = SOLO.toLowerCase();
+export function modeKey(playlist?: string): string {
+  const m = modeOf(playlist || '');
+  return m && !m.blocked ? m.name.toLowerCase() : SOLO_KEY;
+}
+const modeName = (key: string): string => modeOf(key)?.name ?? SOLO;
+
+/** Agents that can start a server in a chosen mode (they say modes=1), and when each last asked. */
+const modeAgents = new Map<string, number>();
+const MODE_AGENT_TTL_MS = 90_000;
+
+/** What this player will really get. A mode nobody can run right now becomes Solo instead of a queue
+ *  that can only time out: a menu can be a minute old, and older launchers cannot host other modes. */
+function playableMode(playlist: string, now = Date.now()): string {
+  const key = modeKey(playlist);
+  if (key === SOLO_KEY) return SOLO;
+  if (!offeredModes(now).some((m) => m.toLowerCase() === key)) return SOLO;
+  const running = [...gameServers.values()].some((e) => isLive(e) && modeKey(e.playlist) === key);
+  const canStart = [...modeAgents.values()].some((t) => now - t < MODE_AGENT_TTL_MS);
+  if (!running && !canStart) {
+    console.log(`[Matchmaking] nobody online can host ${modeName(key)}: playing Solo instead`);
+    return SOLO;
+  }
+  return modeName(key);
+}
+
+/** Tickets not yet used to join the queue. The queue is a bare socket that does not say which mode it
+ *  is for, except by repeating the ticket it was given. */
+const openTickets: { nonce: string; mode: string; at: number }[] = [];
+/** Queue session id → mode, so "where do I connect" is answered with a server of that mode. */
+const queueModes = new Map<string, string>();
+/** What each player last queued for: the mode worth warming up for them. */
+const lastMode = new Map<string, string>();
+
+/** The mode a queue socket is for. `header` is the ticket it carries; if it cannot be read, the
+ *  oldest unused ticket is the one that has just been acted on. */
+export function claimTicket(header: string | undefined, sessionId: string): string {
+  const now = Date.now();
+  while (openTickets.length && now - openTickets[0].at > 60_000) openTickets.shift();
+  const nonce = /nonce\\?"\s*:\s*\\?"([0-9a-f-]{32,36})/i.exec(String(header || ''))?.[1];
+  let i = nonce ? openTickets.findIndex((t) => t.nonce === nonce) : -1;
+  if (i < 0) i = 0;
+  const mode = openTickets.splice(i, 1)[0]?.mode ?? SOLO;
+  queueModes.set(sessionId, mode);
+  if (queueModes.size > 1000) queueModes.delete(queueModes.keys().next().value as string);
+  return mode;
 }
 
 /** A server is usable if static, or dynamic and not expired. */
@@ -239,7 +302,7 @@ function markMatchOpened(e?: GameServerEntry): void {
 function occupancyFor(e: GameServerEntry): number {
   let n = 0;
   for (const s of activeSessions.values()) {
-    const plOk = e.playlist === '*' || s.playlistId.toLowerCase() === e.playlist;
+    const plOk = modeKey(s.playlistId) === modeKey(e.playlist);
     const rgOk = e.region === '*' || (s.region || '').toUpperCase() === e.region;
     if (plOk && rgOk) n += s.players.length;
   }
@@ -291,9 +354,11 @@ function resolveGameServer(
   const rg = (region || '').toUpperCase();
   // requireJoinable = "I'm placing a NEW player" → full / already-started servers don't count.
   // Otherwise = "where does this already-placed player connect?" → any live server is fine.
-  const ready = requireJoinable
+  const want = playlist ? modeKey(playlist) : '';
+  const ready = (requireJoinable
     ? [...gameServers.values()].filter(isJoinable)
-    : [...gameServers.values()].filter(isLive).filter(e => e.status === 'ready');
+    : [...gameServers.values()].filter(isLive).filter(e => e.status === 'ready')
+  ).filter(e => !want || modeKey(e.playlist) === want);
 
   const regionOk = (e: GameServerEntry) => e.region === '*' || !rg || e.region === rg;
   const byPlaylist = pl ? ready.filter(e => e.playlist === pl && regionOk(e)) : [];
@@ -360,7 +425,7 @@ const RESERVATION_IDLE_MS = 15_000;
 const pendingHosts = new Map<string, PendingHost>(); // key: `${playlist}:${region}`
 
 function playlistKey(playlist: string, region: string): string {
-  return `${(playlist || '').toLowerCase()}:${(region || '').toUpperCase()}`;
+  return `${modeKey(playlist)}:${(region || '').toUpperCase()}`;
 }
 
 /** True if a real (registered/static) gameserver is live for this playlist — not just the config
@@ -386,7 +451,7 @@ export function matchmakingStarted(playlist?: string, region?: string): number {
   const id = ++waiterSeq;
   waitingPlayers.set(id, {
     since: Date.now(),
-    playlist: (playlist || '').toLowerCase(),
+    playlist: modeKey(playlist),
     region: (region || '').toUpperCase(),
   });
   console.log(`[Matchmaking] player entered matchmaking (${waitingPlayers.size} waiting)`);
@@ -430,7 +495,7 @@ export function getHostDemand(playlist?: string, region?: string): {
   waiting: number; needsHost: boolean; oldestWaitMs: number; hasServer: boolean;
 } {
   const now = Date.now();
-  const waiters = [...waitingPlayers.values()];
+  const waiters = [...waitingPlayers.values()].filter((w) => !playlist || w.playlist === modeKey(playlist));
   const oldest = waiters.reduce((acc, w) => Math.min(acc, w.since), now);
   const hasServer = hasLiveGameServer(playlist, region);
   return {
@@ -439,6 +504,13 @@ export function getHostDemand(playlist?: string, region?: string): {
     needsHost: waiters.length > 0 && !hasServer,
     oldestWaitMs: waiters.length ? now - oldest : 0,
   };
+}
+
+/** Modes people are queued for with no server to join in this region, longest wait first. */
+function unservedModes(region: string): string[] {
+  const oldest = new Map<string, number>();
+  for (const w of waitingPlayers.values()) oldest.set(w.playlist, Math.min(w.since, oldest.get(w.playlist) ?? Infinity));
+  return [...oldest].sort((a, b) => a[1] - b[1]).map(([m]) => m).filter((m) => !hasLiveGameServer(m, region));
 }
 
 /**
@@ -504,7 +576,7 @@ function scoreCandidate(cpuCores: number, ramGB: number, netScore: number): numb
 
 /** The regions of everyone currently waiting for this playlist — the people a host has to serve. */
 function waitingRegions(playlist: string, region: string): string[] {
-  const pl = (playlist || '').toLowerCase();
+  const pl = playlist ? modeKey(playlist) : '';
   const rg = (region || '').toUpperCase();
   return [...waitingPlayers.values()]
     .filter((w) => (!pl || !w.playlist || w.playlist === pl) && (!rg || !w.region || w.region === rg))
@@ -746,13 +818,13 @@ function decideHost(
   // than HOST_ELECTION_WAIT_MS to reach the lobby loses its claim and a second machine is elected
   // on top of it — the same double-host, just via a slower route.
   // Same playlist/region semantics resolveGameServer uses: '*' matches anything.
-  const pl = (playlist || '').toLowerCase();
+  const pl = modeKey(playlist);
   const rg = (region || '').toUpperCase();
   const booting = [...gameServers.values()].some(
     (e) =>
       isLive(e) &&
       e.status === 'starting' &&
-      (e.playlist === '*' || e.playlist === pl) &&
+      modeKey(e.playlist) === pl &&
       (e.region === '*' || !rg || e.region === rg),
   );
   if (booting) {
@@ -843,12 +915,7 @@ function decideHost(
  * the reservation holder actually delivered — the one unambiguous success signal available. Credit it
  * before dropping the reservation, or a machine could never work off a strike. */
 function clearPendingForServer(playlist: string): void {
-  if (playlist === '*') {
-    for (const p of pendingHosts.values()) noteHostSuccess(p.accountId);
-    pendingHosts.clear();
-    return;
-  }
-  const pl = playlist.toLowerCase();
+  const pl = modeKey(playlist);
   for (const [k, p] of pendingHosts) {
     if (k.startsWith(pl + ':')) {
       noteHostSuccess(p.accountId);
@@ -936,7 +1003,14 @@ export async function matchmakingRoutes(fastify: FastifyInstance): Promise<void>
     const query = request.query as Record<string, string>;
     const bucketParts = (query['bucketId'] || '').split(':');
     const region = bucketParts[2] || query['player.option.preferredRegion'] || 'NAE';
-    const playlistId = normalisePlaylist(bucketParts[3] || query.playlistId || 'Playlist_DefaultSolo');
+    const playlistId = playableMode(normalisePlaylist(bucketParts[3] || query.playlistId || SOLO));
+    const nonce = generateUUID();
+    openTickets.push({ nonce, mode: playlistId, at: Date.now() });
+    if (openTickets.length > 500) openTickets.shift();
+    lastMode.set(accountId, playlistId);
+    if (lastMode.size > 2000) lastMode.delete(lastMode.keys().next().value as string);
+    // Who has played, for votes and events. It must never be the reason someone cannot play.
+    try { notePlayed(accountId, playlistId); } catch (e: any) { console.warn(`[Community] could not note a queue: ${e?.message || e}`); }
     // Remember the client's build id (bucketId[0]); a missing/mismatched buildUniqueId
     // in the session response makes the client discard the session before connecting.
     if (bucketParts[0]) lastBuildUniqueId = bucketParts[0];
@@ -970,6 +1044,7 @@ export async function matchmakingRoutes(fastify: FastifyInstance): Promise<void>
     // First player routed here starts this match's join window; later arrivals are only accepted
     // while it's still open (see matchInProgress).
     markMatchOpened(gs.entry);
+    if (gs.entry) gs.entry.used = true;
 
     console.log(`[Matchmaking] ${displayName} → ${gs.address}:${gs.port} (${playlistId}/${region}) via ${gs.entry ? gs.entry.source : 'config-fallback'}`);
 
@@ -982,7 +1057,7 @@ export async function matchmakingRoutes(fastify: FastifyInstance): Promise<void>
         bucketId: query['bucketId'] || '',
         attributes: { 'player.option.partyId': generateUUID() },
         expiresAt: new Date(Date.now() + 60 * 1000).toISOString(),
-        nonce: generateUUID(),
+        nonce,
         sessionId: session.sessionId,
         serverAddress: gs.address,
         serverPort: gs.port,
@@ -1061,6 +1136,7 @@ export async function matchmakingRoutes(fastify: FastifyInstance): Promise<void>
       name: String(b.name || existing?.name || 'Nova host'),
       players: Number.isFinite(+b.players) ? +b.players : (existing?.players || 0),
       maxPlayers: Number.isFinite(+b.maxPlayers) ? +b.maxPlayers : (existing?.maxPlayers || 100),
+      used: existing?.used,
       status: b.status === 'starting' ? 'starting' : 'ready',
       lastSeen: Date.now(),
     };
@@ -1236,16 +1312,30 @@ export async function matchmakingRoutes(fastify: FastifyInstance): Promise<void>
   const lastServeLog = new Map<string, string>();
   const serveVerdict = (q: Record<string, string>): any => {
     const accountId = q.accountId || q.account || 'anon';
-    const playlist = q.playlist || 'Playlist_DefaultSolo';
     const region = q.region || 'NAE';
     const address = (q.address || '').trim();
     const port = parseInt(q.port || '7777', 10);
+    // An agent that says modes=1 can start a server in any mode; an older one only in Solo, so it is
+    // only ever told about people waiting for Solo.
+    const anyMode = q.modes === '1';
+    if (anyMode) {
+      modeAgents.set(accountId, Date.now());
+      for (const [id, t] of modeAgents) if (Date.now() - t > MODE_AGENT_TTL_MS) modeAgents.delete(id);
+    }
 
-    const demand = getHostDemand(playlist, region);
     const mineEntry = address ? findServerAt(address, port) : undefined;
+    // Which mode this answer is about: the one being served, else the one waited for longest.
+    const targets = unservedModes(region).filter((m) => anyMode || m === SOLO_KEY);
+    const warm = anyMode ? modeKey(playableMode(lastMode.get(accountId) || SOLO)) : SOLO_KEY;
+    let playlist = mineEntry ? modeKey(mineEntry.playlist) : targets[0] ?? warm;
+    const demand = getHostDemand(playlist, region);
     const mine = !!mineEntry && isLive(mineEntry);
     const occupancy = mineEntry ? occupancyFor(mineEntry) : 0;
-    const base = { waiting: demand.waiting, hasServer: demand.hasServer, occupancy, mine, playlist, region };
+    // A settings read must never be the reason a match cannot be hosted.
+    let options = { teams: false, teamEnd: false };
+    try { options = hostSwitches(); } catch { /* everything unproven stays off */ }
+    const about = (mode: string) => ({ playlist: modeName(mode), mode: modeName(mode), options });
+    const base = { waiting: demand.waiting, hasServer: demand.hasServer, occupancy, mine, region, ...about(playlist) };
 
     if (!Config.HOST_ELECTION) {
       return ({ ...base, serve: false, reason: 'host-election-disabled' });
@@ -1265,8 +1355,25 @@ export async function matchmakingRoutes(fastify: FastifyInstance): Promise<void>
     // spent a session chasing before the crash log proved the shutdown was never ours.
     if (mine) {
       const stillNeeded = demand.waiting > 0 || occupancy > 0;
+      /* WRONG MODE, NOBODY IN IT. A server warmed up for Solo cannot take the player who then picks
+       * Blitz, and this PC cannot run two. So a server that no player has EVER been sent to, and that
+       * nobody is waiting for, may be restarted in the mode someone is waiting for.
+       *
+       * Getting this wrong ends a match with people in it, so both halves must be certain: `used` is
+       * set before the first player connects, and it only counts if this coordinator has been running
+       * for longer than that server (`up`, its age). After a restart here we would not remember. */
+      const seenAllItsLife = q.up !== undefined && Number(q.up) >= 0 && Number(q.up) + 5 < process.uptime();
+      const idle = anyMode && !stillNeeded && !mineEntry!.used && seenAllItsLife;
+      if (idle) {
+        for (const other of targets) {
+          if (other === playlist || !decideHost(accountId, other, region).host) continue;
+          console.log(`[Serve] ${accountId.slice(0, 8)} -> restart its empty ${modeName(playlist)} server as ${modeName(other)}`);
+          return ({ ...base, ...about(other), serve: true, idle, switchMode: true, reason: 'switch-mode' });
+        }
+      }
       return ({
         ...base,
+        idle,
         serve: stillNeeded,
         reason: stillNeeded ? 'already-serving' : 'no-demand',
       });
@@ -1293,8 +1400,14 @@ export async function matchmakingRoutes(fastify: FastifyInstance): Promise<void>
       return ({ ...base, serve: false, reason: 'live-server-exists' });
     }
 
-    // Real demand and nothing to join: run the election.
-    const decision = decideHost(accountId, playlist, region);
+    // Real demand and nothing to join: run the election. If another machine is already bringing up the
+    // mode waited for longest, this one can take the next.
+    let decision = decideHost(accountId, playlist, region);
+    for (const next of targets.slice(1)) {
+      if (decision.host) break;
+      const d = decideHost(accountId, next, region);
+      if (d.host) { decision = d; playlist = next; }
+    }
     // Log the verdict, not just the request. Two machines sat in matchmaking for over a minute each
     // while every agent poll came back "stand down", and the coordinator's log recorded only that the
     // question was asked — never the answer or the state behind it. Without this the only way to tell
@@ -1317,6 +1430,7 @@ export async function matchmakingRoutes(fastify: FastifyInstance): Promise<void>
     }
     return ({
       ...base,
+      ...about(playlist),
       serve: decision.host,
       reason,
       prewarm,
@@ -1338,7 +1452,7 @@ export async function matchmakingRoutes(fastify: FastifyInstance): Promise<void>
    * Agents that send no `wait` get an immediate answer.
    */
   const MAX_HOLD_S = 25;
-  const verdictKey = (v: any) => `${v.serve ? 1 : 0}:${v.reason}:${v.waiting}:${v.occupancy}`;
+  const verdictKey = (v: any) => `${v.serve ? 1 : 0}:${v.reason}:${v.waiting}:${v.occupancy}:${v.mode}`;
   fastify.get('/nova/api/host/should-i-serve', async (request, reply) => {
     const q = request.query as Record<string, string>;
     const until = Date.now() + Math.min(MAX_HOLD_S, Math.max(0, Number(q.wait) || 0)) * 1000;
@@ -1570,7 +1684,10 @@ export async function matchmakingRoutes(fastify: FastifyInstance): Promise<void>
 }
 
 function buildSessionResponse(sessionId: string, s: GameSession | undefined): any {
-  const gs = resolveGameServer(s?.playlistId, s?.region);
+  const mode = s?.playlistId || queueModes.get(sessionId);
+  const gs = resolveGameServer(mode, s?.region);
+  // The client asks this immediately before it connects, so from here on somebody may be inside.
+  if (gs.entry) gs.entry.used = true;
   const max = gs.entry?.maxPlayers || 100;
   const count = s?.players?.length ?? gs.entry?.players ?? 0;
   return {
@@ -1593,7 +1710,7 @@ function buildSessionResponse(sessionId: string, s: GameSession | undefined): an
       REGION_s: s?.region || 'NAE',
       GAMEMODE_s: 'FORTATHENA',
       ALLOWBROADCASTING_b: true,
-      PLAYLISTNAME_s: s?.playlistId || 'Playlist_DefaultSolo',
+      PLAYLISTNAME_s: mode || SOLO,
       ALLOWJOININPROGRESS_b: true,
       SESSIONKEY_s: sessionId.replace(/-/g, ''),
       BEACONPORT_i: 15009,
