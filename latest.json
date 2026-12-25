@@ -1,11 +1,11 @@
 {
-  "version": "1.9.8",
-  "notes": "Project Nova has a new home, and the launcher is far lighter.\n\nNew server: the old one is offline for good, so this update is needed to sign in and play. Accounts made on the old server did not carry over, so you will need to register again.\n\nThe server now sleeps when nobody is playing. If you are the first one back, the launcher shows \"Waking Project Nova's servers\" for about a minute, then carries on by itself.\n\nMuch less data: a login now uses about 26 KB instead of 1.3 MB, and leaving the launcher open uses almost nothing. Pages like the news and shop load from your own PC once you have them.\n\nAlso in this update, from work since 1.9.7:\n- Friend requests show up and arrive live, and blocks can no longer be undone by the person you blocked.\n- The locker has all 1,365 cosmetics that are really in 7.40. Random picks a real item.\n- The shop changes every day and only sells items 7.40 really sold.\n- Everyone shares one global chat room.\n- Hosting starts faster, because your PC is told within a second when it is needed.",
-  "pub_date": "2026-12-25T08:48:11Z",
+  "version": "1.9.9",
+  "notes": "Fixes for signing in and updating.\n\nUpdates can now be installed from the sign-in screen. Before, the update button was only inside Settings, so anyone who couldn't sign in couldn't get the update that would have fixed it.\n\nSigning in or creating an account now waits for the server if it is asleep, and says so, instead of telling you to check your internet connection.\n\nIf you are on 1.9.7 or older, please download and run this installer yourself once. The old version can't update itself from the sign-in screen. Accounts made before 25 December did not carry over to the new server, so you will need to register again.\n\nThis also includes everything in 1.9.8: the new server, and a launcher that uses a fraction of the data it used to.",
+  "pub_date": "2026-12-25T09:00:07Z",
   "platforms": {
     "windows-x86_64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRR2locnZRRnY2bVRZek5WTVhrb3FFajBXN3BaSkh0RGxZN0daWWJ0QnV0UHkvSTlISFR3TFhRQUdJSzVoQzRsL1pvdTlDbUZhaTZLc203eVQ4WlpIZitZNW05N0YvNFFRPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4MTg4NDc4CWZpbGU6UHJvamVjdCBMYXVuY2hlcl8xLjkuOF94NjQtc2V0dXAubnNpcy56aXAKMkR6S20vS2VIR01TdE5FMHNaSUZDNEQ3QWQ3WVdHQVpRYnQ0dHkvUXFXUUs5WGFxaExtbHJ6QnU2RTE3eW1NNFMwaWdFdm9yZjUxUXNCZk5aU1U5RGc9PQo=",
-      "url": "https://github.com/JustAdev742/Project-Jovian/releases/download/v1.9.8/Project.Launcher_1.9.8_x64-setup.nsis.zip"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRR2locnZRRnY2bWJrcVFaeXRTcnNjMGRlQmxqTzBtWS9iVytBSVR6b2ZKWmpSakpRNVZ2dGhXeTZMcEZyVVRIS0JLZzJsVmwwdXRqaHRxZ0c1a0NyUHJ4dHJIK1BDL2dJPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4MTg5MjA3CWZpbGU6UHJvamVjdCBMYXVuY2hlcl8xLjkuOV94NjQtc2V0dXAubnNpcy56aXAKTW9JWENPTjNtNEdrK0cvWFA3TkswWHVKK3lOSnFuUlozTEowcnY2dmwwekI4MTcwMXNXOUlQZVdhMGlsMyt0bEVMenlOSzM3YkFXYktJNzM5Y2ZUQWc9PQo=",
+      "url": "https://github.com/JustAdev742/Project-Jovian/releases/download/v1.9.9/Project.Launcher_1.9.9_x64-setup.nsis.zip"
     }
   }
 }
