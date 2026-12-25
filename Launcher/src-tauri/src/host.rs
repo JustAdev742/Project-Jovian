@@ -379,7 +379,7 @@ pub fn inject_reboot(dll_path: Option<String>, pid: Option<u32>) -> Result<bool,
 // (HTTP + WebSocket, TLS to the coordinator) up to the shared global backend, so the game can
 // use the coordinator without touching Cobalt. Start it before launching in global P2P mode.
 
-const DEFAULT_COORDINATOR: &str = "https://clientfinder.tail0a8fd0.ts.net:8443";
+const DEFAULT_COORDINATOR: &str = "https://project-nova-4doh.onrender.com";
 
 /// The coordinator the launcher talks to by default, for callers outside this module.
 ///

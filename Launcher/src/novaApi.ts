@@ -30,7 +30,7 @@ export function p2pMode(): boolean {
 /** The global coordinator. In P2P mode the local proxy forwards BACKEND → here, so every backend
  *  call in the launcher and the game goes through one address. Single source of truth: change the
  *  deployment here, not in each screen. */
-export const COORDINATOR = "https://clientfinder.tail0a8fd0.ts.net:8443";
+export const COORDINATOR = "https://project-nova-4doh.onrender.com";
 
 export type ServerStats = {
   online: boolean;
@@ -113,7 +113,7 @@ export async function fetchRegisterSecret(coordinator: string, token: string): P
  * report it can't gate a booting server, so it is stale and must be replaced, not reused.
  */
 /** Lowest agent contract this launcher can work with — see AGENT_PROTOCOL in hostRunner.ts. */
-export const REQUIRED_AGENT_PROTOCOL = 2;
+export const REQUIRED_AGENT_PROTOCOL = 3;
 
 export async function agentReady(): Promise<"ok" | "stale" | "down"> {
   try {

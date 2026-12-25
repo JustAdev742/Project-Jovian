@@ -21,7 +21,7 @@
 //  Env:
 //    NOVA_PROXY_PORT   local port to listen on   (default 3551)
 //    NOVA_PROXY_HOST   local bind address        (default 127.0.0.1)
-//    NOVA_COORDINATOR  upstream coordinator URL  (default the Tailscale Funnel URL)
+//    NOVA_COORDINATOR  upstream coordinator URL  (default the live server)
 //    NOVA_LOCAL_AGENT  local host agent URL      (default http://127.0.0.1:3552)
 //
 //  Ordinary requests go through edge.js, which keeps as much of the traffic as possible on this PC.
@@ -33,7 +33,7 @@ const { createEdge } = require('./edge.js');
 
 const PORT = parseInt(process.env.NOVA_PROXY_PORT || '3551', 10);
 const HOST = process.env.NOVA_PROXY_HOST || '127.0.0.1';
-const TARGET = process.env.NOVA_COORDINATOR || 'https://clientfinder.tail0a8fd0.ts.net:8443';
+const TARGET = process.env.NOVA_COORDINATOR || 'https://project-nova-4doh.onrender.com';
 const AGENT = process.env.NOVA_LOCAL_AGENT || 'http://127.0.0.1:3552';
 
 /** Paths served by the local host agent rather than the coordinator (see the header). */

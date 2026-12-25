@@ -226,8 +226,11 @@ export function isHosting(): boolean {
  * the next time; a number the launcher can compare against does not have that failure mode.
  *
  * 2 = waits for the gameserver's own readiness marker before advertising it as joinable.
+ * 3 = asks with a held question (askCoordinator), and serves nova-proxy's fixed answers and locker set.
+ *     Also the first one started against the server at its new address: an agent left over from 1.9.7
+ *     is still asking the old one, and reusing it would mean never hosting, with nothing to show why.
  */
-export const AGENT_PROTOCOL = 2;
+export const AGENT_PROTOCOL = 3;
 
 export function hostStatus() {
   return {

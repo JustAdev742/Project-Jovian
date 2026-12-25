@@ -141,7 +141,7 @@ export function discover(opts = {}) {
       // coordinator/README.md; the key itself never leaves ~/.ssh.
       host: process.env.NOVA_DOCTOR_SSH_HOST || 'admin_home@100.96.188.28',
       key: process.env.NOVA_DOCTOR_SSH_KEY || path.join(os.homedir(), '.ssh', 'nova_coordinator'),
-      funnel: process.env.NOVA_DOCTOR_FUNNEL || 'https://clientfinder.tail0a8fd0.ts.net:8443',
+      funnel: process.env.NOVA_DOCTOR_FUNNEL || 'https://project-nova-4doh.onrender.com',
       dir: '~/nova-backend',
     },
   };

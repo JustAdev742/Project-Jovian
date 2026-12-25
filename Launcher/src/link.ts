@@ -31,11 +31,12 @@ export async function backendReachable(timeoutMs = 2500): Promise<boolean> {
   }
 }
 
-/** Is the local proxy itself running? It answers this without asking the server, which may be asleep. */
+/** Is OUR proxy running, pointed at the current server? It answers without asking that server, which may
+ *  be asleep. One left over from a version that used another address does not count. */
 async function proxyRunning(): Promise<boolean> {
   try {
     const { data } = await axios.get(`${BACKEND}/nova/proxy/status`, { timeout: 1500 });
-    return data?.proxy === true;
+    return data?.proxy === true && data.target === COORDINATOR;
   } catch {
     return false;
   }
