@@ -1,11 +1,11 @@
 {
-  "version": "1.9.7",
-  "notes": "Fixes being stuck on the loading screen after joining a match. Confirmed in a played match.\n\nThe cause was the intro bumper. To play its video, the launcher's game add-on hooked into the game's core event system, and that hook stayed in place for the whole match. With it there, the game never switched to the in-match screen, so the loading screen never went away. The hook is now only in place for the moment it is needed, and is switched off again straight after.\n\nThe intro bumper is now off by default while this is double-checked. You can turn it back on in Settings > Intro bumper.\n\nThis release also includes the hotbar fix from 1.9.6 and everything from 1.9.5 (faster matches, no ghost player, smoother updates).",
-  "pub_date": "2026-11-08T08:33:37Z",
+  "version": "1.9.8",
+  "notes": "Project Nova has a new home, and the launcher is far lighter.\n\nNew server: the old one is offline for good, so this update is needed to sign in and play. Accounts made on the old server did not carry over, so you will need to register again.\n\nThe server now sleeps when nobody is playing. If you are the first one back, the launcher shows \"Waking Project Nova's servers\" for about a minute, then carries on by itself.\n\nMuch less data: a login now uses about 26 KB instead of 1.3 MB, and leaving the launcher open uses almost nothing. Pages like the news and shop load from your own PC once you have them.\n\nAlso in this update, from work since 1.9.7:\n- Friend requests show up and arrive live, and blocks can no longer be undone by the person you blocked.\n- The locker has all 1,365 cosmetics that are really in 7.40. Random picks a real item.\n- The shop changes every day and only sells items 7.40 really sold.\n- Everyone shares one global chat room.\n- Hosting starts faster, because your PC is told within a second when it is needed.",
+  "pub_date": "2026-12-25T08:48:11Z",
   "platforms": {
     "windows-x86_64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRR2locnZRRnY2bWVMV1JBMk1SUDBKb3paMzkyWUI0cWdNcEloTmxVRjdnaTg0NVVCblhwZEtBeUhmYm9TU2ZCaUJKQ0tsaDN2ZXVBZ0J0S1ppazFXZWNCcytRNUljR3c4PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk0MTI2ODE1CWZpbGU6UHJvamVjdCBMYXVuY2hlcl8xLjkuN194NjQtc2V0dXAubnNpcy56aXAKdTAxMDRNN1Zaekl3blhNeXErWWJJdjhUTXVHaGc3c2lyTG84N0k5WVJUN2ZNRzNBOG5WYjdleHN3eTBDM0U4cWNJbi8yak50Q0lmeEEvalpFU21sQUE9PQo=",
-      "url": "https://github.com/JustAdev742/Project-Jovian/releases/download/v1.9.7/Project.Launcher_1.9.7_x64-setup.nsis.zip"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRR2locnZRRnY2bVRZek5WTVhrb3FFajBXN3BaSkh0RGxZN0daWWJ0QnV0UHkvSTlISFR3TFhRQUdJSzVoQzRsL1pvdTlDbUZhaTZLc203eVQ4WlpIZitZNW05N0YvNFFRPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4MTg4NDc4CWZpbGU6UHJvamVjdCBMYXVuY2hlcl8xLjkuOF94NjQtc2V0dXAubnNpcy56aXAKMkR6S20vS2VIR01TdE5FMHNaSUZDNEQ3QWQ3WVdHQVpRYnQ0dHkvUXFXUUs5WGFxaExtbHJ6QnU2RTE3eW1NNFMwaWdFdm9yZjUxUXNCZk5aU1U5RGc9PQo=",
+      "url": "https://github.com/JustAdev742/Project-Jovian/releases/download/v1.9.8/Project.Launcher_1.9.8_x64-setup.nsis.zip"
     }
   }
 }
