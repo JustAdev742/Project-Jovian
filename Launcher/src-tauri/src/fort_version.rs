@@ -102,7 +102,11 @@ impl Profile {
             _ => return None,
         };
         let played = PLAYED.contains(&version);
-        Some(Profile { version: version.into(), chapter, season, played, can_host: major <= LAST_HOSTED, major })
+        let minor: u32 = parts[1].parse().ok()?;
+        // Nova's match server has no place to count its updates for these, and would crash on the first one
+        // (GetReplicationFrame in replication.cpp; docs/research/06 §5.1).
+        let crashes = matches!((major, minor), (2, 5) | (3, 0..=3) | (19, 40));
+        Some(Profile { version: version.into(), chapter, season, played, can_host: major <= LAST_HOSTED && !crashes, major })
     }
 
     /// The version all of this was built on. Everything about it stays as it is.
@@ -119,9 +123,12 @@ impl Profile {
     pub fn cobalt_in_slot(&self) -> bool {
         self.played
     }
+    pub fn before(&self, major: u32) -> bool {
+        self.major < major
+    }
     /// Chat over plain TCP instead of a WebSocket: `chat.xmpp.tcp` in the server's features.ts.
     pub fn old_chat(&self) -> bool {
-        self.major < 3
+        self.major < 7
     }
     /// From Chapter 3 the game wants a "Caldera" token, which says which anti-cheat it was started with.
     pub fn wants_caldera(&self) -> bool {
@@ -191,11 +198,15 @@ mod tests {
             ("7.40-CL-5046157", "7.40", 1, 7, true, true),
             ("Cert-CL-3790078", "1.10", 1, 1, true, true),
             ("Next-CL-3870737", "2.4.2", 1, 2, false, true),
+            ("2.5-CL-3889387", "2.5", 1, 2, false, false),
+            ("3.3-CL-3968866", "3.3", 1, 3, false, false),
+            ("3.5-CL-4008490", "3.5", 1, 3, false, true),
             ("4.5-CL-4159770", "4.5", 1, 4, false, true),
             ("10.40-CL-9380822", "10.40", 1, 10, false, true),
             ("12.41-CL-12905909", "12.41", 2, 2, false, true),
             ("18.40-CL-18163738", "18.40", 2, 8, false, true),
             ("19.10-CL-18675304", "19.10", 3, 1, false, true),
+            ("19.40-CL-19215531", "19.40", 3, 1, false, false),
             ("22.40-CL-23070899", "22.40", 3, 4, false, true),
             ("23.00-CL-23344627", "23.00", 4, 1, false, false),
             ("27.11-CL-29739262", "27.11", 4, 5, false, false),
@@ -221,7 +232,8 @@ mod tests {
         let what = |p: Profile| (p.draws(), p.cobalt_in_slot(), p.old_chat(), p.wants_caldera());
         assert_eq!(what(p("7.40")), (false, true, false, false));
         assert_eq!(what(p("1.10")), (true, true, true, false));
-        assert_eq!(what(p("3.5")), (true, false, false, false));
+        assert_eq!(what(p("3.5")), (true, false, true, false));
+        assert_eq!(what(p("8.51")), (true, false, false, false));
         assert_eq!(what(p("18.40")), (true, false, false, false));
         assert_eq!(what(p("19.10")), (true, false, false, true));
     }

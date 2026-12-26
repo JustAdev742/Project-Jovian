@@ -55,19 +55,20 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
 const be = path.join(root, 'Main backend');
 const slot = path.join(build, 'Engine/Binaries/ThirdParty/NVIDIA/NVaftermath/Win64/GFSDK_Aftermath_Lib.x64.dll');
 const cobalt = path.join(root, 'Launcher/cobalt/x64/Release/Cobalt.dll');
-if (!fs.existsSync(slot) || !fs.existsSync(cobalt)) { console.error('needs a built Cobalt, and a build with an Aftermath slot'); process.exit(2); }
+const slotted = fs.existsSync(slot); // some versions come without that library
+if ((!slotted && !injecting) || !fs.existsSync(cobalt)) { console.error('needs a built Cobalt, and a build with an Aftermath slot (or --inject)'); process.exit(2); }
 const work = fs.mkdtempSync(path.join(os.tmpdir(), 'nova-signin-'));
 const saved = path.join(process.env.LOCALAPPDATA, 'FortniteGame/Saved');
 for (const d of ['Config', 'Logs']) if (fs.existsSync(path.join(saved, d))) fs.cpSync(path.join(saved, d), path.join(work, d), { recursive: true, preserveTimestamps: true });
 
-fs.copyFileSync(slot, path.join(work, 'slot.dll'));
+if (slotted) fs.copyFileSync(slot, path.join(work, 'slot.dll'));
 
 let game; let player; let done = false;
 const kill = (p) => p && p.exitCode === null && spawnSync('taskkill', ['/PID', String(p.pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true });
 const runner = path.join(work, 'hidden.exe');
 // What the launcher tells the game's Cobalt (carter.rs, game_env). --inject: load it instead of using the Aftermath slot.
 const version = process.env.NOVA_TEST_TAG || '1.10';
-const gameEnv = { OPENSSL_ia32cap: '~0x20000000', NOVA_FORTNITE: version, ...(Number(version.split('.')[0]) < 3 ? { NOVA_OLD_CHAT: '1' } : {}) };
+const gameEnv = { OPENSSL_ia32cap: '~0x20000000', NOVA_FORTNITE: version, ...(Number(version.split('.')[0]) < 7 ? { NOVA_OLD_CHAT: '1' } : {}) };
 for (const name of (process.env.NOVA_TEST_WITHOUT || '').split(',')) delete gameEnv[name]; // to try Cobalt without one of them
 process.env.NOVA_TEST_COBALT = cobalt;
 const withCobalt = injecting ? ['--with-cobalt'] : [];
@@ -113,7 +114,7 @@ function restore() {
   // Anything the run left in the build's folder goes with the logs.
   if (game) for (const f of fs.readdirSync(win64)) if (!before.has(f)) { try { fs.cpSync(path.join(win64, f), path.join(work, f), { recursive: true }); fs.rmSync(path.join(win64, f), { recursive: true }); } catch (x) { console.error(`left behind ${f}: ${x.code}`); } }
   // Windows holds a DLL for a moment after its program has ended.
-  for (let i = 0; game; i++) { try { fs.copyFileSync(path.join(work, 'slot.dll'), slot); break; } catch (x) { if (i > 240) { console.error(`could not put back ${slot}: ${x.code}`); break; } Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100); } }
+  for (let i = 0; game && slotted; i++) { try { fs.copyFileSync(path.join(work, 'slot.dll'), slot); break; } catch (x) { if (i > 240) { console.error(`could not put back ${slot}: ${x.code}`); break; } Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100); } }
   if (game) for (const d of ['Config', 'Logs']) if (fs.existsSync(path.join(work, d))) back(path.join(work, d), path.join(saved, d));
 }
 process.on('exit', restore);
@@ -132,7 +133,7 @@ const t0 = Date.now();
 let signedIn = 0; let loaded = false; let open = false;
 const at = () => `[${((Date.now() - t0) / 1000).toFixed(0)}s]`;
 if (injecting) compile('noaftermath.rs', path.join(work, 'noaftermath.dll'));
-fs.copyFileSync(injecting ? path.join(work, 'noaftermath.dll') : cobalt, slot);
+if (slotted) fs.copyFileSync(injecting ? path.join(work, 'noaftermath.dll') : cobalt, slot);
 const gameArgs = ['-AUTH_TYPE=epic', `-AUTH_LOGIN=${me.accountId ?? me.account_id ?? me.user?.accountId}`, `-AUTH_PASSWORD=${me.token}`,
   '-epicapp=Fortnite', '-epicenv=Prod', '-epiclocale=en-us', '-epicportal', '-nobe', '-fromfl=eac', '-fltoken=nova-anticheat-bypass', '-skippatchcheck', '-noeac', '-nosplash',
   '-forcelogflush', ...extra];

@@ -11,6 +11,7 @@ const DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'nova-settings-'));
 const UA = {
   '1.10': 'Fortnite/++Fortnite+Release-Cert-CL-3790078 Windows/10.0.26100.1.768.64bit',
   '7.40': 'Fortnite/++Fortnite+Release-7.40-CL-5046157 Windows/10.0.17763.1.256.64bit',
+  '4.5': 'Fortnite/++Fortnite+Release-4.5-CL-4166199 Windows/10.0.17763.1.256.64bit',
   '19.40': 'Fortnite/++Fortnite+Release-19.40-CL-19215531 Windows/10.0.19041.1.768.64bit',
   '24.20': 'Fortnite/++Fortnite+Release-24.20-CL-25156858 Windows/10.0.19041.1.768.64bit',
   nobody: 'curl/8.0',
@@ -44,11 +45,13 @@ async function settings(who: keyof typeof UA): Promise<Record<string, string>> {
 }
 
 describe('sign-in settings per version', () => {
-  test('1.10 is sent to the TCP chat, everybody else to the WebSocket', async () => {
-    const old = (await settings('1.10'))['DefaultEngine.ini'];
-    assert.match(old, /ServerAddr="127\.0\.0\.1"/);
-    assert.match(old, /ServerPort=3553/);
-    assert.doesNotMatch(old, /ws:\/\/|bEnableWebsockets=true/);
+  test('versions before 7 are sent to the TCP chat, everybody else to the WebSocket', async () => {
+    for (const who of ['1.10', '4.5'] as const) {
+      const old = (await settings(who))['DefaultEngine.ini'];
+      assert.match(old, /ServerAddr="127\.0\.0\.1"/, who);
+      assert.match(old, /ServerPort=3553/, who);
+      assert.doesNotMatch(old, /ws:\/\/|bEnableWebsockets=true/, who);
+    }
     for (const who of ['7.40', '19.40', '24.20', 'nobody'] as const) assert.match((await settings(who))['DefaultEngine.ini'], /ServerAddr="ws:\/\/127\.0\.0\.1:\d+"/, who);
   });
 
@@ -64,7 +67,8 @@ describe('sign-in settings per version', () => {
     const c3 = await settings('19.40'); const c4 = await settings('24.20');
     for (const s of [c3, c4]) assert.match(s['DefaultRuntimeOptions.ini'], /bForceBRMode=true\nbSkipSubgameSelect=true/);
     assert.doesNotMatch(c3['DefaultEngine.ini'], /AllowEncryption/);
-    assert.match(c4['DefaultEngine.ini'], /\[ConsoleVariables\]\nnet\.AllowEncryption=0/);
+    assert.doesNotMatch(c3['DefaultEngine.ini'], /ContentBeacon/);
+    assert.match(c4['DefaultEngine.ini'], /\[ConsoleVariables\]\nnet\.AllowEncryption=0\nFortMatchmakingV2\.EnableContentBeacon=0/);
   });
 
   test('the boundary is 19.30, not 19.00, and a guess changes nothing', () => {

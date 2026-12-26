@@ -1,4 +1,5 @@
 import { FastifyInstance } from 'fastify';
+import { modeLink } from '../discovery/discovery.routes';
 import { generateUUID } from '../../utils/uuid';
 import { getAccount, getAccountIdByDisplayName, getPlayerStats, seedDefaultStats } from '../../database';
 
@@ -91,14 +92,18 @@ export async function compatRoutes(fastify: FastifyInstance): Promise<void> {
       descriptionTags: [], moderationStatus: 'Approved',
     };
   }
-  fastify.get('/links/api/fn/mnemonic/:code/related', async (_req, reply) => {
-    return reply.send({ parentLinks: [], links: {} });
+  fastify.get('/links/api/fn/mnemonic/:code/related', async (request, reply) => {
+    const { code } = request.params as { code: string };
+    const mode = modeLink(code);
+    return reply.send({ parentLinks: [], links: mode ? { [code]: mode } : {} });
   });
   fastify.get('/links/api/fn/mnemonic/:code', async (request, reply) => {
     const { code } = request.params as { code: string };
-    return reply.send(islandLink(code));
+    return reply.send(modeLink(code) ?? islandLink(code));
   });
-  fastify.post('/links/api/fn/mnemonic', async (_req, reply) => {
-    return reply.send([]);
+  // Several codes at once: [{ mnemonic }]. Later versions look their modes up this way (discovery.routes.ts).
+  fastify.post('/links/api/fn/mnemonic', async (request, reply) => {
+    const asked = Array.isArray(request.body) ? (request.body as any[]).slice(0, 200) : [];
+    return reply.send(asked.map((a) => modeLink(a?.mnemonic ?? '')).filter(Boolean));
   });
 }

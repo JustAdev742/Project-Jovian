@@ -1,7 +1,7 @@
 /**
  * The settings a client downloads when it signs in, fitted to its version.
  *
- * One set was written for 7.40 and sent to everybody. Three things in it are wrong for other eras; which version
+ * One set was written for 7.40 and sent to everybody. Four things in it are wrong for other eras; which version
  * needs which is recorded in features.ts, with its source. A client that cannot be identified gets the set as it is.
  *
  * The list and the download must agree to the byte (the client throws everything away over one wrong hash), so both
@@ -35,7 +35,11 @@ export function fitSettings(name: string, text: string, v?: Asking | null): stri
         .replace(/^ServerPort=.*$/gm, `ServerPort=${OLD_CHAT_PORT}`)
         .replace(/^bEnableWebsockets=.*$/gm, 'bEnableWebsockets=false');
     }
-    if (has('session.encryption.required', v)) out = `${out.trimEnd()}\n\n[ConsoleVariables]\nnet.AllowEncryption=0\n`;
+    const switches = [
+      ...(has('session.encryption.required', v) ? ['net.AllowEncryption=0'] : []),
+      ...(has('session.content.beacon', v) ? ['FortMatchmakingV2.EnableContentBeacon=0', 'FortMatchmakingV2.ContentBeaconFailureCancelsMatchmaking=0', 'Fort.ShutdownWhenContentBeaconFails=0'] : []),
+    ];
+    if (switches.length) out = `${out.trimEnd()}\n\n[ConsoleVariables]\n${switches.join('\n')}\n`;
   }
   if (file === 'defaultruntimeoptions.ini' && extraSettings(v).length) {
     out = `${out.trimEnd()}\n\n[/Script/FortniteGame.FortRuntimeOptions]\nbForceBRMode=true\nbSkipSubgameSelect=true\n`.trimStart();

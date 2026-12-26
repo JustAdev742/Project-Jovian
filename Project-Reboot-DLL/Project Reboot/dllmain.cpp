@@ -655,7 +655,10 @@ DWORD WINAPI Initialize(LPVOID)
     // fast machine's behaviour is completely unchanged — and gives a slow one time to catch up.
     // Same structured channel Cobalt uses, same schema, so the dashboard can tell a HOST failure
     // apart from a CLIENT one instead of guessing from the wording. See diagnostics.h.
-    Nova::Diag::Init("reboot", "7.40");
+    char Which[16] = "7.40"; // the launcher names any other version, as it does for Cobalt
+    const DWORD WhichLength = GetEnvironmentVariableA("NOVA_FORTNITE", Which, sizeof(Which));
+    static const std::string DiagVersion = WhichLength && WhichLength < sizeof(Which) ? Which : "7.40";
+    Nova::Diag::Init("reboot", DiagVersion.c_str());
 
     auto PC = Helper::GetLocalPlayerController();
 

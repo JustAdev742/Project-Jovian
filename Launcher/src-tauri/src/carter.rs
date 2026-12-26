@@ -984,7 +984,10 @@ fn build_fortnite_args(account_id: &str, token: &str, eor: bool, role: Role, ver
     }
 
     if let Role::Server { draws } = role {
-        args.extend(SERVER_ARGS.iter().map(|s| s.to_string()));
+        // Another project saw hosts crash from 10.00 on when they draw nothing (docs/research/06, section 6.1). Nobody sees the
+        // window either way: a version that draws is hosted on a hidden desktop.
+        let undrawn = version.played || version.before(10);
+        args.extend(SERVER_ARGS.iter().filter(|a| undrawn || **a != "-nullrhi").map(|s| s.to_string()));
         if !draws {
             args.extend(UNDRAWN_SERVER_ARGS.iter().map(|s| s.to_string()));
         }

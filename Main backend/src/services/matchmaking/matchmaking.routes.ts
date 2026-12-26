@@ -998,6 +998,12 @@ const buildUniqueIds = new Map<string, string>();
  *  restarts, and a player already in the queue then turned their match down ("invalid build id … != 0"). */
 const KNOWN_BUILD_IDS: Record<string, string> = { '1.10': '2078489595' };
 
+/** From 5.x on that number is the changelist, which every request of the client names (7.40 sends 5046157). */
+function changelistId(headers: Record<string, unknown>): string {
+  const v = identifyVersion(headers, 7);
+  return v.confidence !== 'UNKNOWN' && Number(v.major) >= 5 && v.changelist ? String(v.changelist) : '0';
+}
+
 /**
  * Chapter 1-era clients can put a NUMERIC playlist id in the bucketId instead of a name — 7.40 is
  * in that band. Left unmapped, a ticket for "2" never matches a gameserver registered as
@@ -1143,7 +1149,7 @@ export async function matchmakingRoutes(fastify: FastifyInstance): Promise<void>
   fastify.get('/fortnite/api/matchmaking/session/:sessionId', async (request, reply) => {
     const { sessionId } = request.params as { sessionId: string };
     const s = activeSessions.get(sessionId);
-    return reply.send(buildSessionResponse(sessionId, s, buildOfRequest(request)));
+    return reply.send(buildSessionResponse(sessionId, s, buildOfRequest(request), changelistId(request.headers)));
   });
 
   fastify.post('/fortnite/api/matchmaking/session/:sessionId/join', async (_req, reply) => {
@@ -1751,7 +1757,7 @@ export async function matchmakingRoutes(fastify: FastifyInstance): Promise<void>
   });
 }
 
-function buildSessionResponse(sessionId: string, s: GameSession | undefined, build: string): any {
+function buildSessionResponse(sessionId: string, s: GameSession | undefined, build: string, changelist: string): any {
   const mode = s?.playlistId || queueModes.get(sessionId) || (build ? forBuild(SOLO, build) : undefined);
   const gs = resolveGameServer(mode, s?.region);
   // The client asks this immediately before it connects, so from here on somebody may be inside.
@@ -1793,7 +1799,7 @@ function buildSessionResponse(sessionId: string, s: GameSession | undefined, bui
     usesPresence: false,
     allowJoinViaPresence: true,
     allowJoinViaPresenceFriendsOnly: false,
-    buildUniqueId: buildUniqueIds.get(build) || KNOWN_BUILD_IDS[build] || '0',
+    buildUniqueId: buildUniqueIds.get(build) || KNOWN_BUILD_IDS[build] || changelist,
     lastUpdated: new Date().toISOString(),
     started: true,
   };

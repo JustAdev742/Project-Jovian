@@ -393,11 +393,11 @@ describe('the backend actually serves different builds differently', () => {
     });
 
   const CASES = [
-    { build: '7.40',  chapter: 1, season: 7,  major: 7 },
-    { build: '8.30',  chapter: 1, season: 8,  major: 8 },
-    { build: '11.31', chapter: 2, season: 1,  major: 11 },
-    { build: '19.01', chapter: 3, season: 1,  major: 19 },
-    { build: '23.10', chapter: 4, season: 1,  major: 23 },
+    { build: '7.40',  chapter: 1, season: 7,  major: 7,  lobby: 'lobbyseason7' },
+    { build: '8.30',  chapter: 1, season: 8,  major: 8,  lobby: 'lobbyseason8' },
+    { build: '11.31', chapter: 2, season: 1,  major: 11, lobby: 'winter19' },
+    { build: '19.01', chapter: 3, season: 1,  major: 19, lobby: 'winter2021' },
+    { build: '23.10', chapter: 4, season: 1,  major: 23, lobby: 'season2300' },
   ];
 
   test("the timeline advertises each build's own season", async () => {
@@ -418,7 +418,7 @@ describe('the backend actually serves different builds differently', () => {
     for (const c of CASES) {
       const body = (await asBuild(c.build, '/content/api/pages/fortnite-game')).json();
       const stages = body.dynamicbackgrounds.backgrounds.backgrounds.map((b: any) => b.stage);
-      assert.ok(stages.includes(`lobbyseason${c.major}`), `${c.build} got ${JSON.stringify(stages)}`);
+      assert.ok(stages.includes(c.lobby), `${c.build} got ${JSON.stringify(stages)}`); // names: version/lobby.ts
     }
   });
 

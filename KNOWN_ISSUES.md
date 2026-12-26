@@ -1426,7 +1426,8 @@ PRESENT; `ProtoJuno_CreateWorld` ABSENT). Reproduce with:
 node tools/binscan.js <exe> count $(ls <corpus>/FN-Service/Game/Profile/Operations | sed 's/\.md$//')
 ```
 
-**84 of 149 exist in 7.40. Nova handles 34.** The two-way diff is the useful part.
+**84 of 149 exist in 7.40. Nova handles 35** (34 when this was measured; `SetItemArchivedStatusBatch`, for later
+versions, was added on 2026-12-26 and is absent from 7.40). The two-way diff is the useful part.
 
 ### Nova handles it, but 7.40 does not have it — 7 operations · CONFIRMED · not a defect
 

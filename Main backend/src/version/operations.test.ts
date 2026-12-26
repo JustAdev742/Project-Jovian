@@ -26,7 +26,7 @@ function handledOperations(): string[] {
   return [...new Set([...body.matchAll(/case '([A-Za-z0-9_]+)':/g)].map((m) => m[1]))].sort();
 }
 
-/** Audited 2026-09-06. Changing this list means the audit in KNOWN_ISSUES.md needs changing too. */
+/** Audited 2026-09-06; SetItemArchivedStatusBatch added 2026-12-26 (scan: docs/research/01). Changing this list means the audit in KNOWN_ISSUES.md needs changing too. */
 const AUDITED = [
   'ApplyConsumable', 'AssignGadgetToLoadout', 'AthenaPinQuest', 'ClaimLoginReward', 'ClaimMfaEnabled',
   'ClientQuestLogin', 'CompletePlayerSurvey', 'CopyCosmeticLoadout', 'DeleteCosmeticLoadout',
@@ -34,12 +34,12 @@ const AUDITED = [
   'IncrementNamedCounterStat', 'MarkItemSeen', 'MarkNewQuestNotificationSent', 'PopulatePrerolledOffers',
   'PurchaseCatalogEntry', 'QueryProfile', 'RefreshExpeditions', 'RefundMtxPurchase', 'RemoveGiftBox',
   'SetAffiliateName', 'SetBattleRoyaleBanner', 'SetCosmeticLockerBanner', 'SetCosmeticLockerSlot',
-  'SetHardcoreModifier', 'SetItemFavoriteStatus', 'SetItemFavoriteStatusBatch', 'SetMCPEnabled',
+  'SetHardcoreModifier', 'SetItemArchivedStatusBatch', 'SetItemFavoriteStatus', 'SetItemFavoriteStatusBatch', 'SetMCPEnabled',
   'SetMatchmakingBans', 'SetPinnedQuests', 'SetReceiveGiftsEnabled', 'VerifyRealMoneyPurchase',
 ].sort();
 
 /**
- * Of the 34 operations Nova handles, which ones the 7.40 client actually contains. Every name below
+ * Of the 35 operations Nova handles, which ones the 7.40 client actually contains. Every name below
  * was scanned directly against the shipping binary on 2026-09-06 — this is measured, not derived by
  * set arithmetic against the corpus, because the corpus turned out to be modern-biased and does not
  * document EquipBattleRoyaleCustomization or SetBattleRoyaleBanner at all despite both being in 7.40.
@@ -61,7 +61,7 @@ const IN_740 = new Set([
 const NOT_IN_740 = new Set([
   'ApplyConsumable', 'AthenaPinQuest', 'CompletePlayerSurvey', 'CopyCosmeticLoadout',
   'DeleteCosmeticLoadout', 'GetMcpTimeForLogin', 'IncrementNamedCounterStat',
-  'SetCosmeticLockerBanner', 'SetCosmeticLockerSlot', 'SetHardcoreModifier', 'SetMCPEnabled',
+  'SetCosmeticLockerBanner', 'SetCosmeticLockerSlot', 'SetHardcoreModifier', 'SetItemArchivedStatusBatch', 'SetMCPEnabled',
   'SetMatchmakingBans',
 ]);
 describe('MCP operation coverage', () => {
@@ -96,7 +96,7 @@ describe('MCP operation coverage', () => {
 
   test('every operation Nova handles was checked against the client', () => {
     // Guards the audit against drift. A handled operation in neither bucket was never scanned, so
-    // 'Nova supports it' would be resting on nothing. All 34 are currently accounted for.
+    // 'Nova supports it' would be resting on nothing. All 35 are currently accounted for.
     const unaccounted = handledOperations().filter((o) => !IN_740.has(o) && !NOT_IN_740.has(o));
     assert.deepEqual(unaccounted, [], 'Scan these against the client, then add them to one of the two sets.');
   });
@@ -104,7 +104,7 @@ describe('MCP operation coverage', () => {
   test('the two buckets together cover exactly what is handled', () => {
     assert.equal(IN_740.size + NOT_IN_740.size, handledOperations().length);
     assert.equal(IN_740.size, 22);
-    assert.equal(NOT_IN_740.size, 12);
+    assert.equal(NOT_IN_740.size, 13);
   });
 });
 

@@ -265,8 +265,8 @@ export const FEATURES: readonly FeatureRecord[] = [
         evidence: "1.10's own program (CL-3790078): libjingle strings, no ws://, bEnableWebsockets or xmpp-framing. It reads ServerAddr, ServerPort and bUseSSL.",
       },
       {
-        atMajor: 3, change: 'REPLACED', confidence: 'INFERRED', replacedBy: 'party.v1.xmpp',
-        evidence: '7.40 is CONFIRMED to use a WebSocket. LawinServer supports parties over one from 3.5 on. No program between 1.10 and 7.40 has been read, so the season is a guess.',
+        atMajor: 7, change: 'REPLACED', confidence: 'INFERRED', replacedBy: 'party.v1.xmpp',
+        evidence: '7.40 is CONFIRMED to use a WebSocket. No program between 1.10 and 7.40 has been read, so the season is a guess, on the safe side: Core-Backend serves plain TCP to everything up to 14.x, and the later library speaks TCP too when the address has no ws:// (docs/research/06 §3.3).',
       },
     ],
     implementation: 'nova-proxy/old-chat.js + version/settings.ts',
@@ -295,6 +295,19 @@ export const FEATURES: readonly FeatureRecord[] = [
     }],
     implementation: 'version/settings.ts',
     failureBehaviour: 'Joining a match fails.',
+    tests: ['settings.test.ts'],
+  },
+
+  {
+    feature: 'session.content.beacon',
+    subsystem: 'session',
+    description: 'The client asks the match server which content it needs before it joins, and gives up without an answer.',
+    timeline: [{
+      atMajor: 20, change: 'ADDED', confidence: 'INFERRED',
+      evidence: 'Neodyme turns it off with FortMatchmakingV2.EnableContentBeacon=0. Which version first asks is not known; 1.10 has no content beacon in its program (docs/research/06 §3.7).',
+    }],
+    implementation: 'version/settings.ts turns it off',
+    failureBehaviour: 'Joining a match may fail.',
     tests: ['settings.test.ts'],
   },
 

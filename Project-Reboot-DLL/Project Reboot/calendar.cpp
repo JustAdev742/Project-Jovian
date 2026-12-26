@@ -71,7 +71,7 @@ void Calendar::FixLocations()
 		ShowFoundation(FarmPhase);
 	}
 
-	if (Fortnite_Version == 17.40f) {
+	if (Fortnite_Version == 17.40) {
 		auto AbductedCoral = FindObject(("/Game/Athena/Apollo/Maps/Apollo_Mother.Apollo_Mother.PersistentLevel.CoralPhase_02")); // Coral Castle Phases (CoralPhase_01, CoralPhase_02 and CoralPhase_03)
 		ShowFoundation(AbductedCoral);
 
@@ -94,7 +94,7 @@ void Calendar::FixLocations()
 		ShowFoundation(CoralFoundation_17);
 	}
 
-	if (Fortnite_Version == 17.30f) {
+	if (Fortnite_Version == 17.30) {
 		auto AbductedSlurpy = FindObject(("LF_Athena_POI_50x50_C /Game/Athena/Apollo/Maps/Apollo_Mother.Apollo_Mother.PersistentLevel.Slurpy_Phase03")); // Slurpy Swamp Phases (Slurpy_Phase01, Slurpy_Phase02 and Slurpy_Phase03)
 		ShowFoundation(AbductedSlurpy);
 	}

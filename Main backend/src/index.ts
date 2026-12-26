@@ -30,6 +30,7 @@ import { diagnosticsRoutes } from './services/nova/diagnostics.routes';
 import { doctorRoutes } from './services/doctor/doctor.routes';
 import { anticheatRoutes } from './services/anticheat/anticheat.routes';
 import { compatRoutes } from './services/compat/compat.routes';
+import { discoveryRoutes } from './services/discovery/discovery.routes';
 import { latentRoutes } from './services/compat/latent.routes';
 import { installLogCapture } from './services/nova/logStore';
 import {
@@ -175,6 +176,7 @@ async function main() {
     await app.register(communityRoutes);
     await app.register(anticheatRoutes);
     await app.register(compatRoutes);
+    await app.register(discoveryRoutes);
     // Registered LAST on purpose. Every static route above is claimed first, so the parametric
     // service-prefix routes inside latentRoutes can only ever match what nothing else did.
     await app.register(latentRoutes);

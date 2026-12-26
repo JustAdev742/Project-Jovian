@@ -8,8 +8,11 @@ import {
   setCosmeticLockerBanner,
   setBattleRoyaleBanner,
   setItemFavorite,
+  setItemsArchived,
   markItemSeen,
   grantAthenaItems,
+  fitEnvelope,
+  profileRevisionOf,
 } from './profiles/athena';
 import { BASE_VERSION, compactEnvelope } from './profiles/compact';
 import { findCatalogOffer } from '../storefront/storefront.routes';
@@ -64,6 +67,8 @@ export async function mcpRoutes(fastify: FastifyInstance): Promise<void> {
     const query = request.query as Record<string, string>;
     const profileId = query.profileId || (isPublic ? 'common_public' : 'athena');
     const rvn = parseInt(query.rvn || '-1', 10);
+    const era = (request as any).gameVersion;
+    const athenaRvn = profileId === 'athena' ? profileRevisionOf(accountId, rvn, era) : rvn;
     const body = request.body || {};
 
     // Answer with a well-formed envelope rather than an error. This deliberately mirrors the
@@ -84,7 +89,7 @@ export async function mcpRoutes(fastify: FastifyInstance): Promise<void> {
         case 'QueryProfile':
         case 'SetMCPEnabled':
           response = profileId === 'athena'
-            ? queryAthenaProfile(accountId, rvn, (request as any).gameVersion)
+            ? queryAthenaProfile(accountId, athenaRvn, era)
             : handleQueryProfile(accountId, profileId, rvn);
           break;
         case 'ClientQuestLogin':
@@ -92,30 +97,33 @@ export async function mcpRoutes(fastify: FastifyInstance): Promise<void> {
           // rvn back (rvn=-1 => profileRevision:-1, since `rvn || 1` does not filter -1), so the
           // client cached a negative revision and every later op force-resynced.
           response = profileId === 'athena'
-            ? queryAthenaProfile(accountId, rvn, (request as any).gameVersion)
+            ? queryAthenaProfile(accountId, athenaRvn, era)
             : handleQueryProfile(accountId, profileId, rvn);
           break;
 
         // ── Locker / cosmetics — LawinServer-style blob handlers (athena) ──
         case 'EquipBattleRoyaleCustomization':
-          response = equipBattleRoyaleCustomization(accountId, rvn, body);
+          response = equipBattleRoyaleCustomization(accountId, athenaRvn, body);
           break;
         case 'SetCosmeticLockerSlot':
-          response = setCosmeticLockerSlot(accountId, rvn, body);
+          response = setCosmeticLockerSlot(accountId, athenaRvn, body);
           break;
         case 'SetCosmeticLockerBanner':
-          response = setCosmeticLockerBanner(accountId, rvn, body);
+          response = setCosmeticLockerBanner(accountId, athenaRvn, body);
           break;
         case 'SetBattleRoyaleBanner':
-          response = setBattleRoyaleBanner(accountId, rvn, body);
+          response = setBattleRoyaleBanner(accountId, athenaRvn, body);
           break;
         case 'SetItemFavoriteStatus':
         case 'SetItemFavoriteStatusBatch':
-          response = setItemFavorite(accountId, rvn, body);
+          response = setItemFavorite(accountId, athenaRvn, body);
+          break;
+        case 'SetItemArchivedStatusBatch':
+          response = profileId === 'athena' ? setItemsArchived(accountId, athenaRvn, body) : emptyEnvelope(profileId, rvn);
           break;
         case 'MarkItemSeen':
           response = profileId === 'athena'
-            ? markItemSeen(accountId, rvn, body)
+            ? markItemSeen(accountId, athenaRvn, body)
             : emptyEnvelope(profileId, rvn);
           break;
 
@@ -263,6 +271,7 @@ export async function mcpRoutes(fastify: FastifyInstance): Promise<void> {
       }
 
       // A nova-proxy that already holds the base locker gets only what differs (see compact.ts).
+      response = fitEnvelope(response, era);
       const compact = request.headers['x-nova-edge'] === BASE_VERSION ? compactEnvelope(response) : null;
       if (compact) reply.header('x-nova-compact', BASE_VERSION);
       return reply.send(compact || response);

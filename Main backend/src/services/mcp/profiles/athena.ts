@@ -380,6 +380,37 @@ export interface ProfileEra {
   chapter: number | null;
   season: number | null;
   confidence?: string;
+  major?: number | null;
+  minor?: number | null;
+}
+
+/**
+ * An answer as the asking version should see it: only items it has, and its own season number (the stored profile says 7
+ * for everybody, which gives another season the wrong Battle Pass and level). The stored profile is not touched.
+ */
+export function fitEnvelope(response: any, era?: ProfileEra | null): any {
+  const major = Number(era?.major);
+  if (!era?.confidence || era.confidence === 'UNKNOWN' || !major || !Array.isArray(response?.profileChanges)) return response;
+  return {
+    ...response,
+    profileChanges: response.profileChanges.map((c: any) => {
+      if (c?.changeType !== 'fullProfileUpdate' || c.profile?.profileId !== 'athena') return c;
+      const p = filterItemsByEra(c.profile, era);
+      const attributes = p.stats?.attributes;
+      if (!attributes || attributes.season_num === major) return { ...c, profile: p };
+      return { ...c, profile: { ...p, stats: { ...p.stats, attributes: { ...attributes, season_num: major } } } };
+    }),
+  };
+}
+
+/**
+ * From 12.20 a client counts commands, not profile revisions, and asks with that number (LawinServer, Reload). Everything
+ * here compares profile revisions, so its number is turned into the matching one; -1, "send it all", when it is behind.
+ */
+export function profileRevisionOf(accountId: string, asked: number, era?: ProfileEra | null): number {
+  if (!era?.confidence || era.confidence === 'UNKNOWN' || Number(era.major) * 100 + Number(era.minor) < 1220) return asked;
+  const profile = loadProfile(accountId);
+  return asked === profile.commandRevision ? profile.rvn : -1;
 }
 
 /**
@@ -535,6 +566,21 @@ export function setItemFavorite(accountId: string, queryRevision: number, body: 
       const fav = typeof statuses[i] === 'boolean' ? statuses[i] : !!statuses[0];
       item.attributes.favorite = fav;
       changes.push({ changeType: 'itemAttrChanged', itemId: ids[i], attributeName: 'favorite', attributeValue: fav });
+    }
+    return changes;
+  });
+}
+
+/** SetItemArchivedStatusBatch — hide owned items from the locker, or bring them back. */
+export function setItemsArchived(accountId: string, queryRevision: number, body: any): any {
+  return runOp(accountId, queryRevision, (profile) => {
+    const changes: any[] = [];
+    const archived = body.archived === true;
+    for (const id of (Array.isArray(body.itemIds) ? body.itemIds : [])) {
+      const item = profile.items[id];
+      if (!item) continue;
+      if (archived) item.attributes.archived = true; else delete item.attributes.archived; // no mark means not hidden
+      changes.push({ changeType: 'itemAttrChanged', itemId: id, attributeName: 'archived', attributeValue: archived });
     }
     return changes;
   });

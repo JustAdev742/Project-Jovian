@@ -3,6 +3,7 @@ import { FastifyInstance } from 'fastify';
 import { generateUUID } from '../../utils/uuid';
 import { getFriends, logTelemetry } from '../../database';
 import { Config } from '../../config';
+import { lobbyLook } from '../../version/lobby';
 import { requireAuth } from '../../middleware/auth.middleware';
 import { Errors, sendEpicError } from '../../utils/error-handler';
 import { MUCs } from '../xmpp/xmpp.server';
@@ -493,8 +494,7 @@ export async function socialRoutes(fastify: FastifyInstance): Promise<void> {
 
   /** Content pages (news, etc.) */
   fastify.get('/content/api/pages/fortnite-game', async (request, reply) => {
-    // Same source as the timeline, so the lobby stage and the advertised season never disagree.
-    const lobbySeason = Number((request as any).gameVersion?.major) || Config.SEASON_NUMBER;
+    const look = lobbyLook((request as any).gameVersion, Config.SEASON_NUMBER);
 
     const now = new Date().toISOString();
     // News, notices and the featured mode come from the community layer (admin page + votes).
@@ -549,11 +549,13 @@ export async function socialRoutes(fastify: FastifyInstance): Promise<void> {
             // four builds after the version model landed — it reported as version-varying because
             // OTHER fields varied, while this one silently did not.
             //
-            // The MAJOR, matching the timeline's seasonNumber. See calendar.seasonNumber.isMajor.
-            { stage: `lobbyseason${lobbySeason}`, _type: 'DynamicBackground', key: 'lobby' },
+            // The MAJOR, matching the timeline's seasonNumber. See calendar.seasonNumber.isMajor. From 9.30 on
+            // the names differ (version/lobby.ts).
+            { stage: look.stage, _type: 'DynamicBackground', key: 'lobby' },
           ],
         },
       },
+      ...(look.single ? { lobby: { stage: look.stage, _title: 'lobby', _type: 'FortniteLobby' } } : {}),
       playlistinformation: {
         frontend_matchmaking_header_style: page.headerText ? 'Basic' : 'None',
         frontend_matchmaking_header_text: page.headerText,
