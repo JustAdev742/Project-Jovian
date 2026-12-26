@@ -192,7 +192,9 @@ export function identifyVersion(
     // chapter. Saying CONFIRMED there would be exactly the silent upgrade the project forbids.
     confidence: era ? 'CONFIRMED' : 'STRONGLY_SUPPORTED',
     signals,
-    id: branchBuild ?? `${major}.${String(minor).padStart(2, '0')}`,
+    // As the game writes it. Padding made 4.5 "4.05", while the launcher, reading the same text from the program,
+    // said "4.5": those players would never have been matched with their own host.
+    id: branchBuild ?? `${major}.${release[2]}`,
     platform: client?.platform,
     eraConflict: conflict ?? undefined,
   };

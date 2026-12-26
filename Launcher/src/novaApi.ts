@@ -115,7 +115,7 @@ export async function fetchRegisterSecret(coordinator: string, token: string): P
  * report it can't gate a booting server, so it is stale and must be replaced, not reused.
  */
 /** Lowest agent contract this launcher can work with — see AGENT_PROTOCOL in hostRunner.ts. */
-export const REQUIRED_AGENT_PROTOCOL = 5;
+export const REQUIRED_AGENT_PROTOCOL = 6;
 
 export async function agentReady(): Promise<"ok" | "stale" | "down"> {
   try {

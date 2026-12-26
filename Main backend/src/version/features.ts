@@ -254,6 +254,50 @@ export const FEATURES: readonly FeatureRecord[] = [
     notes: 'Implemented, NOT supported. The distinction this table exists to make.',
   },
 
+  // ── what sign-in settings each era needs (version/settings.ts) ────────────────────────────────
+  {
+    feature: 'chat.xmpp.tcp',
+    subsystem: 'presence',
+    description: 'XMPP streamed over a plain TCP connection (libjingle), instead of inside a WebSocket.',
+    timeline: [
+      {
+        atMajor: null, change: 'ADDED', confidence: 'CONFIRMED',
+        evidence: "1.10's own program (CL-3790078): libjingle strings, no ws://, bEnableWebsockets or xmpp-framing. It reads ServerAddr, ServerPort and bUseSSL.",
+      },
+      {
+        atMajor: 3, change: 'REPLACED', confidence: 'INFERRED', replacedBy: 'party.v1.xmpp',
+        evidence: '7.40 is CONFIRMED to use a WebSocket. LawinServer supports parties over one from 3.5 on. No program between 1.10 and 7.40 has been read, so the season is a guess.',
+      },
+    ],
+    implementation: 'nova-proxy/old-chat.js + version/settings.ts',
+    failureBehaviour: 'Chat, friends and parties never connect; Solo still works.',
+    tests: ['old-chat.test.ts', 'settings.test.ts'],
+  },
+  {
+    feature: 'lobby.subgame.select',
+    subsystem: 'content',
+    description: 'A choice between Battle Royale, Creative and Save the World before the lobby, which a server can skip.',
+    timeline: [{
+      atMajor: 19, change: 'ADDED', confidence: 'STRONGLY_SUPPORTED',
+      evidence: 'Neodyme sends bForceBRMode and bSkipSubgameSelect from 19.30 (cloud-storage-manager.js:283-290). See docs/research/02-multi-season.md §4.',
+    }],
+    implementation: 'version/settings.ts (from 19.30)',
+    failureBehaviour: 'The player has to choose Battle Royale, or is left at the choice.',
+    tests: ['settings.test.ts'],
+  },
+  {
+    feature: 'session.encryption.required',
+    subsystem: 'session',
+    description: 'The game refuses a match server that offers no encryption key.',
+    timeline: [{
+      atMajor: 23, change: 'ADDED', confidence: 'STRONGLY_SUPPORTED',
+      evidence: 'Neodyme turns net.AllowEncryption off from season 23; the 24.20 gameserver by Twin1dev asks for the same. See docs/research/02-multi-season.md §4.',
+    }],
+    implementation: 'version/settings.ts',
+    failureBehaviour: 'Joining a match fails.',
+    tests: ['settings.test.ts'],
+  },
+
   // ── calendar / events ──────────────────────────────────────────────────────────────────────────
   {
     feature: 'calendar.timeline',

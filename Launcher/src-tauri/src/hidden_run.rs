@@ -33,7 +33,8 @@ extern "system" {
 fn wide(s: &OsStr) -> Vec<u16> { s.encode_wide().chain([0]).collect() }
 
 /// `args`: the folder to run in, the program, then its arguments. Returns the program's exit code.
-pub fn run(args: &[OsString]) -> i32 {
+/// `dll`: a library to load into it as soon as it runs; without it the program is not left running.
+pub fn run(args: &[OsString], dll: Option<&std::path::Path>) -> i32 {
     if args.len() < 2 { eprintln!("usage: <folder> <program> [arguments...]"); return 2 }
     let fail = |what: &str| { eprintln!("{}: {}", what, std::io::Error::last_os_error()); 1 };
     // Fortnite's arguments hold no quotes, so quoting each one whole is enough.
@@ -60,6 +61,12 @@ pub fn run(args: &[OsString]) -> i32 {
         println!("NOVA_GAME_PID={}", p[2] as u32);
         let _ = std::io::stdout().flush();
         ResumeThread(p[1] as H);
+        if let Some(Err(e)) = dll.map(|d| crate::load_dll::into(p[2] as u32, d)) {
+            eprintln!("could not load {:?}: {}", dll, e);
+            TerminateProcess(p[0] as H, 1);
+            return 1;
+        }
+        crate::keep_up::until_closed(p[2] as u32);
         WaitForSingleObject(p[0] as H, u32::MAX);
         let mut code = 0;
         GetExitCodeProcess(p[0] as H, &mut code);

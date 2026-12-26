@@ -364,7 +364,8 @@ function handleXmppConnection(ws: WebSocket, req: http.IncomingMessage): void {
       case 'iq': {
         if (!ID) return;
         const iqId = msg.root.attributes.id || '';
-        if (iqId === '_xmpp_bind1') {
+        // By what it asks, not by its id: 7.40 always calls it _xmpp_bind1, 1.10 numbers its requests.
+        if (msg.root.children.some((c: any) => c.name === 'bind')) {
           if (resource || !accountId) return;
           const resChild = msg.root.children.find((c: any) => c.name === 'resource');
           if (!resChild?.content) return;
@@ -375,7 +376,7 @@ function handleXmppConnection(ws: WebSocket, req: http.IncomingMessage): void {
           resource = resChild.content;
           jid = `${accountId}@${XMPP_DOMAIN}/${resource}`;
           ws.send(
-            `<iq to="${jid}" id="_xmpp_bind1" xmlns="jabber:client" type="result">` +
+            `<iq to="${jid}" id="${iqId}" xmlns="jabber:client" type="result">` +
             `<bind xmlns="urn:ietf:params:xml:ns:xmpp-bind"><jid>${jid}</jid></bind></iq>`
           );
         } else if (iqId === '_xmpp_session1') {

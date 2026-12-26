@@ -7,14 +7,20 @@ import { requireAuth } from '../../middleware/auth.middleware';
 import { getClientFile, saveClientFile } from '../../database';
 import { durable } from '../../durable';
 import { withModeMenu } from '../community/projections';
+import { extraSettings, fitSettings, type Asking } from '../../version/settings';
 
 /**
  * One hotfix file, as sent. The list's hash and the download both come through here: if they ever
  * disagreed, the client would throw the file away and keep its old menu.
  */
-function hotfixFile(name: string): Buffer {
-  const raw = fs.readFileSync(path.join(Config.CLOUDSTORAGE_DIR, name));
-  return name.toLowerCase() === 'defaultgame.ini' ? Buffer.from(withModeMenu(raw.toString('utf8'))) : raw;
+function hotfixFile(name: string, version?: Asking): Buffer {
+  const file = path.join(Config.CLOUDSTORAGE_DIR, name);
+  // Not on disk: a file only this version gets.
+  const raw = extraSettings(version).includes(name) && !fs.existsSync(file) ? Buffer.alloc(0) : fs.readFileSync(file);
+  if (!name.toLowerCase().endsWith('.ini')) return raw;
+  const text = raw.toString('utf8');
+  const fitted = fitSettings(name, name.toLowerCase() === 'defaultgame.ini' ? withModeMenu(text) : text, version);
+  return fitted === text ? raw : Buffer.from(fitted);
 }
 
 // Per-account ClientSettings persistence (keybinds, video/audio options, HUD layout). The client
@@ -71,7 +77,7 @@ export async function cloudstorageRoutes(fastify: FastifyInstance): Promise<void
 
   /** GET /fortnite/api/cloudstorage/system — list hotfix files */
   fastify.get('/fortnite/api/cloudstorage/system', async (request, reply) => {
-    const files = getCloudstorageFiles();
+    const files = getCloudstorageFiles((request as any).gameVersion);
     return reply.send(files.map(f => ({
       uniqueFilename: f.name,
       filename: f.name,
@@ -97,11 +103,12 @@ export async function cloudstorageRoutes(fastify: FastifyInstance): Promise<void
     if (!resolved.startsWith(path.resolve(Config.CLOUDSTORAGE_DIR) + path.sep)) {
       return reply.status(204).send();
     }
+    const version = (request as any).gameVersion as Asking | undefined;
     try {
-      const stat = fs.statSync(resolved);
-      if (!stat.isFile()) return reply.status(204).send(); // don't readFile a directory (EISDIR → 500)
+      // don't readFile a directory (EISDIR → 500)
+      if (!extraSettings(version).includes(base) && !fs.statSync(resolved).isFile()) return reply.status(204).send();
       reply.header('Content-Type', 'application/octet-stream');
-      return reply.send(hotfixFile(base));
+      return reply.send(hotfixFile(base, version));
     } catch {
       return reply.status(204).send();
     }
@@ -308,11 +315,11 @@ bDisableGiftingXB=false
   }
 }
 
-function getCloudstorageFiles(): { name: string; hash: string; hash256: string; length: number; uploaded: string }[] {
+function getCloudstorageFiles(version?: Asking): { name: string; hash: string; hash256: string; length: number; uploaded: string }[] {
   if (!fs.existsSync(Config.CLOUDSTORAGE_DIR)) return [];
-  const files = fs.readdirSync(Config.CLOUDSTORAGE_DIR).filter(f => f.endsWith('.ini'));
+  const files = [...new Set([...fs.readdirSync(Config.CLOUDSTORAGE_DIR).filter(f => f.endsWith('.ini')), ...extraSettings(version)])];
   return files.map(name => {
-    const content = hotfixFile(name);
+    const content = hotfixFile(name, version);
     return {
       name,
       hash: crypto.createHash('sha1').update(content).digest('hex'),

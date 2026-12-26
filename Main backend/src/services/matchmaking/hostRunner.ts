@@ -1,4 +1,5 @@
 import { spawn, ChildProcess } from 'child_process';
+import { constants, setPriority } from 'os';
 import path from 'path';
 import { Config } from '../../config';
 import { buildOf, forBuild, getHostDemand, registerDynamicServer, unregisterDynamicServer } from './matchmaking.routes';
@@ -51,6 +52,8 @@ export interface HostSpec {
   name?: string;
   /** This version ignores -nullrhi and would open a second game window: start it where nobody sees it. */
   hidden?: boolean;
+  /** The hidden runner also has to load Cobalt into it: this version's own folder is left alone. */
+  inject?: boolean;
 }
 
 /** The launcher itself, run as `--run-hidden`. Only ever from our environment, never from a request. */
@@ -209,6 +212,7 @@ export function setHostSpec(next: HostSpec | null): { ok: boolean; error?: strin
     return { ok: false, error: `refusing to host with '${base}' — only ${ALLOWED_EXE} is allowed` };
   }
   if (!Array.isArray(next.args)) return { ok: false, error: 'args must be an array' };
+  if (next.inject && !next.hidden) return { ok: false, error: 'only a hidden server can have Cobalt loaded into it' };
   if (next.hidden && !HIDDEN_RUNNER) return { ok: false, error: 'this version can only be hosted from the launcher' };
 
   if (!spec) specSetAt = Date.now();
@@ -244,8 +248,10 @@ export function isHosting(): boolean {
  *     Also the first one started against the server at its new address: an agent left over from 1.9.7
  *     is still asking the old one, and reusing it would mean never hosting, with nothing to show why.
  * 4 = starts the server in the mode the coordinator names, and restarts an empty one in another.
+ * 5 = starts a version that draws where nobody sees it (`hidden`).
+ * 6 = loads Cobalt into a version whose folder is left alone (`inject`). An older agent would start it without.
  */
-export const AGENT_PROTOCOL = 5;
+export const AGENT_PROTOCOL = 6;
 
 export function hostStatus() {
   return {
@@ -296,7 +302,7 @@ function startServer(as?: { mode?: unknown; options?: any }): void {
     Object.assign(env, modeEnv(mode, as?.options));
 
     console.log(`[HostRunner] Demand with no server — starting the gameserver${mode ? ` (${mode})` : ''}...`);
-    const [exe, args] = spec.hidden ? [HIDDEN_RUNNER, ['--run-hidden', spec.cwd, spec.exe, ...spec.args]] : [spec.exe, spec.args];
+    const [exe, args] = spec.hidden ? [HIDDEN_RUNNER, ['--run-hidden', ...(spec.inject ? ['--with-cobalt'] : []), spec.cwd, spec.exe, ...spec.args]] : [spec.exe, spec.args];
     const proc = child = spawn(exe, args, {
       cwd: spec.cwd,
       env,
@@ -313,6 +319,8 @@ function startServer(as?: { mode?: unknown; options?: any }): void {
     injectedAt = 0;
     bootedAt = 0;
     gamePid = spec.hidden ? null : proc.pid ?? null;
+    // A busy PC must not starve the match. The hidden runner does this itself (keep_up.rs).
+    if (gamePid) try { setPriority(gamePid, constants.priority.PRIORITY_ABOVE_NORMAL); } catch { /* it runs as before */ }
     if (spec.hidden) {
       proc.stdout?.once('data', (chunk) => {
         const pid = Number(/^NOVA_GAME_PID=(\d+)/.exec(String(chunk))?.[1]);

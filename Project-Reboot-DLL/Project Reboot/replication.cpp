@@ -1,5 +1,7 @@
 #include "replication.h"
 #include "helper.h"
+#include "perf.h"
+#include "sending.h"
 #include <unordered_map>
 
 int PrepConnections(UObject* NetDriver)
@@ -76,6 +78,7 @@ void BuildConsiderList(UObject* NetDriver, std::vector<UObject*>& OutConsiderLis
     static auto ActorsClass = FindObjectSlow("Class /Script/Engine.Actor", false);
 
     auto Actors = Helper::GetAllActorsOfClass(ActorsClass);
+    NovaPerf::Objects = Actors.Num();
 
     for (int i = 0; i < Actors.Num(); i++)
     {
@@ -180,7 +183,21 @@ int ServerReplicateActors(UObject* NetDriver)
     // [Nova] Kept between ticks for its memory. It held a new object per actor per tick that nothing ever freed.
     static std::vector<UObject*> ConsiderList;
     ConsiderList.clear();
-    BuildConsiderList(NetDriver, ConsiderList);
+    const double LookingSince = NovaPerf::Now();
+    auto World = Helper::GetWorld();
+
+    if (World && NovaSending::Collect(World, ConsiderList))
+    {
+        NovaPerf::Objects = NovaSending::Seen;
+
+        for (auto Actor : ConsiderList)
+            Defines::CallPreReplication(Actor, NetDriver);
+    }
+    else
+        BuildConsiderList(NetDriver, ConsiderList);
+
+    NovaPerf::Looking.Add(NovaPerf::Now() - LookingSince);
+    NovaPerf::Sent = (int)ConsiderList.size();
 
     std::vector<UObject*> ConnectionsToClose;
 
@@ -190,6 +207,9 @@ int ServerReplicateActors(UObject* NetDriver)
     auto ClientConnections = (TArray<UObject*>*)(__int64(NetDriver) + ClientConnectionsOffset);
 
     // std::cout << "Consider list size: " << ConsiderList.size() << '\n';
+
+    static std::vector<UObject*> Here;
+    Here.clear();
 
     for (int i = 0; i < ClientConnections->Num(); i++)
     {
@@ -213,6 +233,8 @@ int ServerReplicateActors(UObject* NetDriver)
 
         if (PC)
         {
+            Here.push_back(PC);
+
             if (Defines::SendClientAdjustment)
                 Defines::SendClientAdjustment(PC);
         }
@@ -273,6 +295,9 @@ int ServerReplicateActors(UObject* NetDriver)
                     continue;
             }
 
+            if (!Channel && World && !NovaSending::CanReceive(PC, Actor, World, LookingSince))
+                continue; // scenery is asked about again 10 times a second
+
             if (!Channel)
             {
                 if (Engine_Version >= 422)
@@ -298,6 +323,9 @@ int ServerReplicateActors(UObject* NetDriver)
                 Defines::ReplicateActor(Channel);
         }
     }
+
+    if (NovaSending::Loaded.size() > Here.size() || NovaSending::FirstSeen.size() > Here.size())
+        NovaSending::Forget(Here);
 
     return 0;
 }

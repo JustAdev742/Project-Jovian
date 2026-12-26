@@ -33,13 +33,27 @@ read the join address at 7.40's position in the connection. Reading `PlayerNameP
 **Fix.** Below 7.40 the game itself is asked, through `PlayerState.GetPlayerName`. 7.40 is unchanged.
 **Proof.** `[Locker] loadout for probe` and the player's own character and pickaxe applied.
 
-### `chat-never-connects-on-1.10` · CONFIRMED · OPEN · *cause PROBABLE*
-No friends, whispers or party invites in game. 1.10 never opens a chat socket to Nova: the server's log of a whole session
-has the matchmaking socket and nothing else. Its chat is built on Jingle (`XmppConnectionJingle.cpp`, plain TCP), with no
-trace of Strophe or `bEnableWebsockets`, the WebSocket chat of later versions; its WebSocket code (`LwsWebSocket`) is there
-for matchmaking. Nova only serves chat over WebSocket (`ServerAddr="ws://…"`).
-**Next step.** A plain-TCP chat listener in `nova-proxy`, bridged to the server's chat, and a `ServerAddr` without `ws://`
-for the versions that need it.
+### `teleported-back-on-1.10` · CONFIRMED · **FIXED 2026-12-26 (2.2.0)** for normal use, *less so with the processor maxed out*
+Walking on 1.10 kept putting the player back. The match server managed 21 to 27 updates a second, so it judged moves late.
+
+**Cause.** Nova's own replication (up to 3.3) went through all 43,000 world objects for every player on every update. And
+the graphics driver prepares work on threads at Windows' lowest priority: with the processor busy they got no turn, and
+the server waited for them, once for good.
+**Fix.** `sending.h` goes through an eighth of the world per update and holds back a section's objects until the player's
+game has loaded it; `keep_up.rs` puts the game a step above ordinary programs and lifts its starved threads.
+**Measured** with two real 1.10 games: about 60 updates a second, 0 to 1 corrections per 10 s (was 13 to 29).
+
+### `chat-never-connects-on-1.10` · CONFIRMED · **FIXED 2026-12-26 (2.2.0)**
+No friends, whispers or party invites in game.
+
+**Cause, in three parts.** 1.10 talks chat over plain TCP (libjingle), Nova only over WebSocket. Its sign-in method is only
+allowed on an encrypted line, with no setting for that ("XMPP log-in credentials not valid (6)"). And it numbers its
+requests itself, while Nova's server only recognised the bind request by a fixed name.
+**Fix.** `nova-proxy/old-chat.js` bridges 127.0.0.1:3553 to the server's chat; `oldchat.h` in Cobalt tells the game that line is
+encrypted (it ends on the same PC; from there on it is TLS); `xmpp.server.ts` answers a bind by what it is.
+**Trap.** Changing one byte of that function made 1.10 close itself a few seconds after it started. The entry in the
+class's function table can be changed without that.
+**Proof.** The real game signs in, sends its presence and sets up its party. Two players chatting has not been tried.
 
 ### `a-request-slips-past-the-redirect` · seen ONCE · OPEN · *cause PLAUSIBLE*
 In one of about ten 1.10 runs the host stopped at sign-in: a single request (`DefaultRuntimeOptions.ini`) went to Epic

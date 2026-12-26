@@ -18,6 +18,10 @@
 #include "interaction.h"
 #include "modes.h"
 #include "letin.h"
+#include "sending.h"
+#ifdef NOVA_TEST_JOIN
+#include "testwalk.h"
+#endif
 #include <intrin.h>
 #include <DbgHelp.h>
 #include <ctime>
@@ -263,6 +267,7 @@ DWORD WINAPI Initialize(LPVOID)
         const std::wstring Wide(To.begin(), To.end());
         struct { FString URL; uint8_t TravelType; bool bSeamless; int Guid[4]; } Params{ Wide.c_str(), 0, false, {} };
         Player->ProcessEvent(Travel, &Params);
+        NovaWalk::Install();
         return 0;
     }
 #endif
@@ -722,6 +727,11 @@ DWORD WINAPI Initialize(LPVOID)
     AddHook("/Script/Engine.GameModeBase.HandleStartingNewPlayer", HandleStartingNewPlayer);
     AddHook("/Script/Engine.GameMode.ReadyToStartMatch", ReadyToStartMatch);
     AddHook("/Script/Engine.PlayerController.ServerAcknowledgePossession", ServerAcknowledgePossession);
+    if (Fortnite_Version <= 3.3)
+    {
+        AddHook("/Script/Engine.PlayerController.ServerUpdateLevelVisibility", NovaSending::ServerUpdateLevelVisibility);
+        AddHook("/Script/Engine.PlayerController.ServerUpdateMultipleLevelsVisibility", NovaSending::ServerUpdateMultipleLevelsVisibility);
+    }
     AddHook("/Script/FortniteGame.FortPlayerController.ServerReadyToStartMatch", ServerReadyToStartMatch);
 
 #ifdef MILXNOR_H

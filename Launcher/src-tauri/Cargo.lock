@@ -4160,7 +4160,7 @@ dependencies = [
 
 [[package]]
 name = "sololauncher"
-version = "2.1.1"
+version = "2.2.0"
 dependencies = [
  "async-std",
  "dirs 6.0.0",

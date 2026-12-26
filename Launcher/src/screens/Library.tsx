@@ -32,7 +32,7 @@ export default function Library({ api }: { api: LauncherApi }) {
           <EmptyState
             icon={<HardDrive aria-hidden size={22} />}
             title="Add your Fortnite build"
-            body="Choose a Fortnite 7.40 folder, the one that contains Engine. Nova also takes 1.10, as a trial. Other versions don’t work yet. When you press Play, Nova swaps one graphics library in it and adds a settings file."
+            body="Choose a Fortnite 7.40 folder, the one that contains Engine. 1.10 works too. You can add any other version from Chapters 1 to 4, but those are untested. When you press Play, Nova swaps one graphics library in it and adds a settings file."
             action={
               <Button icon={<FolderOpen aria-hidden size={16} />} onClick={api.addBuild}>
                 Choose a folder

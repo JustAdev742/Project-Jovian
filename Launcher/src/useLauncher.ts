@@ -132,6 +132,25 @@ async function registerHostEverywhere(address: string, port: number, name: strin
 
 export type LauncherApi = ReturnType<typeof useLauncher>;
 
+/** What the launcher knows about a build's version (Profile in fort_version.rs). null: it could not be read. */
+interface BuildVersion {
+  version: string;
+  chapter: number;
+  season: number;
+  /** Somebody has played a match on it. */
+  played: boolean;
+  /** Nova can run a match on it. */
+  canHost: boolean;
+}
+
+/** What to say about a version other than 7.40 when it is added. */
+function versionNote(v: BuildVersion): string {
+  const name = `This is Fortnite ${v.version} (Chapter ${v.chapter}, Season ${v.season}).`;
+  if (v.played) return `${name} You only meet players on the same version.`;
+  if (v.canHost) return `${name} Nobody has played it on Nova yet, so it may stop at any step.`;
+  return `${name} You may be able to sign in, but Nova can’t run matches for it yet.`;
+}
+
 export function useLauncher(user: Session | null, notify: (t: { kind: "success" | "error" | "warn" | "info"; title: string; body?: string; action?: { label: string; onClick: () => void } }) => void) {
   const [path, setPath] = useState<string | null>(null);
   const [builds, setBuilds] = useState<BuildItem[]>([]);
@@ -552,9 +571,9 @@ export function useLauncher(user: Session | null, notify: (t: { kind: "success" 
     }
 
     // Before anything is started, closed or edited. Builds added before this check existed land here.
-    let version: string | null;
+    let version: BuildVersion | null;
     try {
-      version = await invoke<string | null>("check_build", { path: launchPath });
+      version = await invoke<BuildVersion | null>("check_build", { path: launchPath });
     } catch (e) {
       fail("Nova can’t play that version", String(e));
       setIsLaunching(false);
@@ -562,7 +581,7 @@ export function useLauncher(user: Session | null, notify: (t: { kind: "success" 
     }
     // Players only meet others on the same version: the servers read it from this name (forBuild in
     // matchmaking.routes.ts). 7.40 goes without one.
-    const playlist = version && version !== "7.40" ? `${PLAYLIST}@${version}` : PLAYLIST;
+    const playlist = version && version.version !== "7.40" ? `${PLAYLIST}@${version.version}` : PLAYLIST;
 
     const accountId = user.accountId;
     const token = user.token;
@@ -876,9 +895,9 @@ export function useLauncher(user: Session | null, notify: (t: { kind: "success" 
         return;
       }
       // Launching edits files inside the folder, so a version Nova can't run yet is refused now, not at Play.
-      let version: string | null;
+      let version: BuildVersion | null;
       try {
-        version = await invoke<string | null>("check_build", { path: selected });
+        version = await invoke<BuildVersion | null>("check_build", { path: selected });
       } catch (e) {
         fail("Nova can’t play that version", String(e));
         return;
@@ -905,11 +924,11 @@ export function useLauncher(user: Session | null, notify: (t: { kind: "success" 
       };
       setBuilds((b) => [item, ...b]);
       setPath(selected);
-      if (version && version !== "7.40") {
+      if (version && version.version !== "7.40") {
         notify({
           kind: "warn",
-          title: `Added ${item.name}, on trial`,
-          body: `Fortnite ${version} signs in and opens a match in our tests, but nobody has played one yet. You only meet players on the same version.`,
+          title: version.played ? `Added ${item.name}` : `Added ${item.name}, untested`,
+          body: versionNote(version),
         });
       } else notify({ kind: "success", title: `Added ${item.name}` });
     } catch (e) {

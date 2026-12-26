@@ -6,6 +6,7 @@
 #include <intrin.h>
 #include "team.h"
 #include "replication.h"
+#include "perf.h"
 
 void Server::PauseBeaconRequests(bool bPause)
 {
@@ -126,10 +127,32 @@ DWORD WINAPI PauseThread(LPVOID)
 // 60 Hz halves that wait. Both levers are set: the game's own console command for its replication
 // graph, and the driver property it controls, so whichever the graph reads wins. Logged either way,
 // so the host log shows the rate that was actually applied.
+// [Nova] The launcher starts a match server on its own hidden desktop when that version of the game draws even as a
+// server (see hidden_run.rs). Nobody sees those pictures, but they take the graphics card and the processor away from
+// the match and from the host's own game, so they are made as small and as plain as the game allows.
+static void DrawAsLittleAsPossible()
+{
+	wchar_t Desktop[64]{};
+
+	if (!GetUserObjectInformationW(GetThreadDesktop(GetCurrentThreadId()), UOI_NAME, Desktop, sizeof(Desktop) - 2, nullptr) || wcscmp(Desktop, L"NovaHidden"))
+		return;
+
+	for (auto Setting : { L"t.MaxFPS 60", L"r.VSync 0", L"r.ScreenPercentage 10", L"r.ViewDistanceScale 0.01", L"r.ShadowQuality 0", L"r.PostProcessAAQuality 0",
+		L"r.DetailMode 0", L"foliage.DensityScale 0", L"grass.Enable 0", L"FX.AllowGPUParticles 0", L"r.Streaming.PoolSize 100" })
+	{
+		FString Command = Setting;
+		Helper::ExecuteConsoleCommand(Command);
+	}
+
+	std::cout << "[Nova] nobody sees this server: drawing as little as possible\n";
+}
+
 static void ApplyNovaNetTickRate(UObject* Driver)
 {
 	if (!Driver)
 		return;
+
+	DrawAsLittleAsPossible();
 
 	FString TickCmd = L"FortRepGraph.SetServerMaxTickRate 60";
 	Helper::ExecuteConsoleCommand(TickCmd);
@@ -785,6 +808,9 @@ void Server::Hooks::TickFlush(UObject* thisNetDriver, float DeltaSeconds)
 
 		if (NetDriver)
 		{
+			NovaPerf::Update();
+			const double SendingSince = NovaPerf::Now();
+
 			if (Fortnite_Version <= 3.3 || Fortnite_Version >= 19.40)
 			{
 				ServerReplicateActors(NetDriver);
@@ -807,6 +833,10 @@ void Server::Hooks::TickFlush(UObject* thisNetDriver, float DeltaSeconds)
 					Defines::ServerReplicateActors(ReplicationDriver);
 				}
 			}
+
+			static auto ConnectionsOffset = NetDriver->GetOffset("ClientConnections");
+			NovaPerf::Players = ConnectionsOffset ? Get<TArray<UObject*>>(NetDriver, ConnectionsOffset)->Num() : 0;
+			NovaPerf::Sending.Add(NovaPerf::Now() - SendingSince);
 		}
 	}
 

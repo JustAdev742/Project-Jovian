@@ -15,8 +15,10 @@ mod doctor;
 mod epic_window;
 mod fort_version;
 mod hidden_run;
+mod keep_up;
 mod host;
 mod lent_settings;
+mod load_dll;
 mod tailscale;
 mod ue4log;
 
@@ -309,6 +311,7 @@ fn cleanup_game_stubs() -> bool {
     }
     for proc in [
         "FortniteClient-Win64-Shipping_EAC.exe",
+        "FortniteClient-Win64-Shipping_EAC_EOS.exe",
         "FortniteClient-Win64-Shipping_BE.exe",
         "FortniteLauncher.exe",
     ] {
@@ -326,6 +329,7 @@ fn stop_game() {
     for proc in [
         "FortniteClient-Win64-Shipping.exe",
         "FortniteClient-Win64-Shipping_EAC.exe",
+        "FortniteClient-Win64-Shipping_EAC_EOS.exe",
         "FortniteClient-Win64-Shipping_BE.exe",
         "FortniteLauncher.exe",
     ] {
@@ -366,7 +370,10 @@ async fn main() {
     // Not the launcher at all: a match server that must not be seen. See hidden_run.rs.
     let args: Vec<_> = env::args_os().skip(1).collect();
     if args.first().is_some_and(|a| a == "--run-hidden") {
-        std::process::exit(hidden_run::run(&args[1..]));
+        // --with-cobalt: a version whose folder Nova leaves alone. Our own copy, never a path somebody hands us.
+        let with = args.get(1).is_some_and(|a| a == "--with-cobalt");
+        let dll = if with { Some(carter::cobalt_dll().unwrap_or_else(|e| { eprintln!("{}", e); std::process::exit(1) })) } else { None };
+        std::process::exit(hidden_run::run(&args[1 + with as usize..], dll.as_deref()));
     }
     dbg_log("--- launcher start ---");
     lent_settings::put_back_when_closed(std::time::Duration::ZERO); // if it closed while an older game ran

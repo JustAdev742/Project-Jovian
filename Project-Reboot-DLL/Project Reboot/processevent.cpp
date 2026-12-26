@@ -2667,18 +2667,11 @@ void ProcessEventDetour(UObject* Object, UFunction* Function, void* Parameters)
 		}
 	}
 
-	for (auto& Func : FunctionsToHook)
-	{
-		if (Function == Func.first)
-		{
-			if (Func.second(Object, Function, Parameters)) // If the returned true, then cancel default execution.
-			{
-				return;
-			}
+	// [Nova] Every event in the game comes through here. This compared each one against all 60 hooks in turn.
+	auto Hook = FunctionsToHook.find(Function);
 
-			break; // There shouldn't be repeat.
-		}
-	}
+	if (Hook != FunctionsToHook.end() && Hook->second(Object, Function, Parameters)) // If the returned true, then cancel default execution.
+		return;
 
 	return ProcessEventO(Object, Function, Parameters);
 }

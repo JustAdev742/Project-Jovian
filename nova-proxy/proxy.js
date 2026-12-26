@@ -30,6 +30,7 @@ const http = require('http');
 const httpProxy = require('http-proxy');
 const { PassThrough } = require('stream');
 const { createEdge } = require('./edge.js');
+const { createOldChat } = require('./old-chat.js');
 
 const PORT = parseInt(process.env.NOVA_PROXY_PORT || '3551', 10);
 const HOST = process.env.NOVA_PROXY_HOST || '127.0.0.1';
@@ -221,6 +222,12 @@ server.listen(PORT, HOST, () => {
   console.log(`[nova-proxy]   host control + logs  ->  ${AGENT}`);
   edge.keepBase();
 });
+
+// Chat for the versions that stream it over plain TCP (1.10). Without it they still play, so losing the port is not fatal.
+const OLD_CHAT_PORT = parseInt(process.env.NOVA_OLD_CHAT_PORT || '3553', 10);
+const oldChat = createOldChat({ url: `ws://${HOST}:${PORT}/` });
+oldChat.on('error', (err) => console.error(`[nova-proxy] no chat for old versions: ${HOST}:${OLD_CHAT_PORT}: ${err.message}`));
+oldChat.listen(OLD_CHAT_PORT, HOST, () => console.log(`[nova-proxy]   chat, old versions   ->  ${HOST}:${OLD_CHAT_PORT}`));
 
 process.on('SIGINT', () => { console.log('[nova-proxy] shutting down'); server.close(() => process.exit(0)); });
 process.on('SIGTERM', () => { server.close(() => process.exit(0)); });

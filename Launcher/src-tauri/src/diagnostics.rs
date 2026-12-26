@@ -791,11 +791,15 @@ mod tests {
 
     #[test]
     fn a_closed_port_is_closed() {
-        // Bind then drop, so the port is known to have been free and is now unbound.
-        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let port = l.local_addr().unwrap().port();
-        drop(l);
-        assert_eq!(probe_nova(port), PortIdentity::Closed);
+        // Bind then drop, so the port is known to have been free and is now unbound. Another test running at the
+        // same time can be handed that very port, so one closed port out of three will do.
+        let closed = (0..3).any(|_| {
+            let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let port = l.local_addr().unwrap().port();
+            drop(l);
+            probe_nova(port) == PortIdentity::Closed
+        });
+        assert!(closed);
     }
 
     #[test]

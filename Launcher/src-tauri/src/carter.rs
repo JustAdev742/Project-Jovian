@@ -1,5 +1,6 @@
 ﻿use std::os::windows::process::CommandExt;
 use std::path::PathBuf;
+use crate::fort_version::Profile;
 use tauri::{AppHandle, Manager};
 use winapi::shared::minwindef::FALSE;
 use winapi::um::handleapi::CloseHandle;
@@ -110,7 +111,20 @@ fn repair_client_display_settings() {
 ///
 /// Returns an error the player can act on. Every launch path propagates it rather than launching
 /// anyway — see the verification block below for why an unpatched ini is fatal rather than degraded.
-fn patch_local_engine_ini() -> Result<(), String> {
+/// Point the game's chat at Nova, in the player's own settings and, where Nova already edits the build, there too.
+fn prepare_settings(base: &std::path::Path, version: &Profile) -> Result<(), String> {
+    patch_local_engine_ini(version.old_chat())?;
+    // Non-fatal: the Saved patch above is the verified one, and this is the belt-and-braces copy that survives a
+    // Saved write not sticking. A build that gets Cobalt loaded into it is left as it was.
+    if version.cobalt_in_slot() {
+        if let Err(e) = patch_build_engine_ini(base, version.old_chat()) {
+            eprintln!("[Engine.ini] build config not patched (harmless if Saved patch landed): {}", e);
+        }
+    }
+    Ok(())
+}
+
+fn patch_local_engine_ini(old_chat: bool) -> Result<(), String> {
     let local_app_data = std::env::var("LOCALAPPDATA").map_err(|_| {
         "Windows did not report a LOCALAPPDATA folder, so Nova cannot find Fortnite's config."
             .to_string()
@@ -121,7 +135,7 @@ fn patch_local_engine_ini() -> Result<(), String> {
     engine_ini_path.push("Config");
     engine_ini_path.push("WindowsClient");
     engine_ini_path.push("Engine.ini");
-    patch_engine_ini_at(&engine_ini_path)
+    patch_engine_ini_at(&engine_ini_path, old_chat)
 }
 
 /// The BUILD's own config, inside the Fortnite folder. Belt-and-braces only — see the warning.
@@ -144,28 +158,31 @@ fn patch_local_engine_ini() -> Result<(), String> {
 /// that does not decide anything is not grounds to refuse a launch.
 ///
 /// If XMPP is wrong, fix the hotfix. Do not add a third client-side patch location.
-fn patch_build_engine_ini(base: &std::path::Path) -> Result<(), String> {
+fn patch_build_engine_ini(base: &std::path::Path, old_chat: bool) -> Result<(), String> {
     let mut p = base.to_path_buf();
     p.push("FortniteGame");
     p.push("Config");
     p.push("DefaultEngine.ini");
-    patch_engine_ini_at(&p)
+    patch_engine_ini_at(&p, old_chat)
 }
 
-fn patch_engine_ini_at(engine_ini_path: &std::path::Path) -> Result<(), String> {
+fn patch_engine_ini_at(engine_ini_path: &std::path::Path, old_chat: bool) -> Result<(), String> {
     {
+        // The same as the server sends (version/settings.ts); 3553 is nova-proxy/old-chat.js.
+        let (server, port, websockets) = if old_chat { ("127.0.0.1", 3553, false) } else { ("ws://127.0.0.1:3551", 3551, true) };
+        let address = format!("ServerAddr=\"{}\"", server);
         println!("Patching Engine.ini at: {:?}", engine_ini_path);
 
-        let xmpp_sections = "
+        let xmpp_sections = format!("
 [OnlineSubsystemMcp.Xmpp]
 bUseSSL=false
-ServerAddr=\"ws://127.0.0.1:3551\"
-ServerPort=3551
+{address}
+ServerPort={port}
 
 [OnlineSubsystemMcp.Xmpp Prod]
 bUseSSL=false
-ServerAddr=\"ws://127.0.0.1:3551\"
-ServerPort=3551
+{address}
+ServerPort={port}
 
 [OnlineSubsystemMcp]
 bUsePartySystemV2=false
@@ -174,11 +191,11 @@ bUsePartySystemV2=false
 bUsePartySystemV2=false
 
 [XMPP]
-bEnableWebsockets=true
+bEnableWebsockets={websockets}
 
 [/Script/Engine.NetworkSettings]
 n.VerifyPeer=false
-";
+");
 
         let mut existing_content = String::new();
         if engine_ini_path.exists() {
@@ -244,7 +261,7 @@ n.VerifyPeer=false
 
         let mut final_content = compacted.join("\n");
         final_content.push_str("\n");
-        final_content.push_str(xmpp_sections);
+        final_content.push_str(&xmpp_sections);
 
         // Clear read-only before writing. Repacked 7.40 builds very often ship Engine.ini read-only,
         // or the player is told to set it read-only so the game stops overwriting their settings —
@@ -281,8 +298,8 @@ n.VerifyPeer=false
         // logs `true` in runs that are working correctly, because libcurl initialises before the CVar
         // layer is applied. It cost real time being read as a signal. It is not one.
         match std::fs::read_to_string(&engine_ini_path) {
-            Ok(readback) if readback.contains("ServerAddr=\"ws://127.0.0.1:3551\"") => {
-                println!("Local Engine.ini patched and verified (XMPP -> 127.0.0.1:3551).");
+            Ok(readback) if readback.contains(&address) => {
+                println!("Local Engine.ini patched and verified (XMPP -> {}, port {}).", server, port);
                 Ok(())
             }
             Ok(_) => Err(
@@ -307,6 +324,7 @@ pub fn kill() {
         "EpicGamesLauncher.exe",
         "FortniteLauncher.exe",
         "FortniteClient-Win64-Shipping_EAC.exe",
+        "FortniteClient-Win64-Shipping_EAC_EOS.exe",
         "FortniteClient-Win64-Shipping_BE.exe",
         "FortniteClient-Win64-Shipping.exe",
         "EasyAntiCheat_EOS.exe",
@@ -584,43 +602,8 @@ fn keep_original(dll: &std::path::Path) {
     }
 }
 
-#[tauri::command]
-async fn dll_replace(path: &str, app: AppHandle) -> Result<bool, String> {
-    println!("Experience function called for path: {}", path);
-
-    // Kept only to assert the main window exists before we start swapping DLLs; nothing is emitted
-    // to it (the progress events it used to carry belonged to the removed downloader).
-    let _window = app.get_window("main").unwrap();
-
-    println!("Killed any existing processes.");
-
-    let path = PathBuf::from(path);
-    println!("Converted path to PathBuf: {:?}", path);
-
-    let mut nvidia_path = path.clone();
-    nvidia_path.push(
-        "Engine\\Binaries\\ThirdParty\\NVIDIA\\NVaftermath\\Win64\\GFSDK_Aftermath_Lib.x64.dll",
-    );
-    println!("NVIDIA DLL path: {:?}", nvidia_path);
-
-    keep_original(&nvidia_path);
-
-    let mut attempts = 0;
-    while nvidia_path.exists() {
-        if std::fs::remove_file(&nvidia_path).is_ok() {
-            println!("Removed existing NVIDIA DLL: {:?}", nvidia_path);
-            break;
-        }
-        attempts += 1;
-        if attempts >= 50 {
-            // ~5s of retries. Bail instead of hanging forever (e.g. the file is locked because
-            // the game is still running).
-            return Err("Could not replace GFSDK_Aftermath DLL â€” is the game still open? Close it and press Play again.".to_string());
-        }
-        println!("Failed to remove NVIDIA DLL, retrying... ({}/50)", attempts);
-        std::thread::sleep(std::time::Duration::from_millis(100));
-    }
-
+/// The Cobalt.dll this launcher came with, checked to be intact.
+pub fn cobalt_dll() -> Result<PathBuf, String> {
     // Resolve Cobalt.dll: prefer the copy shipped NEXT TO the launcher exe (portable bundle), then
     // fall back to the dev layout (the exe lives at src-tauri/target/release/, so three parents up is
     // src-tauri). The old code ONLY did the 3-parents-up dev path, so a distributed bundle — where the
@@ -687,7 +670,47 @@ async fn dll_replace(path: &str, app: AppHandle) -> Result<bool, String> {
             "Nova's game files are damaged ({reason}). Reinstall Nova — the update was probably interrupted."
         ));
     }
+    Ok(cobalt_path)
+}
 
+#[tauri::command]
+async fn dll_replace(path: &str, app: AppHandle) -> Result<bool, String> {
+    println!("Experience function called for path: {}", path);
+
+    // Kept only to assert the main window exists before we start swapping DLLs; nothing is emitted
+    // to it (the progress events it used to carry belonged to the removed downloader).
+    let _window = app.get_window("main").unwrap();
+
+    println!("Killed any existing processes.");
+
+    let path = PathBuf::from(path);
+    println!("Converted path to PathBuf: {:?}", path);
+
+    let mut nvidia_path = path.clone();
+    nvidia_path.push(
+        "Engine\\Binaries\\ThirdParty\\NVIDIA\\NVaftermath\\Win64\\GFSDK_Aftermath_Lib.x64.dll",
+    );
+    println!("NVIDIA DLL path: {:?}", nvidia_path);
+
+    keep_original(&nvidia_path);
+
+    let mut attempts = 0;
+    while nvidia_path.exists() {
+        if std::fs::remove_file(&nvidia_path).is_ok() {
+            println!("Removed existing NVIDIA DLL: {:?}", nvidia_path);
+            break;
+        }
+        attempts += 1;
+        if attempts >= 50 {
+            // ~5s of retries. Bail instead of hanging forever (e.g. the file is locked because
+            // the game is still running).
+            return Err("Could not replace GFSDK_Aftermath DLL â€” is the game still open? Close it and press Play again.".to_string());
+        }
+        println!("Failed to remove NVIDIA DLL, retrying... ({}/50)", attempts);
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+
+    let cobalt_path = cobalt_dll()?;
     if let Err(e) = std::fs::copy(&cobalt_path, &nvidia_path) {
         println!("Failed to copy Cobalt.dll: {}", e);
         return Err("Failed to copy Cobalt.dll".to_string());
@@ -751,7 +774,7 @@ fn file_leaf(p: &std::path::Path) -> String {
 /// no rendering at all â€” no game window, no GPU work, far less RAM. That turns the server into a
 /// background process whose only visible surface is Reboot's own log console. The rest just trims
 /// audio/splash/texture-streaming work the server has no use for.
-const HEADLESS_SERVER_ARGS: &[&str] = &[
+const SERVER_ARGS: &[&str] = &[
     "-nullrhi",
     "-nosound",
     // "-noaudio" was here: it is NOT a UE4 argument (the engine binary has no such switch), so it
@@ -759,7 +782,6 @@ const HEADLESS_SERVER_ARGS: &[&str] = &[
     // Sets SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX | SEM_NOOPENFILEERRORBOX in WinMain, so a
     // crashing headless server dies quietly instead of blocking on a modal dialog nobody can see.
     "-unattended",
-    "-notexturestreaming",
     // Make the server's log reach our pipe, so watch_server_output can actually see readiness and
     // login failures. Notes, all verified against UE 4.22 source:
     //   * `-stdout` is what creates FOutputDeviceStdOutput. Do NOT use `-log` for this — `-log`
@@ -775,12 +797,79 @@ const HEADLESS_SERVER_ARGS: &[&str] = &[
     // readiness and the login result both happen BEFORE injection, so we still catch them.
     "-stdout",
     "-AllowStdOutLogVerbosity",
+];
+
+/// Only for versions that obey `-nullrhi`. One that ignores it (1.10) draws the whole island on its server, and
+/// with these it did so at full texture size, on the same single thread as the match: 27 updates a second
+/// and pauses of up to a second, which players felt as being pulled back (2026-12-26).
+const UNDRAWN_SERVER_ARGS: &[&str] = &[
+    "-notexturestreaming",
     // Run the server single-threaded. A crash.dmp from a host showed an access violation reading
     // 0x0 (null deref) on a PhysX worker thread during load-in — the classic UE4 async-physics
     // race, with no Reboot frames on the faulting thread. -onethread removes the worker thread so
     // physics runs on the game thread, eliminating that race. Negligible cost for a private match.
     "-onethread",
 ];
+
+/// What a game is started as.
+#[derive(Clone, Copy, PartialEq)]
+enum Role {
+    Player,
+    /// A match server. `draws`: this version ignores `-nullrhi`.
+    Server { draws: bool },
+}
+
+fn server_role(version: &Profile) -> Role {
+    Role::Server { draws: version.draws() }
+}
+
+/// What the game finds in its environment. NOVA_* is for Cobalt; 7.40 gets none, and Cobalt then does what it always did.
+fn game_env(version: &Profile) -> Vec<(String, String)> {
+    // Constrain OpenSSL's CPU-feature detection. The 2019 OpenSSL statically linked into 7.40 predates modern
+    // instruction sets, and its runtime dispatch can select a code path that misbehaves on a current CPU, which
+    // shows up as TLS handshake failures or a hard crash rather than anything obviously SSL-shaped. ATLAS-Link
+    // sets this on both its client and host launches; Nova was missing it entirely.
+    let mut env = vec![("OPENSSL_ia32cap".to_string(), "~0x20000000".to_string())];
+    if !version.is_home() {
+        env.push(("NOVA_FORTNITE".into(), version.version.clone()));
+    }
+    if version.old_chat() {
+        env.push(("NOVA_OLD_CHAT".into(), "1".into()));
+    }
+    env
+}
+
+fn base64url(bytes: &[u8]) -> String {
+    const LETTERS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+    bytes.chunks(3).flat_map(|c| {
+        let n = (c[0] as usize) << 16 | (*c.get(1).unwrap_or(&0) as usize) << 8 | *c.get(2).unwrap_or(&0) as usize;
+        (0..=c.len()).map(move |i| LETTERS[n >> (18 - 6 * i) & 63] as char)
+    }).collect()
+}
+
+/// The "Caldera" token Chapter 3 and later are started with: which anti-cheat Epic's launcher chose for this account.
+/// It has the real shape and this player's own id. Nobody can check the signature but Epic, whom Nova never asks.
+fn caldera_token(account_id: &str) -> String {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    let claims = serde_json::json!({
+        "account_id": account_id, "generated": now, "calderaGuid": "00000000-0000-4000-8000-000000000000",
+        "acProvider": "EasyAntiCheat", "notes": "", "fallback": false,
+    });
+    format!("{}.{}.{}", base64url(br#"{"alg":"ES256","typ":"JWT"}"#), base64url(claims.to_string().as_bytes()), base64url(&[0; 64]))
+}
+
+/// The arguments for a version nobody has played on Nova yet: the ones Reboot Launcher starts every build with.
+/// 7.40 and 1.10 keep the set below, which is what they have really been played with.
+fn untested_args(account_id: &str, token: &str, version: &Profile) -> Vec<String> {
+    let mut args: Vec<String> = ["-AUTH_TYPE=epic", "-epicapp=Fortnite", "-epicenv=Prod", "-epiclocale=en-us", "-epicportal",
+        "-skippatchcheck", "-nobe", "-fromfl=eac", "-fltoken=3db3ba5dcbd2e16703f3978d", "-nosplash"].map(String::from).to_vec();
+    args.insert(1, format!("-AUTH_LOGIN={}", account_id));
+    args.insert(2, format!("-AUTH_PASSWORD={}", token));
+    if version.wants_caldera() {
+        args.push(format!("-caldera={}", caldera_token(account_id)));
+    }
+    args
+}
 
 /// The ONE place Fortnite's command line is built.
 ///
@@ -793,8 +882,8 @@ const HEADLESS_SERVER_ARGS: &[&str] = &[
 /// re-authenticates with them, and the backend resolves the token back to this exact account, so
 /// the in-game player IS the account the launcher is signed in as. Never substitute a placeholder
 /// login here — a hardcoded credential makes every player share one account.
-fn build_fortnite_args(account_id: &str, token: &str, eor: bool, headless: bool) -> Vec<String> {
-    let mut args: Vec<String> = vec![
+fn build_fortnite_args(account_id: &str, token: &str, eor: bool, role: Role, version: &Profile) -> Vec<String> {
+    let mut args: Vec<String> = if !version.played { untested_args(account_id, token, version) } else { vec![
         // ── Identity ────────────────────────────────────────────────────────────────────────
         "-AUTH_TYPE=epic".into(),
         format!("-AUTH_LOGIN={}", account_id),
@@ -885,7 +974,7 @@ fn build_fortnite_args(account_id: &str, token: &str, eor: bool, headless: bool)
         // are enabled, so patch_local_engine_ini() (which writes exactly these keys to
         // %LOCALAPPDATA%\FortniteGame\Saved\Config\WindowsClient\Engine.ini) is the mechanism that
         // actually works — which is why it now runs on all three launch paths, not just one.
-    ];
+    ] };
 
     // Conditional push, NOT `if eor { "-eor" } else { "" }`. The old form always appended an
     // argument — an EMPTY one when eor was false — which Rust passes to CreateProcess as a literal
@@ -894,8 +983,11 @@ fn build_fortnite_args(account_id: &str, token: &str, eor: bool, headless: bool)
         args.push("-eor".into());
     }
 
-    if headless {
-        args.extend(HEADLESS_SERVER_ARGS.iter().map(|s| s.to_string()));
+    if let Role::Server { draws } = role {
+        args.extend(SERVER_ARGS.iter().map(|s| s.to_string()));
+        if !draws {
+            args.extend(UNDRAWN_SERVER_ARGS.iter().map(|s| s.to_string()));
+        }
     }
 
     args
@@ -916,6 +1008,8 @@ pub struct ServerLaunchSpec {
     pub env: Vec<(String, String)>,
     /// Start it on a hidden desktop: this version would otherwise show a second game. See hidden_run.rs.
     pub hidden: bool,
+    /// Cobalt has to be loaded into it, because this version's folder is left alone. Only the hidden runner does it.
+    pub inject: bool,
 }
 
 #[tauri::command]
@@ -931,6 +1025,10 @@ pub fn server_launch_spec(
     if !exe.exists() {
         return Err("Could not find FortniteClient-Win64-Shipping.exe".to_string());
     }
+    let version = crate::fort_version::profile(&base);
+    if !version.can_host {
+        return Err(format!("Nova can't run matches for Fortnite {} yet", version.version));
+    }
     let cwd = exe
         .parent()
         .map(|p| p.to_path_buf())
@@ -940,10 +1038,10 @@ pub fn server_launch_spec(
         exe: exe.to_string_lossy().to_string(),
         cwd: cwd.to_string_lossy().to_string(),
         // headless = true: -nullrhi and friends, i.e. a server, not a second visible game.
-        args: build_fortnite_args(&account_id, &token, eor, true),
-        // Same OpenSSL constraint spawn_fortnite applies; see the note there.
-        env: vec![("OPENSSL_ia32cap".to_string(), "~0x20000000".to_string())],
-        hidden: crate::fort_version::older(&base).is_some(),
+        args: build_fortnite_args(&account_id, &token, eor, server_role(&version), &version),
+        env: game_env(&version),
+        hidden: version.draws(),
+        inject: !version.cobalt_in_slot(),
     })
 }
 
@@ -958,6 +1056,7 @@ fn spawn_fortnite(
     fort_binary: &std::path::Path,
     args: Vec<String>,
     piped: bool,
+    version: &Profile,
 ) -> std::io::Result<std::process::Child> {
     let win64_dir = fort_binary
         .parent()
@@ -967,12 +1066,7 @@ fn spawn_fortnite(
     let mut cmd = std::process::Command::new(fort_binary);
     cmd.creation_flags(CREATE_NO_WINDOW)
         .current_dir(&win64_dir)
-        // Constrain OpenSSL's CPU-feature detection. The 2019 OpenSSL statically linked into this
-        // build predates modern instruction sets, and its runtime dispatch can select a code path
-        // that misbehaves on a current CPU — which shows up as TLS handshake failures or a hard
-        // crash rather than anything obviously SSL-shaped. ATLAS-Link sets this on both its client
-        // and host launches; Nova was missing it entirely.
-        .env("OPENSSL_ia32cap", "~0x20000000")
+        .envs(game_env(version))
         .args(&args);
 
     if piped {
@@ -987,7 +1081,19 @@ fn spawn_fortnite(
         args.join(" ")
     ));
 
-    cmd.spawn()
+    // Looked up first: without it the game would talk to Epic, so it is not started at all.
+    let cobalt = if version.cobalt_in_slot() { None } else { Some(cobalt_dll().map_err(std::io::Error::other)?) };
+    let mut child = cmd.spawn()?;
+    if let Some(dll) = cobalt {
+        if let Err(e) = crate::load_dll::into(child.id(), &dll) {
+            crate::dbg_log(&format!("launch: Cobalt did not load ({}), so the game was closed again", e));
+            let _ = child.kill();
+            return Err(std::io::Error::other(format!("Nova could not get into the game: {}", e)));
+        }
+        crate::dbg_log("launch: Cobalt loaded into the running game");
+    }
+    crate::keep_up::watch(child.id());
+    Ok(child)
 }
 
 #[tauri::command]
@@ -1000,31 +1106,24 @@ pub async fn launch_fn(
     headless: bool,
 ) -> Result<bool, String> {
     // First, before a single file is touched: see fort_version.rs.
-    let version = crate::fort_version::check(std::path::Path::new(path))?;
+    crate::fort_version::check(std::path::Path::new(path))?;
+    let version = crate::fort_version::profile(std::path::Path::new(path));
     // Before the settings file below is edited, so the edit lands in this version's own copy.
-    if let Some(v) = crate::fort_version::older(std::path::Path::new(path)) {
-        crate::lent_settings::lend(&v);
-    } else {
+    if version.is_home() {
         crate::lent_settings::settle();
+    } else {
+        crate::lent_settings::lend(&version.version);
     }
-    crate::dbg_log(&format!("launch: this folder is Fortnite {}", version.as_deref().unwrap_or("(unknown)")));
-    patch_local_engine_ini()?;
-    // Also patch the build's own DefaultEngine.ini. Non-fatal: the Saved patch above is the
-    // verified one, and this is the belt-and-braces copy that survives a Saved write not sticking.
-    if let Err(e) = patch_build_engine_ini(std::path::Path::new(path)) {
-        eprintln!("[Engine.ini] build config not patched (harmless if Saved patch landed): {}", e);
-    }
+    crate::dbg_log(&format!("launch: {:?}", version));
+    prepare_settings(std::path::Path::new(path), &version)?;
     // Only for the window the PLAYER sees. The headless server has no display to get wrong, and it is
     // the thing that breaks these settings in the first place.
     if !headless {
         repair_client_display_settings();
     }
-    match dll_replace(path, app).await {
-        Ok(_) => {}
-        Err(e) => {
-            return Err(
-                "Could not launch the game for reason: ".to_string() + e.to_string().as_str()
-            );
+    if version.cobalt_in_slot() {
+        if let Err(e) = dll_replace(path, app).await {
+            return Err("Could not launch the game for reason: ".to_string() + e.as_str());
         }
     }
     // The intro bumper's clip, put where Cobalt looks for it. Not fatal: a launch must never fail
@@ -1034,28 +1133,30 @@ pub async fn launch_fn(
     }
 
     let base = std::path::PathBuf::from(path);
-    let mut fort_ac_path = base.clone();
-    fort_ac_path.push("FortniteGame\\Binaries\\Win64\\FortniteClient-Win64-Shipping_EAC.exe");
+    let win64 = base.join("FortniteGame\\Binaries\\Win64");
+    // Its name got longer when EasyAntiCheat moved to Epic's own service.
+    let fort_ac_path = ["EAC", "EAC_EOS"].map(|n| win64.join(format!("FortniteClient-Win64-Shipping_{}.exe", n)))
+        .into_iter().find(|p| p.exists());
     // Started suspended, so it never runs: it only has to exist. Early builds came with BattlEye alone
     // and have no EasyAntiCheat program at all, which is not a reason to refuse them.
-    if fort_ac_path.exists() {
-        let mut fort_ac_cwd = base.clone();
-        fort_ac_cwd.push("FortniteGame\\Binaries\\Win64");
+    if let Some(fort_ac_path) = fort_ac_path {
         let fortnite_ac_process = std::process::Command::new(fort_ac_path)
             .creation_flags(CREATE_NO_WINDOW | 0x00000004)
-            .current_dir(fort_ac_cwd)
+            .current_dir(&win64)
             .spawn();
 
-        if fortnite_ac_process.is_err() {
-            return Err("Failed to launch FortniteClient-Win64-Shipping_EAC.exe".to_string());
+        if let Err(e) = fortnite_ac_process {
+            crate::dbg_log(&format!("launch: the EasyAntiCheat program did not start: {}", e));
+            // A version nobody has tried may well do without it, and the game itself says more if it does not.
+            if version.played { return Err("Failed to launch the EasyAntiCheat program".to_string()); }
         }
     } else {
         crate::dbg_log("launch: this build has no EasyAntiCheat program - skipped");
     }
     let res = launch_real_launcher(base.clone().to_str().unwrap()).await;
-    if res.is_err() {
-        println!("launch easy anti cheat");
-        return Err("Failed to launch Fortnite Launcher".to_string());
+    if let Err(e) = res {
+        crate::dbg_log(&format!("launch: FortniteLauncher.exe did not start: {}", e));
+        if version.played { return Err("Failed to launch Fortnite Launcher".to_string()); }
     }
 
     let mut fort_binary = base.clone();
@@ -1064,7 +1165,7 @@ pub async fn launch_fn(
         return Err("Could not find FortniteClient-Win64-Shipping.exe".to_string());
     }
 
-    let fort_args = build_fortnite_args(&account_id, &token, eor, headless);
+    let fort_args = build_fortnite_args(&account_id, &token, eor, if headless { server_role(&version) } else { Role::Player }, &version);
 
     if headless {
         println!("Launching Fortnite HEADLESS (server instance).");
@@ -1074,7 +1175,7 @@ pub async fn launch_fn(
     // for the first couple of minutes of the launch, then stop interfering.
     suppress_epic_launcher(120);
 
-    let fort_cmd = spawn_fortnite(&fort_binary, fort_args, false);
+    let fort_cmd = spawn_fortnite(&fort_binary, fort_args, false, &version);
 
     let child = match fort_cmd {
         Ok(c) => c,
@@ -1151,22 +1252,18 @@ pub async fn launch_server_only(
     }
 
     crate::fort_version::check(&base)?;
+    let version = crate::fort_version::profile(&base);
 
     // The XMPP / party-system INI has to be in place for THIS instance too. It was previously only
     // written by launch_fn, so a host whose flow reached the server launch first ran against
     // whatever Engine.ini happened to be on disk.
-    patch_local_engine_ini()?;
-    // Also patch the build's own DefaultEngine.ini. Non-fatal: the Saved patch above is the
-    // verified one, and this is the belt-and-braces copy that survives a Saved write not sticking.
-    if let Err(e) = patch_build_engine_ini(std::path::Path::new(path)) {
-        eprintln!("[Engine.ini] build config not patched (harmless if Saved patch landed): {}", e);
-    }
+    prepare_settings(&base, &version)?;
 
-    let fort_args = build_fortnite_args(&account_id, &token, eor, true);
+    let fort_args = build_fortnite_args(&account_id, &token, eor, server_role(&version), &version);
 
     reset_server_readiness();
 
-    let fort_cmd = spawn_fortnite(&fort_binary, fort_args, true);
+    let fort_cmd = spawn_fortnite(&fort_binary, fort_args, true, &version);
 
     let mut child = match fort_cmd {
         Ok(c) => c,
@@ -1204,19 +1301,15 @@ pub async fn launch_client_only(
     }
 
     crate::fort_version::check(&base)?;
+    let version = crate::fort_version::profile(&base);
 
     // Same reason as launch_server_only: this path can be the first one to start a game process.
-    patch_local_engine_ini()?;
-    // Also patch the build's own DefaultEngine.ini. Non-fatal: the Saved patch above is the
-    // verified one, and this is the belt-and-braces copy that survives a Saved write not sticking.
-    if let Err(e) = patch_build_engine_ini(std::path::Path::new(path)) {
-        eprintln!("[Engine.ini] build config not patched (harmless if Saved patch landed): {}", e);
-    }
+    prepare_settings(&base, &version)?;
     repair_client_display_settings();
 
-    let fort_args = build_fortnite_args(&account_id, &token, eor, false);
+    let fort_args = build_fortnite_args(&account_id, &token, eor, Role::Player, &version);
 
-    let fort_cmd = spawn_fortnite(&fort_binary, fort_args, false);
+    let fort_cmd = spawn_fortnite(&fort_binary, fort_args, false, &version);
 
     let child = match fort_cmd {
         Ok(c) => c,
@@ -1257,7 +1350,7 @@ fn reset_server_readiness() {
 /// Consume the server's piped output on a background thread, flagging readiness and login failures.
 ///
 /// This only works because the server is launched with `-stdout -AllowStdOutLogVerbosity` (see
-/// HEADLESS_SERVER_ARGS). Without those a Shipping build emits nothing here, which is why this
+/// SERVER_ARGS). Without those a Shipping build emits nothing here, which is why this
 /// watcher used to be dead code and every host silently fell back to the fixed 28s wait.
 ///
 /// Still true, and why the fallback stays: once Reboot is injected it calls `AllocConsole()` +

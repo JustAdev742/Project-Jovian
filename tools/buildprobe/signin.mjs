@@ -9,6 +9,8 @@
  * Prints every kind of request it made, then ends it. The Cobalt that was last built takes the build's Aftermath slot for the run;
  * whatever was there is put back.
  *
+ * With --inject Cobalt is loaded into the running game instead, as for the versions whose folder Nova leaves alone.
+ *
  * With --host it also loads the match server that was last built, once the game has signed in, and
  * reports whether a match opened on UDP 7777. 60 seconds is enough.
  *
@@ -34,7 +36,8 @@ import { fileURLToPath } from 'node:url';
 const joining = process.argv.includes('--join');
 const agentMode = joining || process.argv.includes('--agent');
 const hosting = agentMode || process.argv.includes('--host');
-const flags = ['--host', '--agent', '--join'];
+const flags = ['--host', '--agent', '--join', '--inject'];
+const injecting = process.argv.includes('--inject');
 const [, , build, secs = '45'] = process.argv.filter((a) => !a.startsWith('-'));
 // Anything else starting with a dash goes to the game: -UserDir=C:/somewhere/ -windowed ...
 const extra = process.argv.slice(2).filter((a) => a.startsWith('-') && !flags.includes(a));
@@ -62,6 +65,12 @@ fs.copyFileSync(slot, path.join(work, 'slot.dll'));
 let game; let player; let done = false;
 const kill = (p) => p && p.exitCode === null && spawnSync('taskkill', ['/PID', String(p.pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true });
 const runner = path.join(work, 'hidden.exe');
+// What the launcher tells the game's Cobalt (carter.rs, game_env). --inject: load it instead of using the Aftermath slot.
+const version = process.env.NOVA_TEST_TAG || '1.10';
+const gameEnv = { OPENSSL_ia32cap: '~0x20000000', NOVA_FORTNITE: version, ...(Number(version.split('.')[0]) < 3 ? { NOVA_OLD_CHAT: '1' } : {}) };
+for (const name of (process.env.NOVA_TEST_WITHOUT || '').split(',')) delete gameEnv[name]; // to try Cobalt without one of them
+process.env.NOVA_TEST_COBALT = cobalt;
+const withCobalt = injecting ? ['--with-cobalt'] : [];
 const compile = (name, out) => execFileSync('rustc', ['--edition', '2021', '-O', '-o', out, fileURLToPath(new URL(name, import.meta.url))], { stdio: 'inherit' });
 compile('hidden.rs', runner);
 if (hosting) compile('inject.rs', path.join(work, 'inject.exe'));
@@ -99,6 +108,8 @@ function restore() {
     if (e.isDirectory()) { fs.mkdirSync(b, { recursive: true }); back(a, b); continue; }
     try { if (!fs.existsSync(b) || !fs.readFileSync(a).equals(fs.readFileSync(b))) { fs.copyFileSync(a, b); fs.utimesSync(b, fs.statSync(a).atime, fs.statSync(a).mtime); } } catch (x) { console.error(`could not restore ${b}: ${x.code}`); } } };
   if (fs.existsSync(cobaltLog)) fs.writeFileSync(path.join(work, 'cobalt.log'), fs.readFileSync(cobaltLog).subarray(cobaltFrom));
+  // How well the server kept up, and how often the walking player was put back.
+  if (joining && fs.existsSync(path.join(work, 'cobalt.log'))) for (const l of fs.readFileSync(path.join(work, 'cobalt.log'), 'utf8').split(/\r?\n/)) if (/\[(Perf|Walk)\]/.test(l)) console.log(l);
   // Anything the run left in the build's folder goes with the logs.
   if (game) for (const f of fs.readdirSync(win64)) if (!before.has(f)) { try { fs.cpSync(path.join(win64, f), path.join(work, f), { recursive: true }); fs.rmSync(path.join(win64, f), { recursive: true }); } catch (x) { console.error(`left behind ${f}: ${x.code}`); } }
   // Windows holds a DLL for a moment after its program has ended.
@@ -120,10 +131,14 @@ const from = lines.length;
 const t0 = Date.now();
 let signedIn = 0; let loaded = false; let open = false;
 const at = () => `[${((Date.now() - t0) / 1000).toFixed(0)}s]`;
-fs.copyFileSync(cobalt, slot);
+if (injecting) compile('noaftermath.rs', path.join(work, 'noaftermath.dll'));
+fs.copyFileSync(injecting ? path.join(work, 'noaftermath.dll') : cobalt, slot);
 const gameArgs = ['-AUTH_TYPE=epic', `-AUTH_LOGIN=${me.accountId ?? me.account_id ?? me.user?.accountId}`, `-AUTH_PASSWORD=${me.token}`,
   '-epicapp=Fortnite', '-epicenv=Prod', '-epiclocale=en-us', '-epicportal', '-nobe', '-fromfl=eac', '-fltoken=nova-anticheat-bypass', '-skippatchcheck', '-noeac', '-nosplash',
-  '-nullrhi', '-nosound', '-unattended', '-stdout', '-AllowStdOutLogVerbosity', '-forcelogflush', ...extra];
+  '-forcelogflush', ...extra];
+// The match server gets exactly what the launcher gives one that draws, so this can't pass on arguments nobody uses.
+const serverArgs = [...gameArgs, ...[...fs.readFileSync(path.join(root, 'Launcher/src-tauri/src/carter.rs'), 'utf8').match(/const SERVER_ARGS[^;]*?= &\[([\s\S]*?)\n\];/)[1].matchAll(/^\s*"(-\w+)"/gm)].map((m) => m[1])];
+if (serverArgs.length < gameArgs.length + 4) throw new Error('could not read SERVER_ARGS from carter.rs');
 const agentLines = []; const played = {};
 const api = (port, url, body, headers = {}) => fetch(`http://127.0.0.1:${port}${url}`, { method: body ? 'POST' : 'GET', headers: { ...(body ? { 'content-type': 'application/json' } : {}), ...headers }, body: body && JSON.stringify(body) }).then((x) => x.json(), () => null);
 if (agentMode) {
@@ -133,7 +148,7 @@ if (agentMode) {
   const ua = process.env.NOVA_TEST_UA || 'Fortnite/++Fortnite+Release-Cert-CL-3790078 Windows/10.0.26100.1.768.64bit';
   const tag = process.env.NOVA_TEST_TAG || '1.10';
   const accountId = me.accountId ?? me.account_id ?? me.user?.accountId;
-  console.log('agent takes the job:', JSON.stringify(await api(3552, '/nova/api/host/config', { exe, cwd: win64, args: gameArgs, env: [['OPENSSL_ia32cap', '~0x20000000']], hidden: true, port: 7777, playlist: `Playlist_DefaultSolo@${tag}`, region: 'OCE', address: '127.0.0.1', accountId })).slice(0, 60));
+  console.log('agent takes the job:', JSON.stringify(await api(3552, '/nova/api/host/config', { exe, cwd: win64, args: serverArgs, env: Object.entries(gameEnv), hidden: true, inject: injecting, port: 7777, playlist: `Playlist_DefaultSolo@${tag}`, region: 'OCE', address: '127.0.0.1', accountId })).slice(0, 60));
   for (const [who, agentName, net] of [[tag, ua, '3785908'], ['7.40', 'Fortnite/++Fortnite+Release-7.40-CL-5046157 Windows/10.0.26100.1.768.64bit', '5046157']]) {
     const t = await api(3551, `/fortnite/api/game/v2/matchmakingservice/ticket/player/${accountId}?bucketId=${net}:0:OCE:playlist_defaultsolo`, null, { authorization: `bearer ${me.token}`, 'user-agent': agentName });
     const ws = new WebSocket('ws://127.0.0.1:3551', { headers: { authorization: `Epic-Signed ${t.ticketType} ${t.payload} ${t.signature}` } });
@@ -145,7 +160,7 @@ if (agentMode) {
     });
   }
 } else {
-  game = spawn(runner, [win64, exe, ...gameArgs], { cwd: win64, env: { ...process.env, OPENSSL_ia32cap: '~0x20000000' }, windowsHide: true, stdio: ['ignore', 'ignore', 'inherit'] });
+  game = spawn(runner, [...withCobalt, win64, exe, ...gameArgs], { cwd: win64, env: { ...process.env, ...gameEnv }, windowsHide: true, stdio: ['ignore', 'ignore', 'inherit'] });
 }
 let quit = null; let least = Infinity;
 game.on('exit', (c) => { quit = `${((Date.now() - t0) / 1000).toFixed(1)}s, code ${c}`; });
@@ -172,7 +187,7 @@ while (!quit && (Date.now() - t0 < Number(secs) * 1000 || (player?.end && Date.n
     const url = `${s.serverAddress}:${s.serverPort}?EncryptionToken=${me.accountId ?? me.account_id ?? me.user?.accountId}:${s.id}`; // as 1.10 builds it itself; it adds the map
     console.log(`${at()} starting the player's game`);
     if (fs.existsSync(playerLog)) fs.rmSync(playerLog); // a copy is in the work folder, and goes back at the end
-    player = spawn(runner, [win64, exe, ...gameArgs], { cwd: win64, env: { ...process.env, OPENSSL_ia32cap: '~0x20000000', NOVA_TEST_JOIN_URL: url }, windowsHide: true, stdio: ['ignore', 'ignore', 'inherit'] });
+    player = spawn(runner, [...withCobalt, win64, exe, ...gameArgs], { cwd: win64, env: { ...process.env, ...gameEnv, NOVA_TEST_JOIN_URL: url }, windowsHide: true, stdio: ['ignore', 'ignore', 'inherit'] });
     player.hostPid = (await api(3552, '/nova/api/host/status'))?.pid;
   }
   if (player && !player.sent && fs.existsSync(playerLog) && fs.readFileSync(playerLog, 'utf8').includes('(CreatingParty)')) {

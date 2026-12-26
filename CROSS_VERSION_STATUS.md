@@ -11,8 +11,8 @@ things the evidence covers. It is not "done", and the remaining gap is evidence,
 ## 1.10 runs (2026-12-25)
 
 The first build besides 7.40 to run on Nova: `++Fortnite+Release-Cert-CL-3790078`, engine 4.19. It signs in, hosts,
-and a queued 1.10 player is sent to its match (TEST-REPORT, 2.1.0). Nobody has played one yet, so the launcher
-offers it "on trial" (`TRIAL` in `fort_version.rs`); it moves to `PLAYABLE` after a real match.
+and the user has played a match on it. Since 2.2.0 the launcher takes any version of Chapters 1 to 4 and says which are
+untested (`Profile` in `fort_version.rs`; a version joins `PLAYED` after a real match).
 
 What 1.10 needed that 7.40 did not, and that the next old build may need too:
 
@@ -29,13 +29,21 @@ What 1.10 needed that 7.40 did not, and that the next old build may need too:
 | the player's name is scrambled in memory, and the join address is not where 7.40 keeps it | `Helper::GetPlayerName` asks the game below 7.40 |
 | no replication graph: Nova's own replication sends the world (up to 3.3) | `replication.cpp`, which leaked and was slow |
 | the matchmaking build id is needed even right after the server restarted | `KNOWN_BUILD_IDS` in `matchmaking.routes.ts` |
+| chat over plain TCP, and a sign-in it only allows on an encrypted line | `nova-proxy/old-chat.js`, `oldchat.h` |
+| closes itself if its program code is changed before it has started up | change tables, not code (`oldchat.h`) |
 
 Matches carry their version (`playlist_defaultsolo@1.10`, `forBuild` in `matchmaking.routes.ts`), so versions never
-mix. Known gaps on 1.10: chat does not connect, so no friends or party invites in game; `profile0` is an empty stub, so the default hero is used; cosmetics newer than the build are
+mix. Known gaps on 1.10: `profile0` is an empty stub, so the default hero is used; cosmetics newer than the build are
 sent and ignored; Solo only.
 
+**What a version gets** is decided in two places. The launcher reads the version from the program file and picks the arguments,
+the chat settings, how Cobalt gets in (the Aftermath slot for played versions, loaded into the running game for the rest, so
+their folder is not touched) and whether it can host (`fort_version.rs`, `carter.rs`). The server sends each version its own
+sign-in settings (`version/settings.ts`). Chapter 4 can sign in at most: the match server has no code for it.
+
 **To add a version:** `tools/buildprobe/buildprobe.rs` and `patterns.mjs` say what fits, `signin.mjs` whether it signs
-in, `--host` and `--agent` whether it hosts. Then add it to `TRIAL`.
+in, `--host` and `--agent` whether it hosts. `--inject` starts it the way an untested version
+starts. Then add it to `PLAYED`.
 
 ---
 

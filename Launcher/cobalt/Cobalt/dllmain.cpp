@@ -8,6 +8,7 @@
 #include "signatures.h"
 #include "exithook.h"
 #include "ue4.h"
+#include "oldchat.h"
 #include <MinHook/MinHook.h>
 
 #define DetoursEasy(address, hook) \
@@ -572,7 +573,13 @@ DWORD WINAPI Main(LPVOID)
     // The structured channel, alongside the log one. Different job: the log says what THIS machine
     // did, in free text, at 750 ms; this says what KIND of failure happened, aggregated, every 30 s,
     // so the coordinator can count it across every player. See diagnostics.h for the cost budget.
-    Nova::Diag::Init("cobalt", "7.40");
+    // The launcher says so when this is not 7.40 (carter.rs, game_env).
+    static char version[16] = "7.40";
+    char other[16];
+    const DWORD length = GetEnvironmentVariableA("NOVA_FORTNITE", other, sizeof(other));
+    const bool isHome = !length || length >= sizeof(other);
+    if (!isHome) memcpy(version, other, sizeof(version));
+    Nova::Diag::Init("cobalt", version);
 
 #ifndef URL_HOST // todo staticassert?
     std::cout << "\n\n\n!!!!!!! URL_HOST IS NOT DEFINED !!!!!!!\n\n\n\n";
@@ -580,7 +587,7 @@ DWORD WINAPI Main(LPVOID)
     std::cout << "Redirecting to " << URL_PROTOCOL << "://" << URL_HOST << ":" << URL_PORT << '\n';
 #endif
 
-    std::cout << "Initializing Cobalt (made by Milxnor#3531).\n";
+    std::cout << "Initializing Cobalt (made by Milxnor#3531) for Fortnite " << version << ".\n";
 
     std::cout << "Credits:\n\n";
 
@@ -613,8 +620,9 @@ DWORD WINAPI Main(LPVOID)
     // Nothing is hooked and nothing is mutated. This is a read-only capability being brought up so
     // that in-game work (the entry bumper) has something to stand on; if every pattern misses,
     // Cobalt's actual job — redirecting HTTP — is completely unaffected.
-    Nova::UE4::Init();
-    CreateThread(nullptr, 0, [](LPVOID) -> DWORD
+    // 7.40 only: its patterns and structure layouts are 4.22's, and a chance match elsewhere would read wild memory.
+    if (isHome) Nova::UE4::Init();
+    if (isHome) CreateThread(nullptr, 0, [](LPVOID) -> DWORD
     {
         // Wait for the engine, then report once. Bounded: ~60s is far longer than any real startup,
         // and a thread that spins forever inside the game is exactly the kind of thing this project
@@ -630,6 +638,7 @@ DWORD WINAPI Main(LPVOID)
     }, nullptr, 0, nullptr);
 
     bool curlResult = InitializeCurlHook();
+    if (curlResult) Nova::OldChat::AllowSignIn();
     InitializeEOSCurlHook();
     InitializeExitHook();
 
@@ -647,7 +656,7 @@ DWORD WINAPI Main(LPVOID)
     // right. Worth fixing when a second build is actually run; not worth guessing at now.
     Cobalt::Signatures::Report(
         Cobalt::Signatures::Measure([](const char* pattern) -> bool { return sigscan(pattern) != 0; }),
-        "7.40 (assumed - Cobalt does not yet detect the build)");
+        version);
 
     bool result = curlResult;
 
