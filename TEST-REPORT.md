@@ -2,6 +2,27 @@
 
 What is verified, how, and what is not. Update with every release. Newest first.
 
+## 2026-12-26 (2.2.0: 1.10 without teleporting, chat on 1.10, any version can be added)
+
+**Automated, all passing:** backend 483 tests, launcher 54 unit tests. New: `pinned.test.ts` (what 7.40 and 1.10 are sent
+must not change by accident), `eras.test.ts` (what each season is sent), `old-chat.test.ts` (chat over plain TCP),
+`party.test.ts` (parties on the server, with stand-in players).
+
+**Verified with the real 1.10 build** (`tools/buildprobe`, throwaway server, hidden desktop)
+- one game: signs in with the new server code, 27 requests, still running after 45 s
+- the hosting chain with chat on: a match is open after 39 s, the 1.10 player is sent there, a 7.40 player is not, chat signs in
+- **two games in one match, on the finished 2.2.0 build, with chat on:** the second game joins, loads the island, gets its character,
+  walks through the warm-up, rides the bus and jumps out. 56 to 60 updates a second throughout, one correction in about two
+  minutes (just after the bus). Before: 21 to 27 updates and 13 to 29 corrections every 10 s. Each game sees the other online in chat
+
+**Not verified**
+- two players chatting, or in one party, in game
+- a person playing a 1.10 match to the end; host and players on different PCs
+- 7.40: there is no 7.40 on the dev PC. `pinned.test.ts` shows that the sign-in settings, lobby, season and profile it is sent
+  are the same as before
+- every version other than 1.10 and 7.40. The launcher reads the version and picks how to start it; what the game then does
+  is not known. Hosting is refused for 2.5, 3.0 to 3.3, 19.40 and Chapter 4
+
 ## 2026-12-25 (2.1.1: a 1.10 player gets into the match)
 
 **Automated:** backend `npm test`, all passing (462 tests). New: `everyone-left.test.ts`, a match everyone has left is

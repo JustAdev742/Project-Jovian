@@ -54,7 +54,7 @@ if (await answers(3551)) { console.error('something is already serving port 3551
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const be = path.join(root, 'Main backend');
 const slot = path.join(build, 'Engine/Binaries/ThirdParty/NVIDIA/NVaftermath/Win64/GFSDK_Aftermath_Lib.x64.dll');
-const cobalt = path.join(root, 'Launcher/cobalt/x64/Release/Cobalt.dll');
+const cobalt = process.env.NOVA_TEST_COBALT || path.join(root, 'Launcher/cobalt/x64/Release/Cobalt.dll'); // another one: a build for a test
 const slotted = fs.existsSync(slot); // some versions come without that library
 if ((!slotted && !injecting) || !fs.existsSync(cobalt)) { console.error('needs a built Cobalt, and a build with an Aftermath slot (or --inject)'); process.exit(2); }
 const work = fs.mkdtempSync(path.join(os.tmpdir(), 'nova-signin-'));

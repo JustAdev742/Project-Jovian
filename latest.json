@@ -1,11 +1,11 @@
 {
-  "version": "2.1.1",
-  "notes": "Fixes joining a Fortnite 1.10 match. Whoever hosts needs this version.\n\n- Fixed the \"InvalidParams\" error when a 1.10 player was sent to a match.\n- Fixed the match closing as soon as that player appeared.\n- 1.10 players now get their own skin and pickaxe instead of a random one.\n- Fixed a memory leak while hosting 1.10.\n\n1.10 is still on trial. In our tests a second game joined, rode the bus and was dropped over the island. Landing, looting, building and finishing a match have not been tried yet. In-game chat and party invites do not work on 1.10.",
-  "pub_date": "2026-12-25T12:13:11Z",
+  "version": "2.2.0",
+  "notes": "Fixes the teleporting on Fortnite 1.10, and chat works there. Whoever hosts needs this version.\n\n- The match server now runs at about 60 updates a second instead of 21 to 27, so walking no longer puts you back.\n- Hosting holds up better while other programs keep the PC busy. It can still stutter when the processor is maxed out.\n- 1.10 signs in to chat, which friends and parties need.\n- You can add any version from Chapters 1 to 4. Nova reads the version and picks how to start it. Only 7.40 and 1.10 have been played; the others may stop at any step, and Chapter 4 can't be hosted yet.",
+  "pub_date": "2026-12-26T03:27:40Z",
   "platforms": {
     "windows-x86_64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRR2locnZRRnY2bVVRS0ZvbE9lWjFMc3AyUnZGUTFYQXl5MFl6RFdRTUkrTy8rWUNtM2ovTTVVcmhRcFBoQXN1NTlLT2h1Si81U0hIQXVpS3hVaGlIT3ZMVTdzVGF0dXdrPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4MjAwNzkxCWZpbGU6UHJvamVjdCBMYXVuY2hlcl8yLjEuMV94NjQtc2V0dXAubnNpcy56aXAKK29YNHUyd3cwOUtCYS9nV00yamJpWWdKRFlYQXR1VXU3bnVKWktoNW16NHlFZXppOW9vMkNyQ2t1S1pXMlJPT3Y3T1REY1U3SjJxRTdhWFIrbzdmQ0E9PQo=",
-      "url": "https://github.com/JustAdev742/Project-Jovian/releases/download/v2.1.1/Project.Launcher_2.1.1_x64-setup.nsis.zip"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRR2locnZRRnY2bWJQSnhYcHBTN1JLRjVGcjQrY1hJUm51OTZRdkgwMkRkYkUycFBoTVRzMENITW9Hdi84M0tTWmgyVFFwK0Zyc0lhQzFma2REWWluL08zR1NEU1IrWHdRPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4MjU1NjYwCWZpbGU6UHJvamVjdCBMYXVuY2hlcl8yLjIuMF94NjQtc2V0dXAubnNpcy56aXAKU2kxQkpwSzZvdWhhOGJrTWNtVjkyRlRJRzNEdGY0S2dZUzVtQlRHN1QweGlVRDJPeTBtNmRBWnJXMVlydXVvZXNDRXNPNkQwTG1PT2VOdG5SOEhFQmc9PQo=",
+      "url": "https://github.com/JustAdev742/Project-Jovian/releases/download/v2.2.0/Project.Launcher_2.2.0_x64-setup.nsis.zip"
     }
   }
 }
