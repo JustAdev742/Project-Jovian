@@ -39,6 +39,7 @@ node tools/buildprobe/signin.mjs <build folder> 60            # does it sign in,
 node tools/buildprobe/signin.mjs <build folder> 60 --host     # does the match server open a match?
 node tools/buildprobe/signin.mjs <build folder> 75 --agent    # the whole chain: queue, host agent, match, join address
 node tools/buildprobe/signin.mjs <build folder> 220 --join    # a second real game joins that match and is put on the bus
+node tools/buildprobe/signin.mjs <build folder> 30 --inject    # as for a version nobody has played: Cobalt goes into the running game
 node tools/buildprobe/patterns.mjs <dump> <engine> [changelist]   # which match-server functions are found
 ```
 

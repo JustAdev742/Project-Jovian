@@ -247,11 +247,16 @@ export const FEATURES: readonly FeatureRecord[] = [
     subsystem: 'party',
     description: 'REST party API under /party/api/v1/Fortnite/... .',
     timeline: [{
-      atMajor: null, change: 'UNKNOWN', confidence: 'UNKNOWN',
-      evidence: 'Nova routes this family, but 7.40 never calls it and no corpus source dates its introduction.',
+      atMajor: 8, change: 'ADDED', confidence: 'STRONGLY_SUPPORTED',
+      evidence: "8.30 is the first build that ships with it on (Core-Backend's reading of that program). Neither 1.10 nor 7.40 contains `party/api`. Up to 14.50 a setting turns it off, which Nova sends; from 14.60 there seems to be no other kind (docs/research/06 §3.2).",
+    }, {
+      atMajor: 15, change: 'VERSION_SPECIFIC', confidence: 'UNKNOWN',
+      evidence: 'No client that uses it has run on Nova yet, so whether one accepts these answers is not known. What would settle it: a build from 14.60 on.',
     }],
-    implementation: 'services/xmpp/xmpp.server.ts + party routes (registered, unexercised)',
-    notes: 'Implemented, NOT supported. The distinction this table exists to make.',
+    implementation: 'services/party/party.routes.ts',
+    failureBehaviour: 'Sign-in ends in "Failed To Create Party", or a party of one.',
+    tests: ['party.test.ts'],
+    notes: 'Tested with stand-in clients only. No client that uses it has run on Nova yet.',
   },
 
   // ── what sign-in settings each era needs (version/settings.ts) ────────────────────────────────

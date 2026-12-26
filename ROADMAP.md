@@ -79,6 +79,11 @@ season at a time, each a release that is played before the next.
 version, the launcher holds several folders, and 1.10 signs in, hosts and gets players sent to its match. It is on trial
 until somebody has played one. The order for the rest; each needs its build on the PC first:
 
+**2026-12-26 (2.2.0):** the launcher takes any build from 1.7.2 to 27.11 and starts it by its version; the server answers
+each by its own season. What that covers, what it cannot, and the order of the rest: `docs/research/06-chapters-1-to-4-plan.md`.
+Still to build without a game: the party service (needed from 14.60), a second way for Cobalt to find its hook, event
+flags for other seasons. Everything else needs the build itself; 8.51, 12.41 and 19.10 answer the most.
+
 1. C1 S7–8 (7.30, 8.51): cheapest proof Cobalt and Reboot work beyond 7.40.
 2. C1 S5–6 and S9–10.
 3. C1 S3–4.

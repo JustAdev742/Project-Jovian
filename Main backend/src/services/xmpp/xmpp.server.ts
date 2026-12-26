@@ -854,7 +854,12 @@ export function broadcastPresence(fromAccountId: string, presenceType: string = 
  * client; the server ignores friend pushes. Returns how many sessions it reached.
  */
 export function sendFriendsServiceMessage(toAccountId: string, type: string, payload: Record<string, unknown>): number {
-  const body = JSON.stringify({ payload, type, timestamp: new Date().toISOString() })
+  return sendServiceMessage(toAccountId, { payload, type, timestamp: new Date().toISOString() });
+}
+
+/** A message from one of Epic's services, as they send it: see above. The party service has its own form of body. */
+export function sendServiceMessage(toAccountId: string, message: Record<string, unknown>): number {
+  const body = JSON.stringify(message)
     .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
   let sent = 0;
   for (const c of Clients) {
