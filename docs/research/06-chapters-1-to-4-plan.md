@@ -247,6 +247,9 @@ event flags for seasons 3 to 40 with exceptions for single versions; use it as t
 
 ### 4.2 The addition to make
 
+**Done 2026-12-26** (`Launcher/cobalt/Cobalt/seturl.h`) with the first two sentences, and proven on 1.10 with the pattern switched
+off. On 1.10 `ProcessRequest` is entry 15 and `SetURL` entry 10 (CONFIRMED). The EOS library (4.3) is not covered yet.
+
 Leave the current hook as the first attempt and untouched for 7.40 and 1.10. For unplayed versions, when the pattern is
 not found, use the method of Tellurium, Sinum and Core: find a known sentence, find the function that uses it, find the
 table that holds that function, and swap the table entry.

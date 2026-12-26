@@ -14,6 +14,8 @@ must not change by accident), `eras.test.ts` (what each season is sent), `old-ch
 - **two games in one match, on the finished 2.2.0 build, with chat on:** the second game joins, loads the island, gets its character,
   walks through the warm-up, rides the bus and jumps out. 56 to 60 updates a second throughout, one correction in about two
   minutes (just after the bus). Before: 21 to 27 updates and 13 to 29 corrections every 10 s. Each game sees the other online in chat
+- **the same with all 16 threads of the PC kept busy for 45 s** (17 s of it walking, the rest on the bus): 59 to 60 updates a
+  second, no corrections. The build before the last change to `keep_up.rs` dropped to 39 to 44 there. One run
 
 **Not verified**
 - two players chatting, or in one party, in game

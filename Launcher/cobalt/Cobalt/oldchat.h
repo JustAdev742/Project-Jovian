@@ -57,7 +57,13 @@ namespace Nova::OldChat
         if (!GetEnvironmentVariableA("NOVA_OLD_CHAT", wanted, sizeof(wanted)))
             return;
 
-        const auto at = sigscan("48 89 5C 24 08 57 48 83 EC 20 49 8B F8 48 8B DA 45 84 C9 75 25 44 38 49 70 75 1F 48 C7 42 18 0F 00 00 00");
+        // Loaded into a game that has just started, part of its code may not be unpacked yet: keep looking for a while.
+        __int64 at = 0;
+        for (int i = 0; i < 50 && !at; i++)
+        {
+            if (i) Sleep(200);
+            at = sigscan("48 89 5C 24 08 57 48 83 EC 20 49 8B F8 48 8B DA 45 84 C9 75 25 44 38 49 70 75 1F 48 C7 42 18 0F 00 00 00");
+        }
         ChooseMethod = (ChooseMethodFn)at;
         if (at && Redirect(at, (__int64)&ChooseMethodHook))
             std::cout << "Old chat: sign-in allowed.\n";

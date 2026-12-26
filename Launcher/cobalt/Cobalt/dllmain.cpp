@@ -6,6 +6,7 @@
 #include "diagnostics.h"
 #include "curlhook.h"
 #include "signatures.h"
+#include "seturl.h"
 #include "exithook.h"
 #include "ue4.h"
 #include "oldchat.h"
@@ -193,8 +194,14 @@ static const char* kCurlEasySetOptSig =
 static constexpr int kSigScanAttempts = 100;
 static constexpr int kSigScanDelayMs  = 200;
 
-bool InitializeCurlHook()
+bool InitializeCurlHook(bool isHome)
 {
+#ifdef NOVA_TEST_SETURL
+    // Only in a build for the test: act as if no pattern matched. Never shipped.
+    for (int attempt = 0; attempt < kSigScanAttempts; ++attempt, Sleep(kSigScanDelayMs))
+        if (Nova::SetUrl::Install(GetModuleHandleW(nullptr))) return true;
+    return false;
+#endif
     auto CurlEasySetOptAddr = sigscan(kCurlEasySetOptSig);
 
     if (!CurlEasySetOptAddr)
@@ -205,6 +212,9 @@ bool InitializeCurlHook()
         {
             Sleep(kSigScanDelayMs);
             CurlEasySetOptAddr = sigscan(kCurlEasySetOptSig);
+            // Every second, look for the other way in (seturl.h). Never on 7.40, whose pattern is known to match.
+            if (!CurlEasySetOptAddr && !isHome && attempt % 5 == 4 && Nova::SetUrl::Install(GetModuleHandleW(nullptr)))
+                return true;
         }
     }
 
@@ -238,6 +248,9 @@ bool InitializeCurlHook()
         if (!CurlSetOptAddr)
             CurlSetOptAddr = sigscan("48 89 5C 24 ? 55 56 57 41 56 41 57 48 83 EC 50 33 DB 49 8B F0 48 8B F9 8B EB 81 FA"); // tested 28.00 // fixed crash
     }
+
+    if (!CurlSetOptAddr && !isHome && Nova::SetUrl::Install(GetModuleHandleW(nullptr)))
+        return true;
 
     if (!CurlSetOptAddr)
     {
@@ -637,8 +650,11 @@ DWORD WINAPI Main(LPVOID)
         return 0;
     }, nullptr, 0, nullptr);
 
-    bool curlResult = InitializeCurlHook();
-    if (curlResult) Nova::OldChat::AllowSignIn();
+    bool curlResult = InitializeCurlHook(isHome);
+    // The curl hook is off for one instruction after every call, and a request made in that moment goes to Epic (KNOWN_ISSUES,
+    // a-request-slips-past-the-redirect). Changed at the source it cannot. Not on 7.40: never run there.
+    if (curlResult && !isHome && !Nova::SetUrl::Installed && !Nova::SetUrl::Install(GetModuleHandleW(nullptr)))
+        std::cout << "Redirect: the request class was not found, so only curl is hooked.\n";
     InitializeEOSCurlHook();
     InitializeExitHook();
 
@@ -670,6 +686,9 @@ DWORD WINAPI Main(LPVOID)
         Cobalt::Log::SetStatus("failed to initialise - the game will not reach the Nova backend", false);
         MessageBoxA(0, "Failed to initialize!", "Cobalt", MB_ICONERROR);
     }
+
+    // Last, because it may have to wait. The game signs in to chat about 25 s after it starts.
+    if (result) Nova::OldChat::AllowSignIn();
 
 #if 0
     Sleep(3000);

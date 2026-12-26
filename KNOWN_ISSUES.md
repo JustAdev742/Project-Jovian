@@ -33,7 +33,7 @@ read the join address at 7.40's position in the connection. Reading `PlayerNameP
 **Fix.** Below 7.40 the game itself is asked, through `PlayerState.GetPlayerName`. 7.40 is unchanged.
 **Proof.** `[Locker] loadout for probe` and the player's own character and pickaxe applied.
 
-### `teleported-back-on-1.10` · CONFIRMED · **FIXED 2026-12-26 (2.2.0)** for normal use, *less so with the processor maxed out*
+### `teleported-back-on-1.10` · CONFIRMED · **FIXED 2026-12-26 (2.2.0)**
 Walking on 1.10 kept putting the player back. The match server managed 21 to 27 updates a second, so it judged moves late.
 
 **Cause.** Nova's own replication (up to 3.3) went through all 43,000 world objects for every player on every update. And
@@ -41,7 +41,8 @@ the graphics driver prepares work on threads at Windows' lowest priority: with t
 the server waited for them, once for good.
 **Fix.** `sending.h` goes through an eighth of the world per update and holds back a section's objects until the player's
 game has loaded it; `keep_up.rs` puts the game a step above ordinary programs and lifts its starved threads.
-**Measured** with two real 1.10 games: about 60 updates a second, 0 to 1 corrections per 10 s (was 13 to 29).
+**Measured** with two real 1.10 games: about 60 updates a second, 0 to 1 corrections per 10 s (was 13 to 29). With all 16 threads
+busy: 59 to 60 and none, in one run.
 
 ### `chat-never-connects-on-1.10` · CONFIRMED · **FIXED 2026-12-26 (2.2.0)**
 No friends, whispers or party invites in game.
@@ -55,11 +56,20 @@ encrypted (it ends on the same PC; from there on it is TLS); `xmpp.server.ts` an
 class's function table can be changed without that.
 **Proof.** The real game signs in, sends its presence and sets up its party. Two players chatting has not been tried.
 
-### `a-request-slips-past-the-redirect` · seen ONCE · OPEN · *cause PLAUSIBLE*
+### `no-chat-when-cobalt-is-loaded-late` · CONFIRMED · **FIXED 2026-12-26 (2.2.1)**
+Untested versions get Cobalt loaded into the running game. It looked for the chat sign-in once, while the game was still
+unpacking its code, and did not find it: no chat on any version before Season 7 except 1.10. It now keeps looking for 10 s
+(`oldchat.h`). Proven with 1.10 started that way (`signin.mjs --inject`).
+
+### `a-request-slips-past-the-redirect` · seen ONCE · **CLOSED on 1.10 2026-12-26 (2.2.1)**, still open on 7.40 · *cause PLAUSIBLE*
 In one of about ten 1.10 runs the host stopped at sign-in: a single request (`DefaultRuntimeOptions.ini`) went to Epic
 instead of Nova and came back `invalid_token`. A player or host it happens to has to start the game again.
 **Likely cause.** On this build Cobalt catches `curl_easy_setopt` with a breakpoint that it takes away for one instruction and
 puts back (*"VEH with deferred re-arm"*). A second thread calling in that moment is not caught. Not proven.
+**Fix.** `seturl.h` in Cobalt changes the address where the game's own request class is given it, before curl sees it. That has no
+moment without protection. It is found from a sentence the class logs, not from a byte pattern, so it is also how untested
+versions are redirected. Seen working alone and together with the curl hook in the real 1.10 (27 of 27 requests each time).
+Not switched on for 7.40: there is none on the dev PC to try it with.
 
 ### `hand-written-replication-leaks` · CONFIRMED · **FIXED 2026-12-25 (2.1.1)** · *up to 3.3 and from 19.40, not 7.40*
 Every tick made a new object for every actor in the world and freed none of them, and searched every channel for each
