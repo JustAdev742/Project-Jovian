@@ -73,6 +73,7 @@ const KINDS = {
   bit() { const s = pick([4, 8]), k = upTo(4); return { does: C, spoils: P | S | O, bytes: upTo(2) ? enc([0x0f, 0xba], 4 + k, place(), { s, imm: [upTo(s * 8)] }) : enc([0x0f, 0xa3 + k * 8], reg(), reg(), { s }) }; },
   swap() { const s = size(), r = reg(); return pick([() => ({ bytes: enc([sized(0x86, s)], r, place(), opts(s)) }), () => ({ bytes: enc([0x0f, sized(0xc0, s)], r, place(), opts(s)), does: ALL }), () => ({ bytes: enc([0x0f, sized(0xb0, s)], r, place(), opts(s)), does: ALL }), () => ({ bytes: [upTo(2) ? 0x48 | (r > 7 ? 1 : 0) : 0x40 | (r > 7 ? 1 : 0), 0x0f, 0xc8 | (r & 7)] })])(); },
   when(bad) { const cc = upTo(16); return { needs: flagsOf(cc), bytes: upTo(2) ? enc([0x0f, 0x90 + cc], 0, place(), { byte: true }) : enc([0x0f, 0x40 + cc], reg(), place(), { s: pick([2, 4, 8]) }) }; },
+  both() { const s = pick([4, 8]); return { does: Z, bytes: enc([0x0f, 0xc7], 1, at(15, upTo(15) * 16), { s }) }; }, // cmpxchg8b and 16b, which leave the other flags alone
   stack() { const a = reg(), b = reg(); return { bytes: [...(a > 7 ? [0x41] : []), 0x50 | (a & 7), ...(b > 7 ? [0x41] : []), 0x58 | (b & 7)] }; },
   // xmm registers. Memory for whole registers is lined up, as the processor asks.
   float() { const p = pick([0xf3, 0xf2, 0x66, 0]), op = pick([0x51, 0x58, 0x59, 0x5c, 0x5d, 0x5e, 0x5f]); return { bytes: vec(op, p) }; },
@@ -80,9 +81,45 @@ const KINDS = {
   carry() { const p = pick([0xf3, 0xf2, 0x66, 0]); return { bytes: pick([() => vec(0x10, p), () => vec(0x11, p), () => vec(0x28, pick([0, 0x66])), () => vec(0x6f, 0x66), () => vec(0x7e, 0xf3), () => vec(0xd6, 0x66)])() }; },
   between() { const s = pick([4, 8]); return { bytes: pick([() => enc([0x0f, 0x6e], xmm(), place(), { s, p: 0x66 }), () => enc([0x0f, 0x7e], xmm(), place(), { s, p: 0x66 }), () => enc([0x0f, 0x2a], xmm(), place(), { s, p: pick([0xf2, 0xf3]) }), () => enc([0x0f, pick([0x2c, 0x2d])], reg(), xmm(), { s, p: pick([0xf2, 0xf3]) }), () => enc([0x0f, 0x50], reg(), xmm(), { p: pick([0, 0x66]) }), () => enc([0x0f, 0xd7], reg(), xmm(), { p: 0x66 })])() }; },
   compare() { return upTo(2) ? { bytes: enc([0x0f, pick([0x2e, 0x2f])], xmm(), xmm(), { p: pick([0, 0x66]) }), does: ALL } : { bytes: [...vec(0xc2, pick([0xf3, 0xf2, 0x66, 0]), false), upTo(8)] }; },
-  convert() { return { bytes: vec(...pick([[0x5a, 0xf3], [0x5a, 0xf2], [0x5a, 0x66], [0x5a, 0], [0x5b, 0], [0x5b, 0x66], [0x5b, 0xf3], [0xe6, 0xf3]]), false) }; },
-  packed() { return { bytes: vec(pick([0x60, 0x61, 0x62, 0x6c, 0x68, 0x69, 0x6a, 0x6d, 0x63, 0x67, 0x6b, 0x64, 0x65, 0x66, 0x74, 0x75, 0x76, 0xd4, 0xfc, 0xfd, 0xfe, 0xf8, 0xf9, 0xfa, 0xfb, 0xd5, 0xda, 0xde, 0xea, 0xee, 0xf4, 0xf5, 0xdb, 0xdf, 0xeb, 0xef, 0xd1, 0xd2, 0xd3, 0xe1, 0xe2, 0xf1, 0xf2, 0xf3]), 0x66) }; },
-  shuffle() { return { bytes: pick([() => [...vec(0x70, 0x66, false), upTo(256)], () => [...vec(0xc6, 0, false), upTo(256)], () => [...vec(0xc6, 0x66, false), upTo(4)], () => vec(0x14, pick([0, 0x66])), () => vec(0x15, pick([0, 0x66])), () => vec(0x12, 0, false), () => vec(0x16, 0, false), () => half()])() }; },
+  convert() { return { bytes: vec(...pick([[0x5a, 0xf3], [0x5a, 0xf2], [0x5a, 0x66], [0x5a, 0], [0x5b, 0], [0x5b, 0x66], [0x5b, 0xf3], [0xe6, 0xf3], [0xe6, 0x66], [0xe6, 0xf2]]), false) }; },
+  packed() { return { bytes: vec(pick([0x60, 0x61, 0x62, 0x6c, 0x68, 0x69, 0x6a, 0x6d, 0x63, 0x67, 0x6b, 0x64, 0x65, 0x66, 0x74, 0x75, 0x76, 0xd4, 0xfc, 0xfd, 0xfe, 0xf8, 0xf9, 0xfa, 0xfb, 0xd5, 0xda, 0xde, 0xea, 0xee, 0xf4, 0xf5, 0xdb, 0xdf, 0xeb, 0xef, 0xd1, 0xd2, 0xd3, 0xe1, 0xe2, 0xf1, 0xf2, 0xf3,
+    0xe0, 0xe3, 0xd8, 0xd9, 0xdc, 0xdd, 0xe8, 0xe9, 0xec, 0xed, 0xe4, 0xe5]), 0x66) }; },
+  shuffle() { return { bytes: pick([() => [...vec(0x70, 0x66, false), upTo(256)], () => [...vec(0x70, pick([0xf2, 0xf3]), false), upTo(256)], () => vec(0x12, 0xf2, false), () => enc([0x0f, 0xc4], xmm(), upTo(3) ? reg() : at(15, upTo(100) * 2), { p: 0x66, imm: [upTo(8)] }), () => enc([0x0f, 0xc5], reg(), xmm(), { p: 0x66, imm: [upTo(8)] }), () => [...vec(0xc6, 0, false), upTo(256)], () => [...vec(0xc6, 0x66, false), upTo(4)], () => vec(0x14, pick([0, 0x66])), () => vec(0x15, pick([0, 0x66])), () => vec(0x12, 0, false), () => vec(0x16, 0, false), () => half()])() }; },
+  more() { // SSE3 to SSE4.2
+    const v = (op, tail = [], memory = !upTo(3)) => enc([0x0f, ...op], xmm(), memory ? at(15, upTo(13) * 16) : xmm(), { p: 0x66, imm: tail });
+    return pick([
+      () => ({ bytes: v([0x38, pick([0x00, 0x01, 0x02, 0x04, 0x05, 0x06, 0x08, 0x09, 0x0a, 0x0b, 0x10, 0x14, 0x15, 0x1c, 0x1d, 0x1e, 0x28, 0x29, 0x2b, 0x37, 0x38, 0x39, 0x3a, 0x3b, 0x3c, 0x3d, 0x3e, 0x3f, 0x40])]) }),
+      () => ({ bytes: v([0x38, pick([0x20, 0x21, 0x22, 0x23, 0x24, 0x25, 0x30, 0x31, 0x32, 0x33, 0x34, 0x35])]) }),
+      () => ({ bytes: v([0x38, 0x17]), does: ALL }),
+      () => ({ bytes: v([0x3a, pick([0x08, 0x09, 0x0a, 0x0b])], [upTo(8)]) }),
+      () => ({ bytes: v([0x3a, pick([0x0c, 0x0d, 0x0e, 0x40, 0x41])], [upTo(256)]) }),
+      () => ({ bytes: v([0x3a, 0x0f], [upTo(36)]) }),
+      () => ({ bytes: v([0x3a, 0x21], [upTo(256)]) }),
+      () => ({ bytes: enc([0x0f, 0x3a, pick([0x14, 0x15, 0x16, 0x17])], xmm(), upTo(2) ? reg() : at(15, upTo(200)), { p: 0x66, s: pick([4, 8]), imm: [upTo(16)] }) }),
+      () => ({ bytes: enc([0x0f, 0x3a, pick([0x20, 0x22])], xmm(), upTo(2) ? reg() : at(15, upTo(200)), { p: 0x66, s: pick([4, 8]), imm: [upTo(16)] }) }),
+      () => ({ bytes: v([0x3a, pick([0x61, 0x63])], [upTo(128)]), does: ALL }),
+      () => ({ bytes: v([0xf6]) }),
+      () => ({ bytes: vec(pick([0x7c, 0x7d, 0xd0]), pick([0x66, 0xf2])) }),
+      () => ({ bytes: vec(pick([0x12, 0x16]), 0xf3) }),
+      () => ({ bytes: enc([0x0f, 0x38, 0xf0], reg(), place(), { p: 0xf2, s: pick([4, 8]), byte: true }) }),
+      () => ({ bytes: enc([0x0f, 0x38, 0xf1], reg(), place(), { p: 0xf2, s: pick([4, 8]) }) }),
+    ])();
+  },
+  strings() { // cmps, scas, lods; afterwards the addresses go, because they differ between the two
+    const s = size(), way = upTo(4), n = upTo(7), from = upTo(12) * 8, op = way === 3 ? 0xac : way ? 0xa6 : 0xae, rep = way === 3 ? 0 : pick([0, 0xf2, 0xf3]);
+    const clean = (r) => (upTo(2) ? enc([0x8d], r, at(15, upTo(99)), { s: 8 }) && enc([0xc7], 0, r, { s: 4, imm: [upTo(256), 0, 0, 0] }) : enc([0x2b], r, 15, { s: 8 })), after = [clean(7), clean(6)];
+    return { does: ALL * (after.some((x) => x[1] === 0x2b) || (way !== 3 && (!rep || n > 0)) ? 1 : 0), bytes: [
+      ...enc([0x8d], 7, at(15, from), { s: 8 }), ...enc([0x8d], 6, at(15, upTo(2) ? from : upTo(12) * 8), { s: 8 }), ...enc([0xc7], 0, 1, { s: 4, imm: [n, 0, 0, 0] }),
+      ...(rep ? [rep] : []), ...(s === 2 ? [0x66] : s === 8 ? [0x48] : []), op + (s > 1 ? 1 : 0), ...after.flat()] };
+  },
+  flags() { // taken off the stack, changed and put back; what this layer does not keep is masked out
+    const r = pick([0, 1, 2, 3, 6, 7]), mask = [0xc5, 0x08, 0, 0];
+    return { needs: ALL, does: ALL, bytes: [0x9c, 0x58 + r, ...enc([0x81], 4, r, { s: 4, imm: mask }), ...enc([0x81], 6, r, { s: 4, imm: [upTo(256) & 0xc5, upTo(2) * 8, 0, 0] }), 0x50 + r, 0x9d] };
+  },
+  hop() { // a jump over a few instructions, so that floats have to get from one block to the next
+    const inside = Array.from({ length: 1 + upTo(3) }, () => KINDS[pick(['float', 'carry', 'logic', 'more', 'between', 'convert'])]()).filter((k) => !k.does && !k.spoils).flatMap((k) => k.bytes), cc = upTo(16);
+    return { needs: flagsOf(cc), bytes: inside.length < 120 ? [0x70 + cc, inside.length, ...inside] : [0x90] };
+  },
   slide() { const [op, k] = pick([[0x71, 2], [0x71, 4], [0x71, 6], [0x72, 2], [0x72, 4], [0x72, 6], [0x73, 2], [0x73, 6], [0x73, 3], [0x73, 7]]); return { bytes: enc([0x0f, op], k, xmm(), { p: 0x66, imm: [upTo(70)] }) }; },
 };
 const vec = (op, p, memory = true) => enc([0x0f, op], xmm(), memory && !upTo(3) ? at(15, upTo(13) * 16) : xmm(), { p });

@@ -25,6 +25,7 @@ const OP = {
   'i32.and': 0x71, 'i32.or': 0x72, 'i32.xor': 0x73, 'i32.shl': 0x74, 'i32.shr_s': 0x75, 'i32.shr_u': 0x76, 'i32.rotl': 0x77, 'i32.rotr': 0x78,
   'i64.clz': 0x79, 'i64.ctz': 0x7a, 'i64.popcnt': 0x7b, 'i64.add': 0x7c, 'i64.sub': 0x7d, 'i64.mul': 0x7e, 'i64.div_s': 0x7f, 'i64.div_u': 0x80, 'i64.rem_s': 0x81, 'i64.rem_u': 0x82,
   'i64.and': 0x83, 'i64.or': 0x84, 'i64.xor': 0x85, 'i64.shl': 0x86, 'i64.shr_s': 0x87, 'i64.shr_u': 0x88, 'i64.rotl': 0x89, 'i64.rotr': 0x8a,
+  'f32.ceil': 0x8d, 'f32.floor': 0x8e, 'f32.trunc': 0x8f, 'f64.ceil': 0x9b, 'f64.floor': 0x9c, 'f64.trunc': 0x9d,
   'f32.sqrt': 0x91, 'f32.add': 0x92, 'f32.sub': 0x93, 'f32.mul': 0x94, 'f32.div': 0x95, 'f32.nearest': 0x90,
   'f64.nearest': 0x9e, 'f64.sqrt': 0x9f, 'f64.add': 0xa0, 'f64.sub': 0xa1, 'f64.mul': 0xa2, 'f64.div': 0xa3,
   'i32.wrap_i64': 0xa7, 'i64.extend_i32_s': 0xac, 'i64.extend_i32_u': 0xad,
@@ -39,8 +40,14 @@ const LOADS = {
 const FC = { 'i32.trunc_sat_f32_s': 0, 'i32.trunc_sat_f64_s': 2, 'i64.trunc_sat_f32_s': 4, 'i64.trunc_sat_f64_s': 6 };
 const FD_LOADS = { 'v128.load': 0, 'v128.store': 11, 'v128.load32_zero': 92, 'v128.load64_zero': 93 };
 const FD_LANE_LOADS = { 'v128.load64_lane': 87, 'v128.store64_lane': 91, 'v128.store32_lane': 90 };
-const FD_LANES = { 'i32x4.extract_lane': 27, 'i32x4.replace_lane': 28, 'i64x2.extract_lane': 29, 'i64x2.replace_lane': 30, 'f32x4.extract_lane': 31, 'f32x4.replace_lane': 32, 'f64x2.extract_lane': 33, 'f64x2.replace_lane': 34 };
+const FD_LANES = { 'i8x16.extract_lane_u': 22, 'i8x16.replace_lane': 23, 'i16x8.extract_lane_u': 25, 'i16x8.replace_lane': 26, 'i32x4.extract_lane': 27, 'i32x4.replace_lane': 28, 'i64x2.extract_lane': 29, 'i64x2.replace_lane': 30, 'f32x4.extract_lane': 31, 'f32x4.replace_lane': 32, 'f64x2.extract_lane': 33, 'f64x2.replace_lane': 34 };
 const FD = {
+  'i8x16.swizzle': 14, 'v128.any_true': 83, 'i8x16.abs': 96, 'i8x16.shr_s': 108, 'i8x16.min_s': 118, 'i8x16.max_s': 120, 'i16x8.extadd_pairwise_i8x16_u': 125, 'i32x4.extadd_pairwise_i16x8_u': 127, 'i16x8.abs': 128, 'i16x8.q15mulr_sat_s': 130, 'i16x8.narrow_i32x4_u': 134,
+  'i16x8.extend_low_i8x16_s': 135, 'i16x8.extend_low_i8x16_u': 137, 'i32x4.extend_low_i16x8_s': 167, 'i32x4.extend_low_i16x8_u': 169, 'i64x2.extend_low_i32x4_s': 199, 'i64x2.extend_low_i32x4_u': 201, 'i64x2.extend_high_i32x4_u': 202,
+  'i16x8.min_u': 151, 'i16x8.max_u': 153, 'i32x4.abs': 160, 'i32x4.mul': 181, 'i32x4.min_s': 182, 'i32x4.min_u': 183, 'i32x4.max_s': 184, 'i32x4.max_u': 185, 'i64x2.shr_s': 204, 'i64x2.eq': 214, 'i64x2.gt_s': 217, 'i64x2.extmul_low_i32x4_s': 220,
+  'f32x4.ceil': 103, 'f32x4.floor': 104, 'f32x4.trunc': 105, 'f64x2.ceil': 116, 'f64x2.floor': 117, 'f64x2.trunc': 122, 'i32x4.relaxed_trunc_f32x4_s': 0x101, 'i32x4.relaxed_trunc_f64x2_s_zero': 0x103,
+  'f64x2.nearest': 148, 'i32x4.trunc_sat_f64x2_s_zero': 252, 'i8x16.avgr_u': 123, 'i16x8.avgr_u': 155, 'i32x4.extmul_low_i16x8_s': 188, 'i32x4.extmul_high_i16x8_s': 189, 'i32x4.extmul_low_i16x8_u': 190, 'i32x4.extmul_high_i16x8_u': 191,
+  'i8x16.add_sat_s': 111, 'i8x16.add_sat_u': 112, 'i8x16.sub_sat_s': 114, 'i8x16.sub_sat_u': 115, 'i16x8.add_sat_s': 143, 'i16x8.add_sat_u': 144, 'i16x8.sub_sat_s': 146, 'i16x8.sub_sat_u': 147,
   'i8x16.splat': 15, 'i16x8.splat': 16, 'i32x4.splat': 17, 'i64x2.splat': 18, 'f32x4.splat': 19, 'f64x2.splat': 20,
   'i8x16.eq': 35, 'i8x16.gt_s': 39, 'i16x8.eq': 45, 'i16x8.gt_s': 49, 'i32x4.eq': 55, 'i32x4.gt_s': 59,
   'f32x4.eq': 65, 'f32x4.ne': 66, 'f32x4.lt': 67, 'f32x4.gt': 68, 'f32x4.le': 69, 'f32x4.ge': 70, 'f64x2.eq': 71, 'f64x2.ne': 72, 'f64x2.lt': 73, 'f64x2.gt': 74, 'f64x2.le': 75, 'f64x2.ge': 76,
@@ -97,7 +104,7 @@ export class Body {
 const append = (to, from) => { for (let i = 0; i < from.length; i++) to.push(from[i]); };
 
 // types: [[params], [results]]; imports: {module, name, func | memory | table}; functions: {type, body}; elements: [table slot, function index]
-export function module({ types, imports, functions, elements = [] }) {
+export function module({ types, imports, functions, elements = [], exports = [] }) {
   const file = [0, 0x61, 0x73, 0x6d, 1, 0, 0, 0];
   const section = (id, count, write) => { const s = []; unsigned(s, count); write(s); file.push(id); unsigned(file, s.length); append(file, s); };
   const text = (s, t) => { const b = new TextEncoder().encode(t); unsigned(s, b.length); append(s, b); };
@@ -109,6 +116,7 @@ export function module({ types, imports, functions, elements = [] }) {
     }
   });
   section(3, functions.length, (s) => { for (const f of functions) unsigned(s, f.type); });
+  if (exports.length) section(7, exports.length, (s) => { for (const [name, f] of exports) { text(s, name); s.push(0); unsigned(s, f); } });
   if (elements.length) section(9, elements.length, (s) => { for (const [slot, f] of elements) { s.push(0, 0x41); signed(s, slot); s.push(0x0b, 1); unsigned(s, f); } });
   section(10, functions.length, (s) => {
     for (const { body } of functions) {
@@ -121,3 +129,15 @@ export function module({ types, imports, functions, elements = [] }) {
   });
   return new Uint8Array(file);
 }
+
+// Whether this browser on this processor turns decimal numbers into whole ones exactly as x86 does (0x80000000 for
+// anything too large or not a number). Browsers may offer the processor's own instruction; on other processors it differs.
+export const EXACT = (() => {
+  try {
+    const f = new Body(1); f.get(0).op('f32x4.splat', 'i32x4.relaxed_trunc_f32x4_s').lane('i32x4.extract_lane', 0);
+    const g = new Body(1); g.get(0).op('f64x2.splat', 'i32x4.relaxed_trunc_f64x2_s_zero').lane('i32x4.extract_lane', 0);
+    const m = module({ types: [[[F32], [I32]], [[F64], [I32]]], imports: [], functions: [{ type: 0, body: f }, { type: 1, body: g }], exports: [['f', 0], ['g', 1]] });
+    const e = new WebAssembly.Instance(new WebAssembly.Module(m)).exports;
+    return [NaN, 3e9, -3e9, Infinity, -Infinity, 2147483648].every((x) => e.f(x) === -2147483648 && e.g(x) === -2147483648) && e.f(-1.9) === -1 && e.g(2.9) === 2;
+  } catch { return false; }
+})();

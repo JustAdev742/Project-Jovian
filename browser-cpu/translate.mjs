@@ -4,25 +4,29 @@
 // registers. A call hands over the stack pointer, rcx, rdx, r8 and r9 directly and gets rax back the same way; any other
 // register goes through a fixed place in memory, and only where another function might look. Flags are not computed at
 // all unless something reads them; a compare followed by a jump becomes a single WebAssembly compare.
-import { Body, I32, I64, F32, F64, V128 } from './wasm.mjs';
-import { arrange, discover, shape, C, P, Z, S, O, ALL, SCRATCH, UNKNOWN, flagsOf } from './flow.mjs';
+import { Body, EXACT, I32, I64, F32, F64, V128 } from './wasm.mjs';
+import { arrange, discover, prefer, shape, small, C, P, Z, S, O, ALL, SCRATCH, UNKNOWN, flagsOf } from './flow.mjs';
 
 // Windows never maps the first 64 KB, so the layer keeps its own things there.
 export const REGS = 0x100, ODD = 0x180, SPARE = 0x188, XMMS = 0x200, CACHE = 0x1000; // CACHE: 1024 x { low half of an address, its table slot }
-// Every module begins with the same functions: three from outside, then helpers() below.
-export const IMPORTS = { resolve: 0, stop: 1, divide: 2 }, HELPERS = { find: 3, odd: 4 }, FIRST = 5;
+// Every module begins with the same functions: four from outside, then helpers() below.
+export const IMPORTS = { resolve: 0, stop: 1, divide: 2, ask: 3 }, HELPERS = { find: 4, odd: 5 }, FIRST = 6;
 // Type 0 is every translated function: (stack pointer, rcx, rdx, r8, r9) -> (address it returns to, rax).
 export const TYPES = [[[I64, I64, I64, I64, I64], [I64, I64]], [[I64], [I32]], [[I64, I32], []], [[I64, I32, I32], []], [[I64, I64, I64, I64], []], [[], []]];
 const HANDED = [4, 1, 2, 8, 9];
 
-const RAX = 0, RCX = 1, RDX = 2, RSP = 4, RBP = 5, RSI = 6, RDI = 7;
+const RAX = 0, RCX = 1, RDX = 2, RBX = 3, RSP = 4, RBP = 5, RSI = 6, RDI = 7;
 const low32 = (d) => Number(BigInt.asIntN(32, BigInt(d)));
+const NOTHING = new Uint8Array(16);
+const FLAG_BITS = [[C, 0], [P, 2], [Z, 6], [S, 7], [O, 11]];
 const FLAG_NAMES = [[C, 'C'], [P, 'P'], [Z, 'Z'], [S, 'S'], [O, 'O']];
 
 // link: { image, map, isFunction(address), index(address) -> function index in this module or -1, cell(address) -> where
 // in memory its table slot is kept (0 there: not translated yet; no such place: 0), about(address) -> { reads, writes, open } }
 export function plan(view, entry, link) {
-  const f = shape(discover(view, entry, link.isFunction, link.image));
+  let room = 600; // instructions to add to this function by putting small ones inside it
+  const inside = (a) => { const g = room > 0 && link.known ? small(view, a, link.known) : null; if (g) room -= link.known.get(a); return g; };
+  const f = shape(discover(view, entry, link.isFunction, link.image, undefined, inside));
   f.address = entry; f.targets = [];
   f.about = (i) => (typeof i.to === 'number' ? link.about(i.to) : UNKNOWN);
   for (const b of f.blocks) for (const i of b.list) if (i.op === 'call' || i.leaves) f.targets.push(i.to);
@@ -30,7 +34,7 @@ export function plan(view, entry, link) {
 }
 
 // After frame() and analyse() have run with everything that is known about the functions it calls.
-export function translate(f, link) { return new Function_(arrange(f), link).body; }
+export function translate(f, link) { return new Function_(prefer(arrange(f)), link).body; }
 
 export function helpers() {
   // find(address) -> table slot: a small cache in memory first, then ask.
@@ -56,6 +60,7 @@ class Function_ {
     const c = this.c = new Body(HANDED.length);
     this.R = Array.from({ length: 16 }, (_, r) => (HANDED.includes(r) ? HANDED.indexOf(r) : c.local(I64)));
     this.X = Array.from({ length: 16 }, () => c.local(V128));
+    this.N = { f32: [], f64: [] }; // the lowest number of an xmm register, kept as a plain float from one block to the next
     this.F = Object.fromEntries(FLAG_NAMES.map(([m]) => [m, c.local(I32)]));
     this.pools = new Map();
     this.choice = c.local(I32); // which case a switch goes to
@@ -119,7 +124,8 @@ class Function_ {
 
   block(b) {
     for (const p of this.pools.values()) p.used = 0;
-    this.pending = null; this.low = new Array(16).fill(null); this.top64 = null;
+    this.pending = null; this.top64 = null;
+    this.low = b.likes.map((t, x) => (t ? { t, l: this.across(x, t), newer: true, alone: false } : null));
     const c = this.c;
     if (b !== this.f.first) this.load(b.loads);
     for (const i of b.list) {
@@ -132,14 +138,14 @@ class Function_ {
       this[name + '_'](i);
       if (this.topBy !== i && i.fx.d & (this.top64 === 'zero' ? 1 << RDX : (1 << RDX) | (1 << RAX))) this.top64 = null;
     }
-    this.settle(b.flagsOut); this.flush(b.liveOut);
+    this.settle(b.flagsOut); this.hand(b);
     this.go(b, b.succ[0]);
   }
   finish(b, i) {
     const c = this.c;
     switch (i.op) {
       case 'jcc': {
-        this.settle(b.flagsOut); this.flush(b.liveOut);
+        this.settle(b.flagsOut); this.hand(b);
         if (b.succ.length === 1) { this.go(b, b.succ[0]); return true; }
         const [yes, no] = b.succ;
         this.cond(i.cc);
@@ -149,7 +155,7 @@ class Function_ {
       }
       case 'jmp':
         if (i.leaves) { this.jump(i); return true; }
-        this.settle(b.flagsOut); this.flush(b.liveOut); this.go(b, b.succ[0]); return true;
+        this.settle(b.flagsOut); this.hand(b); this.go(b, b.succ[0]); return true;
       case 'jmpr': {
         this.push(i.a, 8); const t = this.keep(I64);
         this.save(i.saves);
@@ -157,7 +163,7 @@ class Function_ {
         return true;
       }
       case 'switch': {
-        this.settle(b.flagsOut); this.flush(b.liveOut);
+        this.settle(b.flagsOut); this.hand(b);
         const to = i.to.map((pc) => b.succ.find((x) => x.pc === pc));
         if (this.f.tangled) for (const x of b.succ) { c.i32(0); to.forEach((y, k) => { if (y === x) c.get(this.choice).i32(k).op('i32.eq', 'i32.or'); }); c.if(); this.go(b, x); c.end(); }
         else { c.block(); c.get(this.choice).brTable(to.map((x) => this.label(b, x)), c.depth).end(); }
@@ -171,7 +177,8 @@ class Function_ {
         c.get(back); if (i.held) c.get(this.R[RAX]); else c.i32(0).mem('i64.load', REGS);
         c.op('return'); return true;
       }
-      case 'trap': case 'missing': this.save(i.saves); c.i64(i.pc).i32(i.op === 'trap' ? 0 : 1).call(IMPORTS.stop).op('unreachable'); return true;
+      case 'trap': this.save(i.saves); c.i64(i.pc).i32(0).call(IMPORTS.stop).op('unreachable'); return true;
+      case 'missing': this.save(i.saves); c.i64(i.pc).i32(1).call(IMPORTS.stop).i64(i.pc); this.away(this.keep(I64)); return true; // comes back if the code is different by now
     }
     return false;
   }
@@ -607,6 +614,19 @@ class Function_ {
     this.push(i.a, 8); const v = this.keep(I64);
     c.get(sp).i64(8).op('i64.sub').tee(sp).op('i32.wrap_i64').get(v).mem('i64.store');
   }
+  // The flags as one number. The two this layer does not keep, "half carry" and "direction", are always 0.
+  pushf_() {
+    const c = this.c, sp = this.R[RSP];
+    c.i32(0x202); for (const [m, at] of FLAG_BITS) { this.flag(m); c.i32(at).op('i32.shl', 'i32.or'); }
+    c.op('i64.extend_i32_u'); const v = this.keep(I64);
+    c.get(sp).i64(8).op('i64.sub').tee(sp).op('i32.wrap_i64').get(v).mem('i64.store');
+  }
+  popf_() {
+    const c = this.c, sp = this.R[RSP];
+    c.get(sp).op('i32.wrap_i64').mem('i32.load'); const v = this.keep(I32);
+    c.get(sp).i64(8).op('i64.add').set(sp); this.pending = null;
+    for (const [m, at] of FLAG_BITS) c.get(v).i32(at).op('i32.shr_u').i32(1).op('i32.and').set(this.F[m]);
+  }
   pop_(i) {
     const c = this.c, sp = this.R[RSP];
     c.get(sp).op('i32.wrap_i64').mem('i64.load'); const v = this.keep(I64);
@@ -634,6 +654,44 @@ class Function_ {
     c.get(found).get(want).op(this.t(s) + 'ne').if().get(found); this.setReg({ r: RAX }, s); c.end();
     if (i.flags) { c.get(want).get(found).op(this.t(s) + 'sub'); this.trim(s); this.flagged({ kind: 'sub', s, a: want, b: found, r: this.keep(type) }); }
   }
+  cmpxchg16_(i) { // twice the size of i.s: rdx and rax against memory, rcx and rbx to put there
+    const c = this.c, s = i.s, T = this.type(s), t = this.t(s), off = this.addr(i.a), at = this.keep(I32);
+    c.get(at); this.read(s, off); const lo = this.keep(T); c.get(at); this.read(s, off + s); const hi = this.keep(T);
+    c.get(lo); this.push({ r: RAX }, s); c.op(t + 'eq').get(hi); this.push({ r: RDX }, s); c.op(t + 'eq', 'i32.and'); const same = this.keep(I32);
+    c.get(same).if();
+    c.get(at); this.push({ r: RBX }, s); this.store(s, off); c.get(at); this.push({ r: RCX }, s); this.store(s, off + s);
+    c.op('else').get(lo); this.setReg({ r: RAX }, s); c.get(hi); this.setReg({ r: RDX }, s); c.end();
+    if (i.flags) { c.get(same).op('i32.eqz'); this.flagged({ kind: 'bits', has: Z, s: 4, r: this.keep(I32), z: same }); }
+  }
+  ask_(i) { // what processor this is, or what time: the answer comes back in memory
+    const c = this.c;
+    c.get(this.R[RAX]).i64(0xffffffffn).op('i64.and').get(this.R[RCX]).i64(32).op('i64.shl', 'i64.or').i32(i.what).call(IMPORTS.ask);
+    [RAX, RBX, RCX, RDX].forEach((r, k) => { if (i.fx.d & (1 << r)) c.i32(0).mem('i32.load', SPARE + k * 4).op('i64.extend_i32_u').set(this.R[r]); });
+  }
+  movs_(i) {
+    const c = this.c, [src, dst] = [this.R[RSI], this.R[RDI]];
+    c.get(dst).op('i32.wrap_i64').get(src).op('i32.wrap_i64'); this.read(i.s, 0); this.store(i.s, 0);
+    for (const r of [src, dst]) c.get(r).i64(i.s).op('i64.add').set(r);
+  }
+  lods_(i) { const c = this.c, src = this.R[RSI]; c.get(src).op('i32.wrap_i64'); this.read(i.s, 0); this.setReg({ r: RAX }, i.s); c.get(src).i64(i.s).op('i64.add').set(src); }
+  scan_(i) { // compares memory with rax or with other memory; repeated while equal (F3) or until equal (F2)
+    const c = this.c, s = i.s, type = this.type(s), [src, dst, n] = [RSI, RDI, RCX].map((r) => this.R[r]), a = this.temp(type), b = this.temp(type);
+    if (i.rep && i.flags) this.settle(i.flags); // with nothing to look at the flags stay as they were
+    if (!i.two) { this.push({ r: RAX }, s); c.set(a); }
+    const one = () => {
+      if (i.two) { c.get(src).op('i32.wrap_i64'); this.read(s, 0); c.set(a); }
+      c.get(dst).op('i32.wrap_i64'); this.read(s, 0); c.set(b);
+      for (const r of i.two ? [src, dst] : [dst]) c.get(r).i64(s).op('i64.add').set(r);
+    };
+    const told = () => { c.get(a).get(b).op(this.t(s) + 'sub'); this.trim(s); this.flagged({ kind: 'sub', s, a, b, r: this.keep(type) }); };
+    if (!i.rep) { one(); if (i.flags) told(); return; }
+    c.get(n).op('i64.eqz', 'i32.eqz').if();
+    c.loop(); const top = c.depth; one();
+    c.get(n).i64(1).op('i64.sub').tee(n).op('i64.eqz', 'i32.eqz').get(a).get(b).op(this.t(s) + (i.rep === 0xF3 ? 'eq' : 'ne'), 'i32.and').brIf(top).end();
+    if (i.flags) { told(); this.settle(i.flags); this.pending = null; }
+    c.end();
+  }
+  stos_(i) { const c = this.c, dst = this.R[RDI]; c.get(dst).op('i32.wrap_i64'); this.push({ r: RAX }, i.s); this.store(i.s, 0); c.get(dst).i64(i.s).op('i64.add').set(dst); }
   bswap_(i) {
     const c = this.c, swap = (get) => { get(); c.i32(8).op('i32.rotl').i32(0x00ff00ff).op('i32.and'); get(); c.i32(8).op('i32.rotr').i32(0xff00ff00).op('i32.and', 'i32.or'); };
     if (i.s === 4) { this.push(i.a, 4); const v = this.keep(I32); swap(() => c.get(v)); this.setReg(i.a, 4); return; }
@@ -706,39 +764,66 @@ class Function_ {
     c.get(dst).get(n).i64(step).op('i64.shl', 'i64.add').set(dst).i64(0).set(n);
   }
 
-  // ---- xmm registers. A register's lowest number is kept apart as a plain float while a block works on it, and put
-  // back only when somebody wants the whole register. low[x]: { t, l: local, newer: not in the register yet, alone: the rest is zero }
+  // ---- xmm registers. A register's lowest number is kept apart as a plain float for as long as it is used like one, and
+  // put back only when somebody wants the whole register. low[x]: { t, l: local, newer: not in the register yet, alone:
+  // the rest is zero, whatever the register says }. zero: all of it is. A t of i32 is a whole number just put there.
   wide(x) {
     const c = this.c, k = this.low[x];
-    if (k?.newer) {
-      const n = k.t === 'f32' ? 'f32x4' : 'f64x2';
-      if (k.alone) c.v128(new Uint8Array(16)); else c.get(this.X[x]);
-      c.get(k.l).lane(n + '.replace_lane', 0).tee(this.X[x]); k.newer = k.alone = false;
+    if (k?.zero) { c.v128(NOTHING).tee(this.X[x]); k.newer = false; } else if (k?.newer) {
+      if (k.alone) c.v128(NOTHING); else c.get(this.X[x]);
+      c.get(k.l).lane({ i32: 'i32x4', f32: 'f32x4', f64: 'f64x2' }[k.t] + '.replace_lane', 0).tee(this.X[x]); k.newer = k.alone = false;
     } else c.get(this.X[x]);
   }
-  flush(mask) { for (let x = 0; x < 16; x++) if ((mask >>> 16) & (1 << x) && this.low[x]?.newer) { this.wide(x); this.c.op('drop'); } }
+  across(x, t) { return (this.N[t][x] ??= this.c.local(t === 'f32' ? F32 : F64)); }
+  // The end of a block: leaves every register the way the blocks after it like to find it.
+  hand(b) {
+    const c = this.c, sets = [];
+    for (let x = 0; x < 16; x++) {
+      const bit = (1 << (x + 16)) >>> 0;
+      if (!(b.liveOut & bit)) continue;
+      const likes = new Set(b.succ.filter((s) => s.liveIn & bit && !(s.loads & bit)).map((s) => s.likes[x])), k = this.low[x];
+      if (likes.has(null) || likes.size > 1 || (k?.t === 'f64' && !likes.has('f64'))) { if (k?.newer) { this.wide(x); c.op('drop'); } } else if (k?.newer && k.alone && likes.size) c.v128(NOTHING).set(this.X[x]);
+      for (const t of likes) if (t && !(this.low[x]?.t === t && this.low[x].l === this.N[t][x])) sets.push([x, t]);
+    }
+    // All of them are read before any is written: one may be on its way to where another still is.
+    for (const [x, t] of sets) this.number({ x }, t);
+    for (const [x, t] of sets.reverse()) c.set(this.across(x, t));
+  }
   setWide(x) { this.c.set(this.X[x]); this.low[x] = null; }
+  setZero(x) { this.low[x] = { zero: true, newer: true, alone: true }; }
   pushX(o, w = 16) { // a whole register, or w bytes of memory with zeroes above
-    if (o.m) { const off = this.addr(o); this.c.mem(w === 16 ? 'v128.load' : w === 8 ? 'v128.load64_zero' : 'v128.load32_zero', off); } else this.wide(o.x);
+    if (!o.m) { this.wide(o.x); return; }
+    const off = this.addr(o);
+    if (w === 2) this.c.mem('i32.load16_u', off).op('i32x4.splat'); else this.c.mem(w === 16 ? 'v128.load' : w === 8 ? 'v128.load64_zero' : 'v128.load32_zero', off);
   }
   number(o, t) { // its lowest float
     const c = this.c;
     if (o.m) { const off = this.addr(o); c.mem(t + '.load', off); return; }
     const k = this.low[o.x];
+    if (k?.zero) { c[t](0); return; }
     if (k?.t === t) { c.get(k.l); return; }
+    if (t === 'f32' && k?.t === 'i32') { c.get(k.l).op('f32.reinterpret_i32'); return; }
     const newer = k?.newer;
     this.wide(o.x); c.lane((t === 'f32' ? 'f32x4' : 'f64x2') + '.extract_lane', 0);
     const l = this.temp(t === 'f32' ? F32 : F64); c.tee(l); if (!newer) this.low[o.x] = { t, l, newer: false, alone: false };
   }
   setNumber(x, t, alone = false) {
-    const k = this.low[x];
-    if (!alone && k?.newer && k.t !== t) { const v = this.keep(t === 'f32' ? F32 : F64); this.wide(x); this.c.op('drop').get(v); }
-    const rest = alone || (k?.newer && k.t === t && k.alone) || false;
-    this.low[x] = { t, l: this.keep(t === 'f32' ? F32 : F64), newer: true, alone: rest };
+    const k = this.low[x], type = { i32: I32, f32: F32, f64: F64 }[t];
+    // A float leaves the upper half of a waiting double as it is, so that has to go back first. The other way round nothing is left of it.
+    if (!alone && k?.newer && !k.zero && k.t === 'f64' && t !== 'f64') { const v = this.keep(type); this.wide(x); this.c.op('drop').get(v); }
+    const rest = alone || !!k?.zero || (this.low[x]?.newer && this.low[x].alone) || false;
+    this.low[x] = { t, l: this.keep(type), newer: true, alone: rest };
   }
   vmov_(i) {
     const c = this.c, w = i.w;
-    if (w === 16) { if (i.a.m) { const off = this.addr(i.a); this.wide(i.b.x); c.mem('v128.store', off); } else { const k = i.b.m ? null : this.low[i.b.x]; this.pushX(i.b); this.setWide(i.a.x); if (k) this.low[i.a.x] = { ...k, newer: false, alone: false }; } return; }
+    if (w === 16) {
+      if (i.a.m) { const off = this.addr(i.a); this.wide(i.b.x); c.mem('v128.store', off); return; }
+      if (i.b.m) { this.pushX(i.b); this.setWide(i.a.x); return; }
+      if (i.a.x === i.b.x) return;
+      const k = this.low[i.b.x];
+      if (!k?.zero && !(k?.newer && k.alone)) c.get(this.X[i.b.x]).set(this.X[i.a.x]);
+      this.low[i.a.x] = k ? { ...k, newer: k.newer || !!k.zero } : null; return;
+    }
     const t = w === 4 ? 'f32' : 'f64';
     if (i.a.m) { const off = this.addr(i.a); this.number(i.b, t); c.mem(t + '.store', off); return; }
     this.number(i.b, t); this.setNumber(i.a.x, t, !!i.b.m);
@@ -748,13 +833,16 @@ class Function_ {
     this.number(i.b, 'f64'); this.setNumber(i.a.x, 'f64', true);
   }
   movd_(i) {
-    const c = this.c, s = i.s;
+    const c = this.c, s = i.s, t = s === 8 ? 'f64' : 'f32';
     if (i.a.x !== undefined && !i.a.m) {
-      if (i.b.m) { this.number(i.b, s === 8 ? 'f64' : 'f32'); this.setNumber(i.a.x, s === 8 ? 'f64' : 'f32', true); return; }
-      c.v128(new Uint8Array(16)); this.push(i.b, s); c.lane(s === 8 ? 'i64x2.replace_lane' : 'i32x4.replace_lane', 0); this.setWide(i.a.x); return;
+      if (i.b.m) { this.number(i.b, t); this.setNumber(i.a.x, t, true); return; }
+      this.push(i.b, s); if (s === 8) c.op('f64.reinterpret_i64'); this.setNumber(i.a.x, s === 8 ? 'f64' : 'i32', true); return;
     }
-    if (i.a.m) { const off = this.addr(i.a); this.number(i.b, s === 8 ? 'f64' : 'f32'); c.mem(s === 8 ? 'f64.store' : 'f32.store', off); return; }
-    this.wide(i.b.x); c.lane(s === 8 ? 'i64x2.extract_lane' : 'i32x4.extract_lane', 0); this.setReg(i.a, s);
+    if (i.a.m) { const off = this.addr(i.a); this.number(i.b, t); c.mem(t + '.store', off); return; }
+    const k = this.low[i.b.x];
+    if (k?.t === t) c.get(k.l).op(s === 8 ? 'i64.reinterpret_f64' : 'i32.reinterpret_f32'); else if (s === 4 && k?.t === 'i32') c.get(k.l);
+    else { this.wide(i.b.x); c.lane(s === 8 ? 'i64x2.extract_lane' : 'i32x4.extract_lane', 0); }
+    this.setReg(i.a, s);
   }
   loadhalf_(i) { // movlps, movhps, and between registers movhlps, movlhps
     const c = this.c, x = i.a.x;
@@ -777,15 +865,15 @@ class Function_ {
   fmul_(i) { this.arithmetic(i, 'mul'); }
   fdiv_(i) { this.arithmetic(i, 'div'); }
   // x86 takes the second value when either is not a number or both are zero, which is WebAssembly's pmin the other way round.
-  extreme(i, op, compare) {
+  extreme(i, op) {
     const c = this.c, x = i.a.x;
     if (i.t.startsWith('p')) { const n = i.t === 'ps' ? 'f32x4.' : 'f64x2.'; this.pushX(i.b); this.wide(x); c.op(n + op); this.setWide(x); return; }
-    const t = i.t === 'ss' ? 'f32' : 'f64', T = t === 'f32' ? F32 : F64;
-    this.number(i.b, t); const b = this.keep(T); this.number(i.a, t); const a = this.keep(T);
-    c.get(a).get(b).get(a).get(b).op(t + '.' + compare, 'select'); this.setNumber(x, t);
+    const t = i.t === 'ss' ? 'f32' : 'f64', n = t === 'f32' ? 'f32x4.' : 'f64x2.';
+    this.number(i.b, t); c.op(n + 'splat'); this.number(i.a, t); c.op(n + 'splat', n + op).lane(n + 'extract_lane', 0); this.setNumber(x, t); // no jump to guess wrong
   }
-  fmin_(i) { this.extreme(i, 'pmin', 'lt'); }
-  fmax_(i) { this.extreme(i, 'pmax', 'gt'); }
+  fmin_(i) { this.extreme(i, 'pmin'); }
+  fmax_(i) { this.extreme(i, 'pmax'); }
+  fround_(i) { const how = i.k & 4 ? 'nearest' : ['nearest', 'floor', 'ceil', 'trunc'][i.k & 3]; this.alone(i, (t) => this.c.op(t + '.' + how), (n) => this.c.op(n + how)); }
   alone(i, scalar, vector) {
     const x = i.a.x;
     if (i.t.startsWith('p')) { this.pushX(i.b); vector(i.t === 'ps' ? 'f32x4.' : 'f64x2.'); this.setWide(x); return; }
@@ -819,6 +907,7 @@ class Function_ {
   cvt2si_(i) {
     const c = this.c, t = i.t === 'ss' ? 'f32' : 'f64', s = i.s;
     this.number(i.b, t); if (!i.cut) c.op(t + '.nearest');
+    if (EXACT && s === 4) { c.op(...(t === 'f32' ? ['f32x4.splat', 'i32x4.relaxed_trunc_f32x4_s'] : ['f64x2.splat', 'i32x4.relaxed_trunc_f64x2_s_zero'])).lane('i32x4.extract_lane', 0); this.setReg(i.a, 4); return; }
     const v = this.keep(t === 'f32' ? F32 : F64);
     // Too large or not a number gives the smallest whole number on x86.
     c.get(v).op(`i${s * 8}.trunc_sat_${t}_s`); this.constant(s === 8 ? -(1n << 63n) : -2147483648, s);
@@ -828,18 +917,25 @@ class Function_ {
     const c = this.c, x = i.a.x;
     if (i.t === 'ss') { this.number(i.b, 'f32'); c.op('f64.promote_f32'); this.setNumber(x, 'f64'); } else if (i.t === 'sd') { this.number(i.b, 'f64'); c.op('f32.demote_f64'); this.setNumber(x, 'f32'); } else { this.pushX(i.b, i.t === 'ps' ? 8 : 16); c.op(i.t === 'ps' ? 'f64x2.promote_low_f32x4' : 'f32x4.demote_f64x2_zero'); this.setWide(x); }
   }
-  cvtdq2ps_(i) { this.pushX(i.b); this.c.op('f32x4.convert_i32x4_s'); this.setWide(i.a.x); }
-  cvtdq2pd_(i) { this.pushX(i.b, 8); this.c.op('f64x2.convert_low_i32x4_s'); this.setWide(i.a.x); }
+  whole(i, t) { // a whole number just put in a register, with nothing beside it: MSVC's way to make a float
+    const k = i.b.m ? null : this.low[i.b.x];
+    if (k?.t !== 'i32' || !k.alone) return false;
+    this.c.get(k.l).op(t + '.convert_i32_s'); this.setNumber(i.a.x, t, true); return true;
+  }
+  cvtdq2ps_(i) { if (this.whole(i, 'f32')) return; this.pushX(i.b); this.c.op('f32x4.convert_i32x4_s'); this.setWide(i.a.x); }
+  cvtdq2pd_(i) { if (this.whole(i, 'f64')) return; this.pushX(i.b, 8); this.c.op('f64x2.convert_low_i32x4_s'); this.setWide(i.a.x); }
   cvtps2dq_(i) {
     const c = this.c;
-    this.pushX(i.b); if (!i.cut) c.op('f32x4.nearest'); const v = this.keep(V128);
+    this.pushX(i.b); if (!i.cut) c.op('f32x4.nearest');
+    if (EXACT) { c.op('i32x4.relaxed_trunc_f32x4_s'); this.setWide(i.a.x); return; }
+    const v = this.keep(V128);
     c.get(v).op('i32x4.trunc_sat_f32x4_s').i32(-2147483648).op('i32x4.splat').get(v).f32(2 ** 31).op('f32x4.splat', 'f32x4.lt', 'v128.bitselect'); this.setWide(i.a.x);
   }
 
   same(i) { return !i.b.m && i.b.x === i.a.x; }
   logical(i, op) {
     const c = this.c, x = i.a.x;
-    if (op === 'xor' && this.same(i)) { c.v128(new Uint8Array(16)); this.setWide(x); return; }
+    if (op === 'xor' && this.same(i)) { this.setZero(x); return; }
     if (op === 'andnot') { this.pushX(i.b); this.wide(x); } else { this.wide(x); this.pushX(i.b); }
     c.op('v128.' + op); this.setWide(x);
   }
@@ -851,19 +947,21 @@ class Function_ {
   packed(i, name) { this.wide(i.a.x); this.pushX(i.b); this.c.op(name); this.setWide(i.a.x); }
   padd_(i) { this.packed(i, this.lanes(i) + 'add'); }
   psub_(i) { this.packed(i, this.lanes(i) + 'sub'); }
-  pmull_(i) { this.packed(i, 'i16x8.mul'); }
-  pminu_(i) { this.packed(i, 'i8x16.min_u'); }
-  pmaxu_(i) { this.packed(i, 'i8x16.max_u'); }
-  pmins_(i) { this.packed(i, 'i16x8.min_s'); }
-  pmaxs_(i) { this.packed(i, 'i16x8.max_s'); }
+  pmull_(i) { this.packed(i, this.lanes(i) + 'mul'); }
+  pminu_(i) { this.packed(i, this.lanes(i) + 'min_u'); }
+  pmaxu_(i) { this.packed(i, this.lanes(i) + 'max_u'); }
+  pmins_(i) { this.packed(i, this.lanes(i) + 'min_s'); }
+  pmaxs_(i) { this.packed(i, this.lanes(i) + 'max_s'); }
   pmaddwd_(i) { this.packed(i, 'i32x4.dot_i16x8_s'); }
   packs_(i) { this.packed(i, i.lane === 16 ? 'i8x16.narrow_i16x8_s' : 'i16x8.narrow_i32x4_s'); }
-  packus_(i) { this.packed(i, 'i8x16.narrow_i16x8_u'); }
+  packus_(i) { this.packed(i, i.lane === 16 ? 'i8x16.narrow_i16x8_u' : 'i16x8.narrow_i32x4_u'); }
   peq_(i) { if (this.same(i)) { this.c.v128(new Uint8Array(16).fill(255)); this.setWide(i.a.x); } else this.packed(i, this.lanes(i) + 'eq'); }
   pgt_(i) { this.packed(i, this.lanes(i) + 'gt_s'); }
-  pmuludq_(i) {
+  pmuludq_(i) { this.evenly(i, 'u'); }
+  pmuldq_(i) { this.evenly(i, 's'); }
+  evenly(i, sign) { // the 32-bit numbers at even places, multiplied to 64 bits
     const c = this.c, evens = [0, 1, 2, 3, 8, 9, 10, 11, 0, 1, 2, 3, 8, 9, 10, 11];
-    this.wide(i.a.x); let v = this.temp(V128); c.tee(v).get(v).shuffle(evens); this.pushX(i.b); v = this.temp(V128); c.tee(v).get(v).shuffle(evens).op('i64x2.extmul_low_i32x4_u'); this.setWide(i.a.x);
+    this.wide(i.a.x); let v = this.temp(V128); c.tee(v).get(v).shuffle(evens); this.pushX(i.b); v = this.temp(V128); c.tee(v).get(v).shuffle(evens).op('i64x2.extmul_low_i32x4_' + sign); this.setWide(i.a.x);
   }
   interleave(i, high) {
     const n = i.lane / 8, from = high ? 8 : 0, lanes = [];
@@ -873,15 +971,137 @@ class Function_ {
   unpckl_(i) { this.interleave(i, false); }
   unpckh_(i) { this.interleave(i, true); }
   pshufd_(i) { const v = this.temp(V128), l = []; for (let k = 0; k < 4; k++) for (let j = 0; j < 4; j++) l.push(((i.k >> (k * 2)) & 3) * 4 + j); this.pushX(i.b); this.c.tee(v).get(v).shuffle(l); this.setWide(i.a.x); }
+  pshufw_(i) { // moves the four 16-bit lanes of one half, the other half stays
+    const v = this.temp(V128), l = [];
+    for (let k = 0; k < 8; k++) { const here = k > 3 === i.hi, from = here ? ((i.k >> ((k & 3) * 2)) & 3) + (i.hi ? 4 : 0) : k; l.push(from * 2, from * 2 + 1); }
+    this.pushX(i.b); this.c.tee(v).get(v).shuffle(l); this.setWide(i.a.x);
+  }
+  movddup_(i) { const v = this.temp(V128); this.pushX(i.b, 8); this.c.tee(v).get(v).shuffle([0, 1, 2, 3, 4, 5, 6, 7, 0, 1, 2, 3, 4, 5, 6, 7]); this.setWide(i.a.x); }
+  pinsrw_(i) { this.wide(i.a.x); this.push(i.b, i.b.m ? 2 : 4); this.c.lane('i16x8.replace_lane', i.k); this.setWide(i.a.x); }
+  pextrw_(i) { this.wide(i.b.x); this.c.lane('i16x8.extract_lane_u', i.k); this.setReg(i.a, 4); }
+  cvtpd2dq_(i) { // too large or not a number gives the smallest whole number
+    const c = this.c;
+    this.pushX(i.b); if (!i.cut) c.op('f64x2.nearest'); const v = this.keep(V128);
+    c.get(v).op('i32x4.trunc_sat_f64x2_s_zero').get(v).f64(2 ** 31).op('f64x2.splat', 'f64x2.lt'); const ok = this.keep(V128), r = this.keep(V128);
+    // One answer for each 64-bit lane, for 32-bit ones: the low halves of both.
+    c.get(r).i32(-2147483648).op('i32x4.splat').get(ok).get(ok).shuffle([0, 1, 2, 3, 8, 9, 10, 11, 0, 1, 2, 3, 8, 9, 10, 11]).op('v128.bitselect');
+    c.v128(NOTHING).shuffle([0, 1, 2, 3, 4, 5, 6, 7, 16, 17, 18, 19, 20, 21, 22, 23]); this.setWide(i.a.x);
+  }
+  pavg_(i) { this.packed(i, this.lanes(i) + 'avgr_u'); }
+  paddus_(i) { this.packed(i, this.lanes(i) + 'add_sat_u'); }
+  psubus_(i) { this.packed(i, this.lanes(i) + 'sub_sat_u'); }
+  paddss_(i) { this.packed(i, this.lanes(i) + 'add_sat_s'); }
+  psubss_(i) { this.packed(i, this.lanes(i) + 'sub_sat_s'); }
+  high16(i, sign) { // the upper halves of eight products
+    const c = this.c; this.wide(i.a.x); const a = this.keep(V128); this.pushX(i.b); const b = this.keep(V128);
+    c.get(a).get(b).op('i32x4.extmul_low_i16x8_' + sign).get(a).get(b).op('i32x4.extmul_high_i16x8_' + sign).shuffle([2, 3, 6, 7, 10, 11, 14, 15, 18, 19, 22, 23, 26, 27, 30, 31]); this.setWide(i.a.x);
+  }
+  pmulhu_(i) { this.high16(i, 'u'); }
+  pmulhs_(i) { this.high16(i, 's'); }
   shufp_(i) {
     const l = [], n = i.lane / 8;
     for (let k = 0; k < 16 / n; k++) { const pick = n === 4 ? (i.k >> (k * 2)) & 3 : (i.k >> k) & 1; for (let j = 0; j < n; j++) l.push(pick * n + j + (k >= 8 / n ? 16 : 0)); }
     this.wide(i.a.x); this.pushX(i.b); this.c.shuffle(l); this.setWide(i.a.x);
   }
+  // ---- SSE3 to SSE4.2
+  fill(byte) { this.c.v128(new Uint8Array(16).fill(byte)); }
+  pair(i, act) { // both operands in locals
+    this.wide(i.a.x); const a = this.keep(V128); this.pushX(i.b); const b = this.keep(V128); act(a, b); this.setWide(i.a.x);
+  }
+  pshufb_(i) { this.wide(i.a.x); this.pushX(i.b); this.fill(0x8f); this.c.op('v128.and', 'i8x16.swizzle'); this.setWide(i.a.x); }
+  pabs_(i) { this.pushX(i.b); this.c.op(this.lanes(i) + 'abs'); this.setWide(i.a.x); }
+  psign_(i) {
+    const c = this.c, n = this.lanes(i);
+    this.pair(i, (a, b) => { c.get(b).i32(i.lane - 1).op(n + 'shr_s'); const m = this.temp(V128); c.tee(m).get(a).op('v128.xor').get(m).op(n + 'sub').get(b).v128(NOTHING).op(n + 'eq', 'v128.andnot'); });
+  }
+  pmulhrs_(i) { // the lowest number times itself is the one case where WebAssembly stops at the largest number
+    const c = this.c, lowest = () => c.i32(0x80008000 | 0).op('i32x4.splat', 'i16x8.eq');
+    this.pair(i, (a, b) => { c.get(a).get(b).op('i16x8.q15mulr_sat_s').get(a); lowest(); c.get(b); lowest(); c.op('v128.and', 'v128.xor'); });
+  }
+  pmaddub_(i) {
+    const c = this.c;
+    this.pair(i, (a, b) => {
+      c.get(a).i32(0x00ff00ff).op('i32x4.splat', 'v128.and').get(b).i32(8).op('i16x8.shl').i32(8).op('i16x8.shr_s', 'i16x8.mul');
+      c.get(a).i32(8).op('i16x8.shr_u').get(b).i32(8).op('i16x8.shr_s', 'i16x8.mul', 'i16x8.add_sat_s');
+    });
+  }
+  beside(a, b, bytes) { // two registers: the numbers at even places of both, then those at odd places
+    for (const odd of [0, 1]) this.c.get(a).get(b).shuffle(Array.from({ length: 16 }, (_, j) => (Math.floor(j / bytes) * 2 + odd) * bytes + (j % bytes)));
+  }
+  phadd_(i) { this.pair(i, (a, b) => { this.beside(a, b, i.lane / 8); this.c.op(this.lanes(i) + 'add'); }); }
+  phsub_(i) { this.pair(i, (a, b) => { this.beside(a, b, i.lane / 8); this.c.op(this.lanes(i) + 'sub'); }); }
+  fhadd_(i) { this.pair(i, (a, b) => { this.beside(a, b, i.t === 'ps' ? 4 : 8); this.c.op((i.t === 'ps' ? 'f32x4.' : 'f64x2.') + (i.minus ? 'sub' : 'add')); }); }
+  addsub_(i) { // minus at even places, plus at odd ones
+    const c = this.c, ps = i.t === 'ps', n = ps ? 'f32x4.' : 'f64x2.';
+    this.pair(i, (a, b) => { c.get(a).get(b).op(n + 'sub').get(a).get(b).op(n + 'add').shuffle(Array.from({ length: 16 }, (_, j) => (Math.floor(j / (ps ? 4 : 8)) & 1 ? j + 16 : j))); });
+  }
+  psad_(i) {
+    const c = this.c;
+    this.pair(i, (a, b) => {
+      c.get(a).get(b).op('i8x16.max_u').get(a).get(b).op('i8x16.min_u', 'i8x16.sub', 'i16x8.extadd_pairwise_i8x16_u', 'i32x4.extadd_pairwise_i16x8_u'); const v = this.temp(V128);
+      c.tee(v).i64(0xffffffffn).op('i64x2.splat', 'v128.and').get(v).i32(32).op('i64x2.shr_u', 'i64x2.add');
+    });
+  }
+  pmovx_(i) {
+    this.pushX(i.b, i.w);
+    for (let n = i.from; n < i.lane; n *= 2) this.c.op(`i${n * 2}x${64 / n}.extend_low_i${n}x${128 / n}_${i.signed ? 's' : 'u'}`);
+    this.setWide(i.a.x);
+  }
+  blendv_(i) { this.pushX(i.b); this.wide(i.a.x); this.wide(0); this.c.i32(i.lane - 1).op(this.lanes(i) + 'shr_s', 'v128.bitselect'); this.setWide(i.a.x); }
+  blend_(i) { const n = i.lane / 8; this.wide(i.a.x); this.pushX(i.b); this.c.shuffle(Array.from({ length: 16 }, (_, j) => (i.k & (1 << Math.floor(j / n)) ? j + 16 : j))); this.setWide(i.a.x); }
+  palignr_(i) {
+    const c = this.c, k = i.k;
+    if (k >= 32) { this.setZero(i.a.x); return; }
+    if (k < 16) { this.pushX(i.b); this.wide(i.a.x); } else { this.wide(i.a.x); c.v128(NOTHING); }
+    c.shuffle(Array.from({ length: 16 }, (_, j) => j + (k & 15))); this.setWide(i.a.x);
+  }
+  pextr_(i) {
+    const c = this.c, n = this.lanes(i), k = i.k & (128 / i.lane - 1), off = i.a.m ? this.addr(i.a) : 0;
+    this.wide(i.b.x); c.lane(n + (i.lane < 32 ? 'extract_lane_u' : 'extract_lane'), k);
+    if (i.a.m) this.store(i.s, off); else this.setReg(i.a, i.s);
+  }
+  pinsr_(i) { this.wide(i.a.x); this.push(i.b, i.b.m || i.lane === 64 ? i.lane / 8 : 4); this.c.lane(this.lanes(i) + 'replace_lane', i.k & (128 / i.lane - 1)); this.setWide(i.a.x); }
+  insertps_(i) {
+    const c = this.c, from = i.b.m ? 0 : i.k >> 6, to = (i.k >> 4) & 3;
+    this.wide(i.a.x); this.pushX(i.b, 4); c.shuffle(Array.from({ length: 16 }, (_, j) => (j >> 2 === to ? 16 + from * 4 + (j & 3) : j)));
+    if (i.k & 15) c.v128(Uint8Array.from({ length: 16 }, (_, j) => (i.k & (1 << (j >> 2)) ? 0 : 255))).op('v128.and');
+    this.setWide(i.a.x);
+  }
+  dot_(i) {
+    const c = this.c, ps = i.t === 'ps', n = ps ? 'f32x4.' : 'f64x2.', size = ps ? 4 : 8, count = 16 / size, only = (bits) => c.v128(Uint8Array.from({ length: 16 }, (_, j) => (bits & (1 << Math.floor(j / size)) ? 255 : 0))).op('v128.and');
+    const plus = (swap) => { const v = this.temp(V128); c.tee(v).get(v).get(v).shuffle(Array.from({ length: 16 }, (_, j) => (Math.floor(j / size) ^ swap) * size + (j % size))).op(n + 'add'); };
+    this.wide(i.a.x); this.pushX(i.b); c.op(n + 'mul'); only((i.k >> 4) & (2 ** count - 1)); plus(1); if (ps) plus(2);
+    only(i.k & (2 ** count - 1)); this.setWide(i.a.x);
+  }
+  ptest_(i) {
+    if (!i.flags) return;
+    const c = this.c;
+    this.wide(i.a.x); const a = this.keep(V128); this.pushX(i.b); const b = this.keep(V128);
+    c.get(a).get(b).op('v128.and', 'v128.any_true', 'i32.eqz'); const z = this.keep(I32);
+    c.get(b).get(a).op('v128.andnot', 'v128.any_true', 'i32.eqz'); const cf = this.keep(I32);
+    c.i32(1); this.flagged({ kind: 'logic', s: 4, r: this.keep(I32), z, c: cf });
+  }
+  // Text search in one instruction. Rare, so the host works it out: see ask() in machine.mjs.
+  pcmpstr_(i) {
+    const c = this.c;
+    c.i32(0); this.wide(i.a.x); c.mem('v128.store', SPARE + 16); this.pushX(i.b); const b = this.keep(V128); c.i32(0).get(b).mem('v128.store', SPARE + 32);
+    if (i.counted) [RAX, RDX].forEach((r, k) => { c.i32(0).get(this.R[r]); if (i.s < 8) c.op('i64.extend32_s'); c.mem('i64.store', SPARE + 48 + k * 8); });
+    c.i64(i.k | (i.counted ? 256 : 0)).i32(3).call(IMPORTS.ask).i32(0).mem('i32.load', SPARE).op('i64.extend_i32_u').set(this.R[RCX]);
+    if (!i.flags) return;
+    const [r, z, cf, o] = [4, 8, 12, 16].map((at) => { c.i32(0).mem('i32.load', SPARE + at); return this.keep(I32); });
+    this.flagged({ kind: 'logic', s: 4, r, z, c: cf, o });
+  }
+  crc32_(i) {
+    const c = this.c;
+    c.i32(0); this.push(i.b, i.from); this.store(i.from === 8 ? 8 : 4, SPARE);
+    c.get(this.R[i.a.r]).i64(0xffffffffn).op('i64.and').i64(BigInt(i.from) << 32n).op('i64.or').i32(4).call(IMPORTS.ask);
+    c.i32(0).mem('i32.load', SPARE); this.setReg(i.a, 4);
+  }
+
   movmsk_(i) { this.wide(i.b.x); this.c.op(this.lanes(i) + 'bitmask'); this.setReg(i.a, 4); }
   shiftLanes(i, op) {
     const c = this.c, x = i.a.x, n = this.lanes(i);
-    if (i.k >= i.lane && op !== 'shr_s') { c.v128(new Uint8Array(16)); this.setWide(x); return; }
+    if (i.k >= i.lane && op !== 'shr_s') { c.v128(NOTHING); this.setWide(x); return; }
     this.wide(x); c.i32(Math.min(i.k, i.lane - 1)).op(n + op); this.setWide(x);
   }
   psrl_(i) { this.shiftLanes(i, 'shr_u'); }
@@ -900,7 +1120,7 @@ class Function_ {
   psllv_(i) { this.shiftBy(i, 'shl'); }
   bytes(i, by) {
     const x = i.a.x;
-    this.wide(x); this.c.v128(new Uint8Array(16)).shuffle(Array.from({ length: 16 }, (_, j) => (j + by >= 0 && j + by < 16 ? j + by : 16))); this.setWide(x);
+    this.wide(x); this.c.v128(NOTHING).shuffle(Array.from({ length: 16 }, (_, j) => (j + by >= 0 && j + by < 16 ? j + by : 16))); this.setWide(x);
   }
   psrldq_(i) { this.bytes(i, Math.min(i.k, 16)); }
   pslldq_(i) { this.bytes(i, -Math.min(i.k, 16)); }

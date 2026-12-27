@@ -1,14 +1,33 @@
 // A 64-bit Windows program's memory and processor, inside a WebAssembly memory. Functions are translated the first
 // time they are called, together with the functions they call, and then stay translated.
 import { Body, module } from './wasm.mjs';
+import { decode } from './decode.mjs';
 import { analyse, frame, UNKNOWN } from './flow.mjs';
 import { plan, translate, helpers, CACHE, FIRST, ODD, REGS, SPARE, XMMS, TYPES } from './translate.mjs';
 
 const RAX = 0, RCX = 1, RDX = 2, RSP = 4, GIVEN = [RCX, RDX, 8, 9];
-const HOST = 0x7ff000000000; // addresses from here up stand for functions of the host
+const HOST = 0x7ff000010000; // addresses from here up stand for functions of the host. Their low half is never 0: that means an empty place in the cache
 const CELLS = 0x3000, LOW = 0x10000; // table slots of functions that do not start at a 16th byte
 const GB4 = 4294967296;
 const MEMORY = { module: 'nova', name: 'memory', memory: { min: 1, max: 65536 } }, TABLE = { module: 'nova', name: 'table', table: { min: 1 } };
+
+// pcmpistri and pcmpestri: where in the second text something of the first is found. Gives ecx, then a number with the
+// sign flag, zero, carry and overflow.
+function search(v, k, counted) {
+  const wide = k & 1, n = wide ? 8 : 16, signed = k & 2, from = [SPARE + 16, SPARE + 32];
+  const char = (t, j) => (wide ? (signed ? v.getInt16(from[t] + j * 2, true) : v.getUint16(from[t] + j * 2, true)) : signed ? v.getInt8(from[t] + j) : v.getUint8(from[t] + j));
+  const size = (t) => { if (counted) { const c = v.getBigInt64(SPARE + 48 + t * 8, true), a = c < 0n ? -c : c; return a > n ? n : Number(a); } for (let j = 0; j < n; j++) if (!char(t, j)) return j; return n; };
+  const a = size(0), b = size(1), all = Array.from({ length: n }, (_, j) => j), how = (k >> 2) & 3;
+  let hit = all.map((j) => {
+    if (how === 0) return j < b && all.some((i) => i < a && char(0, i) === char(1, j));
+    if (how === 1) return j < b && all.some((i) => !(i & 1) && i + 1 < a && char(0, i) <= char(1, j) && char(1, j) <= char(0, i + 1));
+    if (how === 2) return j < a && j < b ? char(0, j) === char(1, j) : j >= a && j >= b;
+    return all.every((i) => i + j >= n || i >= a || (i + j < b && char(0, i) === char(1, i + j)));
+  });
+  if (k & 16) hit = hit.map((h, j) => (k & 32 && j >= b ? h : !h));
+  const at = k & 64 ? hit.lastIndexOf(true) : hit.indexOf(true);
+  return [at < 0 ? n : at, a < n ? 0x80000001 : 1, b < n ? 1 : 0, at < 0 ? 0 : 1, hit[0] ? 1 : 0];
+}
 
 export class Machine {
   // megabytes: how much memory to begin with. Never more than 4 GB: an address is its low 32 bits.
@@ -19,8 +38,11 @@ export class Machine {
     this.used = 1; this.together = together; // slot 0 stays empty: it means "not translated yet"
     this.slots = new Map(); // address -> table slot
     this.facts = new Map(); // address -> what a caller must know about that function
+    this.known = new Map(); // address -> how many instructions, for functions small enough to put inside their callers
     this.called = new Set(); this.cells = new Map(); this.hosts = [];
+    this.spans = new Map(); this.wary = []; this.images = []; // address -> [first, last] byte of its code; places whose code changes while the program runs
     this.image = this.map = null; this.top = 0x100000; // the first megabyte: the layer's own things, then a stack
+    this.stack = 0x0f0000;
     this.stats = { modules: 0, functions: 0, bytes: 0, instructions: 0, ms: 0 };
     this.refresh();
     this.nova = {
@@ -28,9 +50,11 @@ export class Machine {
       resolve: (address) => this.resolve(BigInt.asUintN(64, address)),
       stop: (pc, why) => {
         const at = '0x' + BigInt.asUintN(64, pc).toString(16);
+        if (why === 1 && this.changed(Number(BigInt.asUintN(64, pc)))) return; // it can be read by now: go on there
         throw new Error(why === 1 ? `an instruction this layer does not know yet, at ${at}: ${this.why(pc)}` : why === 2 ? `a switch went outside its table at ${at}` : `the program stopped itself at ${at}`);
       },
       divide: (by, signed) => this.divide(by, signed),
+      ask: (given, what) => this.ask(given, what),
     };
   }
   refresh() { this.view = new DataView(this.memory.buffer); this.bytes = new Uint8Array(this.memory.buffer); this.regs = new BigInt64Array(this.memory.buffer, REGS, 16); }
@@ -41,9 +65,29 @@ export class Machine {
   reserve(size) { const at = this.top; this.top += Math.ceil(size / 65536) * 65536; this.room(this.top); return at; }
   why(pc) { try { return plan(this.view, Number(pc), this.link(new Map(), new Map())).first.list[0].why ?? 'no translation'; } catch (e) { return e.message; } }
 
-  link(index, facts) {
+  // Programs that unpack themselves write code and then run it. Whoever makes code writable, or runs what could not be
+  // read before, is about to have or has had it changed: what was translated from there is forgotten.
+  isWary(a) { return this.wary.some(([from, to]) => a >= from && a < to); }
+  forget(from, to) {
+    for (const [a, [low, high]] of this.spans) {
+      if (high < from || low >= to) continue;
+      this.slots.delete(a); this.facts.delete(a); this.spans.delete(a);
+      const cell = this.cell(a), at = CACHE + (((a % GB4) >>> 4) & 1023) * 8;
+      if (cell) this.view.setUint32(cell, 0, true);
+      if (this.view.getUint32(at, true) === a % GB4) this.view.setUint32(at, 0, true);
+    }
+    for (const a of this.known.keys()) if (a >= from - 1024 && a < to) this.known.delete(a);
+  }
+  changed(pc) {
+    try { decode(this.view, pc); } catch { return false; }
+    this.forget(pc, pc + 1); return true;
+  }
+
+  link(index, facts, wary = false, entry = 0) {
+    const image = this.images.find((i) => entry >= i.low && entry < i.high) ?? this.image;
+    if (wary) return { image, map: this.map, isFunction: (a) => this.called.has(a), index: () => -1, cell: (a) => this.cell(a), about: () => UNKNOWN };
     return {
-      image: this.image, map: this.map,
+      image, map: this.map, known: this.known,
       isFunction: (a) => this.called.has(a),
       index: (a) => index.get(a) ?? -1,
       cell: (a) => this.cell(a),
@@ -71,15 +115,16 @@ export class Machine {
   }
 
   compile(entry) {
-    const t = performance.now(), index = new Map(), facts = new Map(), plans = [], todo = [entry], link = this.link(index, facts);
+    const wary = this.isWary(entry); // then one function at a time, and nothing taken for granted about the others
+    const t = performance.now(), index = new Map(), facts = new Map(), plans = [], todo = [entry], link = this.link(index, facts, wary, entry);
     this.called.add(entry);
     while (todo.length && plans.length < this.together) {
       const a = todo.shift();
-      if (index.has(a) || this.slots.has(a) || a >= HOST) continue;
+      if (index.has(a) || this.slots.has(a) || a >= HOST || (a !== entry && this.isWary(a))) continue;
       index.set(a, FIRST + plans.length);
       const f = plan(this.view, a, link);
       plans.push(f);
-      for (const c of f.targets) { this.called.add(c); todo.push(c); }
+      for (const c of f.targets) { this.called.add(c); if (!wary) todo.push(c); }
     }
     // What each function reads and changes depends on the functions it calls, and those may call it in turn. Begin with
     // "nothing" and let it grow until it fits everywhere: first what is changed, then, knowing that, what is read.
@@ -102,13 +147,14 @@ export class Machine {
     const slots = plans.map(() => this.slot());
     const code = module({
       types: TYPES,
-      imports: [{ module: 'nova', name: 'resolve', func: 1 }, { module: 'nova', name: 'stop', func: 2 }, { module: 'nova', name: 'divide', func: 3 }, MEMORY, TABLE],
+      imports: [{ module: 'nova', name: 'resolve', func: 1 }, { module: 'nova', name: 'stop', func: 2 }, { module: 'nova', name: 'divide', func: 3 }, { module: 'nova', name: 'ask', func: 2 }, MEMORY, TABLE],
       functions, elements: plans.map((f, n) => [slots[n], index.get(f.address)]),
     });
     this.last = code;
     new WebAssembly.Instance(new WebAssembly.Module(code), { nova: this.nova });
     plans.forEach((f, n) => {
       this.slots.set(f.address, slots[n]); this.facts.set(f.address, facts.get(f.address));
+      this.spans.set(f.address, f.blocks.reduce(([low, high], b) => [Math.min(low, b.pc), Math.max(high, b.list.at(-1).next)], [Infinity, 0]));
       const cell = this.cell(f.address);
       if (cell) this.view.setUint32(cell, slots[n], true);
       this.stats.instructions += f.blocks.reduce((sum, b) => sum + b.list.length, 0);
@@ -122,6 +168,20 @@ export class Machine {
     const n = ((signed ? v.getBigInt64(SPARE + 8, true) : v.getBigUint64(SPARE + 8, true)) << 64n) | low, q = n / d;
     if (q !== (signed ? BigInt.asIntN(64, q) : BigInt.asUintN(64, q))) throw new Error('division result too large');
     v.setBigInt64(SPARE, BigInt.asIntN(64, q), true); v.setBigInt64(SPARE + 8, BigInt.asIntN(64, n % d), true);
+  }
+
+  // cpuid, rdtsc and xgetbv. It describes a plain processor: a program that has a faster way for a newer one picks the plain way.
+  ask(given, what) {
+    const v = this.view, put = (...n) => n.forEach((x, k) => v.setUint32(SPARE + k * 4, x, true));
+    if (what === 1) { const t = BigInt(Math.round(performance.now() * 1e6)) * 3n; put(Number(t & 0xffffffffn), 0, 0, Number((t >> 32n) & 0xffffffffn)); return; } // as if 3 GHz
+    if (what === 2) { put(3, 0, 0, 0); return; }
+    if (what === 3) { put(...search(v, Number(given & 0xffn), !!(given & 256n))); return; }
+    if (what === 4) { let crc = Number(given & 0xffffffffn); for (let k = 0; k < Number(given >> 32n); k++) { crc ^= v.getUint8(SPARE + k); for (let j = 0; j < 8; j++) crc = (crc >>> 1) ^ (crc & 1 ? 0x82f63b78 : 0); } put(crc >>> 0); return; }
+    const word = (s) => [...s].reduce((n, c, k) => n | (c.charCodeAt(0) << (k * 8)), 0), leaf = Number(given & 0xffffffffn);
+    if (leaf === 0) put(1, word('Nova'), word('ayer'), word('64-l'));
+    else if (leaf === 1) put(0x600f10, 0x10800, (1 << 23) | (1 << 20) | (1 << 19) | (1 << 13) | (1 << 9) | 1, (1 << 0) | (1 << 4) | (1 << 8) | (1 << 15) | (1 << 24) | (1 << 25) | (1 << 26)); // popcnt, SSE4.2 and 4.1, cmpxchg16b, SSSE3, SSE3 | sse, sse2, cmov
+    else if (leaf === 0x80000000) put(0x80000000, 0, 0, 0);
+    else put(0, 0, 0, 0);
   }
 
   // A function of the host that the program can call: gets (machine, rcx, rdx, r8, r9) and returns rax.
@@ -138,12 +198,16 @@ export class Machine {
     this.slots.set(a, s);
   }
 
-  // Loads a Windows program file at the address it asks for, and returns its exported functions by name.
-  load(file) {
+  // Loads a Windows program file and returns its exported functions by name. One that may be moved goes to the next free
+  // place, any other to the address it asks for. find(file name, function name or number) -> address: what it imports.
+  load(file, find) {
     const v = new DataView(file.buffer, file.byteOffset, file.byteLength), pe = v.getUint32(0x3c, true);
     if (v.getUint32(pe, true) !== 0x4550 || v.getUint16(pe + 4, true) !== 0x8664) throw new Error('not a 64-bit Windows program');
-    const head = pe + 24, base = Number(v.getBigUint64(head + 24, true)), at = base % GB4, size = v.getUint32(head + 56, true);
-    if (at < this.top) throw new Error('the program wants to be where the layer keeps its own things');
+    const head = pe + 24, asked = Number(v.getBigUint64(head + 24, true)), size = v.getUint32(head + 56, true);
+    const about = (n) => ({ at: v.getUint32(head + 112 + n * 8, true), size: v.getUint32(head + 116 + n * 8, true) });
+    const moves = about(5).size > 0 && (v.getUint16(head + 70, true) & 0x40 || asked % GB4 < this.top), // Windows, too, moves an older one when its place is taken
+      base = moves ? this.reserve(size) : asked, at = base % GB4;
+    if (!moves && at < this.top) throw new Error('the program wants to be where the layer keeps its own things');
     this.room(at + size);
     this.bytes.set(file.subarray(0, v.getUint32(head + 60, true)), at);
     const sections = head + v.getUint16(pe + 20, true);
@@ -151,22 +215,47 @@ export class Machine {
     for (let n = 0; n < v.getUint16(pe + 6, true); n++) {
       const s = sections + n * 40, to = v.getUint32(s + 12, true), from = v.getUint32(s + 20, true), used = v.getUint32(s + 8, true);
       this.bytes.set(file.subarray(from, from + Math.min(v.getUint32(s + 16, true), used)), at + to);
-      if (v.getUint32(s + 36, true) & 0x20000000) { low = Math.min(low, to); high = Math.max(high, to + used); }
+      if (v.getUint32(s + 36, true) & 0x20000000) {
+        if (high) this.wary.push([base + to, base + to + used]); // a second place with code: that is where programs that unpack themselves do it
+        low = Math.min(low, to); high = Math.max(high, to + used);
+      }
     }
+    if (high > low) this.images.push({ base, low: base + low, high: base + high });
     if (!this.image && high > low) {
       const count = Math.ceil((high - low) / 16);
       this.image = { base, low: base + low, high: base + high };
       this.map = { start: base + low, low: (at + low) | 0, count, at: this.reserve(count * 4) };
     }
-    const names = {}, table = v.getUint32(head + 112, true), m = this.view;
-    if (table) {
-      const e = at + table, text = (p) => { let s = ''; for (let c; (c = this.bytes[p++]);) s += String.fromCharCode(c); return s; };
-      for (let n = 0; n < m.getUint32(e + 24, true); n++) {
-        const ordinal = m.getUint16(at + m.getUint32(e + 36, true) + n * 2, true);
-        names[text(at + m.getUint32(at + m.getUint32(e + 32, true) + n * 4, true))] = base + m.getUint32(at + m.getUint32(e + 28, true) + ordinal * 4, true);
+    const names = {}, table = v.getUint32(head + 112, true); let m = this.view;
+    const text = (p) => { let s = ''; for (let c; (c = this.bytes[p++]);) s += String.fromCharCode(c); return s; };
+    if (moves) for (let p = at + about(5).at, end = p + about(5).size; p < end;) { // addresses inside the program, to be moved along
+      const page = at + m.getUint32(p, true), next = p + m.getUint32(p + 4, true);
+      for (p += 8; p < next; p += 2) {
+        const e = m.getUint16(p, true);
+        if (e >> 12 === 10) { const w = page + (e & 4095); m.setBigUint64(w, BigInt.asUintN(64, m.getBigUint64(w, true) + BigInt(base) - BigInt(asked)), true); } else if (e >> 12) throw new Error('an address of a kind this layer cannot move: ' + (e >> 12));
       }
     }
-    return { base, size, names };
+    if (find && about(1).at) for (let d = at + about(1).at; m.getUint32(d + 12, true); d += 20) {
+      const dll = text(at + m.getUint32(d + 12, true)), to = at + m.getUint32(d + 16, true), from = at + (m.getUint32(d, true) || m.getUint32(d + 16, true));
+      for (let k = 0, w; (w = m.getBigUint64(from + k, true)); k += 8) {
+        const a = find(dll, w >> 63n ? '#' + (w & 0xffffn) : text(at + Number(w & 0x7fffffffn) + 2));
+        m = this.view; m.setBigInt64(to + k, BigInt(a), true); // finding it may have loaded another DLL, and memory that grew is a new view
+      }
+    }
+    if (table) { // what it offers to others: an address, or as text the place where another file has it
+      const e = at + table, all = m.getUint32(e + 28, true), first = m.getUint32(e + 16, true), end = table + v.getUint32(head + 116, true);
+      const offer = (n) => { const to = m.getUint32(at + all + n * 4, true); return to >= table && to < end ? text(at + to) : base + to; };
+      for (let n = 0; n < m.getUint32(e + 20, true); n++) if (m.getUint32(at + all + n * 4, true)) names['#' + (first + n)] = offer(n);
+      for (let n = 0; n < m.getUint32(e + 24, true); n++) {
+        const ordinal = m.getUint16(at + m.getUint32(e + 36, true) + n * 2, true);
+        names[text(at + m.getUint32(at + m.getUint32(e + 32, true) + n * 4, true))] = offer(ordinal);
+      }
+    }
+    const tls = about(9).at && at + about(9).at, place = (n) => Number(m.getBigUint64(tls + n, true));
+    return {
+      base, size, names, entry: base + v.getUint32(head + 16, true), stack: Number(v.getBigUint64(head + 72, true)),
+      tls: tls ? { from: place(0), to: place(8), index: place(16), calls: place(24), zeroes: m.getUint32(tls + 32, true) } : null,
+    };
   }
 
   // Calls a function of the program the way Windows does. Whole numbers only; more than four go on the stack.
@@ -174,7 +263,7 @@ export class Machine {
     this.exit ??= this.host(() => {});
     // The stack grows down inside the first megabyte. A host function that calls back into the program goes on below it.
     const outer = this.running, kept = outer ? this.bytes.slice(REGS, XMMS + 256) : null;
-    let sp = (outer ? Number(this.regs[RSP]) : 0x0f0000) - 32 - Math.max(0, values.length - 4) * 8; sp -= sp % 16;
+    let sp = (outer ? Number(this.regs[RSP]) : this.stack) - 32 - Math.max(0, values.length - 4) * 8; sp -= sp % 16;
     values.forEach((x, n) => { const w = BigInt.asIntN(64, BigInt(x)); if (n < 4) this.regs[GIVEN[n]] = w; else this.view.setBigInt64(sp + n * 8, w, true); });
     sp -= 8; this.view.setBigInt64(sp, BigInt(this.exit), true);
     this.regs[RSP] = BigInt(sp);

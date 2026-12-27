@@ -1,0 +1,180 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#0a0c10">
+<title>Nova: Windows programs in a tab</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath fill='%238ab0ff' d='M3 13V3h2.6l4.9 6.2V3H13v10h-2.6L5.5 6.8V13z'/%3E%3C/svg%3E">
+<style>
+@font-face { font-family: Archivo; src: url(/fonts/archivo.woff2) format("woff2"); font-weight: 100 900; font-stretch: 62% 125%; font-display: swap; }
+@font-face { font-family: "IBM Plex Sans"; src: url(/fonts/plex.woff2) format("woff2"); font-weight: 100 700; font-display: swap; }
+:root { --bg: #0a0c10; --surface: #12151c; --surface-3: #232833; --edge: #687894; --text: #f2f5fa; --text-2: #a8b3c4; --accent: #8ab0ff; --accent-hi: #a8c4ff; --danger: #fb7185; }
+* { box-sizing: border-box; margin: 0; }
+[hidden] { display: none !important; }
+html, body { height: 100%; }
+body { background: var(--bg); color: var(--text); font: 1.0625rem/1.5 "IBM Plex Sans", "Segoe UI", system-ui, sans-serif; font-kerning: normal; -webkit-font-smoothing: antialiased; }
+main { min-height: 100%; display: grid; align-content: center; padding: clamp(1.5rem, 7vw, 7rem); }
+main > * { max-width: 34rem; }
+h1 { font: 700 clamp(1.875rem, 1.2rem + 2.6vw, 3.25rem)/1.06 Archivo, "Segoe UI", system-ui, sans-serif; font-stretch: 118%; letter-spacing: -.028em; text-wrap: balance; max-width: 40rem; }
+h1:focus, h2:focus { outline: none; }
+main p { color: var(--text-2); margin-top: 1rem; text-wrap: pretty; }
+main p.wrong { color: var(--danger); }
+.row { display: flex; flex-wrap: wrap; gap: .75rem; margin-top: 2rem; }
+button { min-height: 3rem; padding: .7rem 1.35rem; border: 1px solid transparent; border-radius: .5rem; font: 600 1.0625rem/1.4 "IBM Plex Sans", "Segoe UI", system-ui, sans-serif; cursor: pointer; touch-action: manipulation; -webkit-tap-highlight-color: rgb(138 176 255 / .25); }
+.first { background: var(--accent); color: #0a0c10; }
+.first:hover { background: var(--accent-hi); }
+.other { background: transparent; border-color: var(--edge); color: var(--text); }
+.other:hover { background: var(--surface-3); }
+button:focus-visible, summary:focus-visible, canvas:focus-visible, pre:focus-visible { outline: 3px solid var(--text); outline-offset: 3px; }
+
+/* While a program runs: its name and the buttons in one bar, and the rest of the tab is its window. */
+#run { position: fixed; inset: 0; display: grid; grid-template: auto minmax(0, 1fr) auto / minmax(0, 1fr); background: var(--bg); }
+header { display: flex; align-items: center; gap: .75rem; padding: .5rem .5rem .5rem 1rem; }
+h2 { flex: 1; min-width: 0; font: 600 1rem/1.4 "IBM Plex Sans", "Segoe UI", system-ui, sans-serif; font-variant-numeric: tabular-nums; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+header button { flex: none; min-height: 2.75rem; padding: .5rem 1rem; font-size: 1rem; }
+#stage { position: relative; min-height: 0; background: #000; user-select: none; -webkit-user-select: none; }
+canvas { display: block; width: 100%; height: 100%; object-fit: contain; touch-action: none; }
+canvas:focus-visible { outline-offset: -3px; }
+#hint { position: absolute; left: 50%; bottom: 1.5rem; translate: -50%; width: max-content; max-width: calc(100% - 2rem); padding: .5rem 1rem; border-radius: .5rem; background: rgb(10 12 16 / .88); pointer-events: none; }
+details { margin-top: 1.5rem; color: var(--text-2); }
+#run details { margin: 0; padding: .5rem 1rem; }
+summary { cursor: pointer; padding: .4rem 0; width: max-content; }
+pre { margin-top: .5rem; max-height: 14rem; overflow: auto; padding: .75rem 1rem; border-radius: .5rem; background: var(--surface); color: var(--text); font: .875rem/1.5 ui-monospace, "Cascadia Mono", Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
+</style>
+</head>
+<body>
+<main id="start">
+  <h1 id="title" tabindex="-1">Windows programs, inside this tab</h1>
+  <p id="say">Nova turns a program’s 64-bit Windows code into code your browser runs itself. The program runs in this tab. It isn’t streamed, and nothing gets installed.</p>
+  <p id="more">Small programs work. Big games need parts of Windows that aren’t built yet.</p>
+  <p id="wrong" class="wrong" role="alert" hidden></p>
+  <div class="row"><button id="hills" class="first" type="button">Start Nova Hills</button><button id="open" class="other" type="button">Open a program…</button></div>
+  <input id="file" type="file" multiple hidden aria-label="The program and any files it needs">
+  <details id="report" hidden><summary>Details</summary><pre id="detail" tabindex="0" translate="no"></pre></details>
+  <noscript><p>Turn on JavaScript to use this page.</p></noscript>
+</main>
+
+<section id="run" aria-labelledby="name" hidden>
+  <header><h2 id="name" tabindex="-1"></h2><button id="full" class="other" type="button">Full screen</button><button id="stop" class="other" type="button">Stop</button></header>
+  <div id="stage"><canvas id="screen" width="960" height="540" tabindex="0" aria-label="The program’s window"></canvas><p id="hint" role="status">Starting…</p></div>
+  <details id="log" hidden><summary>What the program printed</summary><pre id="printed" tabindex="0" translate="no"></pre></details>
+</section>
+
+<script type="module">
+import { WRITTEN, SHOWN, FIRST, EACH, PLACES } from './ring.mjs';
+const $ = (id) => document.getElementById(id), canvas = $('screen'), pen = canvas.getContext('2d', { alpha: false });
+let worker, ring, hold = false, drag = false, dragged = false, next = null, arrived = 0, text = '', first = false, opened = false;
+
+function back(title, say, wrong, detail) {
+  worker?.terminate(); worker = null; next = null;
+  if (document.pointerLockElement) document.exitPointerLock();
+  if (document.fullscreenElement) document.exitFullscreen();
+  $('run').hidden = true; $('start').hidden = false;
+  $('title').textContent = title; $('say').textContent = say; $('more').hidden = true;
+  $('wrong').hidden = !wrong; $('wrong').textContent = wrong ?? '';
+  $('report').hidden = !detail; $('detail').textContent = detail ?? '';
+  $('title').focus();
+}
+
+function start(file, name, files = []) {
+  const shared = new SharedArrayBuffer((FIRST + EACH * PLACES) * 4);
+  ring = new Int32Array(shared); hold = dragged = first = opened = false; drag = matchMedia('(pointer: coarse)').matches; text = ''; arrived = 0;
+  $('start').hidden = true; $('run').hidden = false; $('log').hidden = true; $('printed').textContent = '';
+  $('name').textContent = name; $('hint').textContent = 'Starting…'; $('hint').hidden = false;
+  pen.fillRect(0, 0, canvas.width, canvas.height);
+  canvas.focus();
+  worker = new Worker('./worker.mjs', { type: 'module' });
+  worker.onerror = (e) => back('The program couldn’t start', 'Reload the page and try again.', e.message);
+  worker.onmessage = ({ data: m }) => {
+    if (m.frame) { next = m; arrived++; if (!first) { first = true; hint(); } }
+    else if (m.open) { opened = true; $('name').textContent = m.open.title; canvas.width = m.open.width; canvas.height = m.open.height; }
+    else if (m.title !== undefined) $('name').textContent = m.title;
+    else if (m.hold !== undefined) { hold = m.hold; hint(); }
+    else if (m.print !== undefined) { text = (text + m.print).slice(-200000); $('printed').textContent = text; $('log').hidden = false; }
+    else if (m.ended !== undefined) back('The program has ended', opened ? 'Start it again, or open another one.' : `It ran to the end${m.ended ? ` with code ${m.ended}` : ''}.`, '', text);
+    else if (m.stopped) {
+      const missing = /does not have yet: (\S+)/.exec(m.stopped);
+      const [say, wrong] = missing ? ['It needs a part of Windows that isn’t built yet.', `Missing: ${missing[1]}`] : /not a 64-bit/.test(m.stopped) ? ['That file isn’t a 64-bit Windows program, or it’s damaged. Choose another one.', '']
+        : /thread/.test(m.stopped) ? ['It does several things at the same time (threads), and this page can’t do that yet.', ''] : ['It did something this page can’t handle yet.', ''];
+      back('The program stopped', say, wrong, [text, m.where].filter(Boolean).join('\n'));
+    }
+  };
+  worker.postMessage({ file, files, name, args: '', shared });
+}
+function hint() {
+  const ask = hold && first && !dragged && document.pointerLockElement !== canvas;
+  $('hint').hidden = first && !ask; if (ask) $('hint').textContent = drag ? 'Drag to look around.' : 'Click to use the mouse. Press Esc to let it go.';
+}
+requestAnimationFrame(function show() {
+  requestAnimationFrame(show);
+  if (!next) return;
+  if (canvas.width !== next.width || canvas.height !== next.height) { canvas.width = next.width; canvas.height = next.height; }
+  pen.putImageData(new ImageData(new Uint8ClampedArray(next.frame), next.width, next.height), 0, 0); next = null;
+  Atomics.store(ring, SHOWN, arrived); Atomics.notify(ring, SHOWN);
+});
+
+/* What the player does, into the shared memory. The order of the kinds is the one in worker.mjs. */
+const KEY = 0, MOVE = 1, BUTTON = 2, WHEEL = 3, FOCUS = 4;
+function tell(kind, ...values) {
+  if (!worker) return;
+  const at = Atomics.load(ring, WRITTEN), p = FIRST + ((at >>> 0) % PLACES) * EACH;
+  if (((at - Atomics.load(ring, 1)) | 0) >= PLACES) return; // the program has stopped listening
+  ring[p] = kind; values.forEach((v, k) => { ring[p + 1 + k] = v; });
+  Atomics.store(ring, WRITTEN, (at + 1) | 0); Atomics.notify(ring, WRITTEN);
+}
+const SCAN = {}, from = (n, names) => names.split(' ').forEach((k, i) => { SCAN[k] = n + i; }), letters = (n, s) => from(n, [...s].map((c) => 'Key' + c).join(' '));
+from(1, 'Escape Digit1 Digit2 Digit3 Digit4 Digit5 Digit6 Digit7 Digit8 Digit9 Digit0 Minus Equal Backspace Tab'); letters(0x10, 'QWERTYUIOP');
+from(0x1a, 'BracketLeft BracketRight Enter ControlLeft'); letters(0x1e, 'ASDFGHJKL'); from(0x27, 'Semicolon Quote Backquote ShiftLeft Backslash'); letters(0x2c, 'ZXCVBNM');
+from(0x33, 'Comma Period Slash ShiftRight NumpadMultiply AltLeft Space CapsLock F1 F2 F3 F4 F5 F6 F7 F8 F9 F10 NumLock ScrollLock');
+Object.assign(SCAN, { ControlRight: 0x11d, AltRight: 0x138, Home: 0x147, ArrowUp: 0x148, PageUp: 0x149, ArrowLeft: 0x14b, ArrowRight: 0x14d, End: 0x14f, ArrowDown: 0x150, PageDown: 0x151, Insert: 0x152, Delete: 0x153 });
+function key(e) {
+  const scan = SCAN[e.code]; if (!scan || e.code === 'Tab' || /^(F5|F11|F12)$/.test(e.code) || e.metaKey) return; // Tab still leaves the program, so nobody gets stuck in it
+  e.preventDefault();
+  tell(KEY, e.keyCode, scan, e.type === 'keydown' ? 1 : 0, e.key.length === 1 ? e.key.charCodeAt(0) : { Enter: 13, Escape: 27, Backspace: 8 }[e.key] ?? 0); // keyCode has the numbers Windows uses
+}
+canvas.addEventListener('keydown', key); canvas.addEventListener('keyup', key);
+function spot(e) { // where the pointer is on the program's own picture, which may have bars beside it
+  const r = canvas.getBoundingClientRect(), s = Math.min(r.width / canvas.width, r.height / canvas.height);
+  return [(e.clientX - r.x - (r.width - canvas.width * s) / 2) / s, (e.clientY - r.y - (r.height - canvas.height * s) / 2) / s].map((v, k) => Math.max(0, Math.min(k ? canvas.height - 1 : canvas.width - 1, Math.round(v))));
+}
+/* A program that wants the mouse to itself gets it after a click. Where the browser won't do that, or with a finger, dragging does it. */
+let last = [0, 0];
+canvas.addEventListener('pointermove', (e) => {
+  const held = document.pointerLockElement === canvas, looks = held || !hold || (e.buttons && (drag || e.pointerType !== 'mouse')), by = held ? [e.movementX, e.movementY] : [e.clientX - last[0], e.clientY - last[1]];
+  last = [e.clientX, e.clientY];
+  if (hold && looks && !held && !dragged) { dragged = true; hint(); }
+  tell(MOVE, ...(held ? [canvas.width >> 1, canvas.height >> 1] : spot(e)), ...(looks ? by.map(Math.round) : [0, 0]));
+});
+async function capture() { try { await canvas.requestPointerLock(); } catch { drag = true; hint(); } }
+const button = (e) => {
+  if (e.type === 'pointerdown') {
+    canvas.focus(); last = [e.clientX, e.clientY]; canvas.setPointerCapture(e.pointerId);
+    if (e.pointerType !== 'mouse') { drag = true; hint(); }
+    if (hold && !drag && document.pointerLockElement !== canvas) { capture(); return; }
+  }
+  tell(BUTTON, e.button, e.type === 'pointerdown' ? 1 : 0, ...spot(e));
+};
+canvas.addEventListener('pointerdown', button); canvas.addEventListener('pointerup', button);
+canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+canvas.addEventListener('wheel', (e) => { e.preventDefault(); tell(WHEEL, -Math.sign(e.deltaY) * 120, ...spot(e)); }, { passive: false });
+canvas.addEventListener('focus', () => tell(FOCUS, 1)); canvas.addEventListener('blur', () => tell(FOCUS, 0));
+document.addEventListener('pointerlockchange', hint);
+
+$('hills').onclick = async () => {
+  $('wrong').hidden = true;
+  try { const r = await fetch('/programs/hills.exe'); if (!r.ok) throw new Error(); start(await r.blob(), 'Nova Hills'); } catch { $('wrong').textContent = 'Nova Hills didn’t load. Check your connection and try again.'; $('wrong').hidden = false; }
+};
+$('open').onclick = () => $('file').click();
+$('file').onchange = () => {
+  const files = [...$('file').files], exe = files.find((f) => /\.exe$/i.test(f.name)); $('file').value = '';
+  if (exe) start(exe, exe.name, files); else if (files.length) { $('wrong').textContent = 'Choose a file that ends in .exe. You can add the files it needs at the same time.'; $('wrong').hidden = false; }
+};
+$('stop').onclick = () => back('The program has ended', 'Start it again, or open another one.', '', text);
+$('full').hidden = !document.fullscreenEnabled;
+$('full').onclick = async () => { try { await $('stage').requestFullscreen(); } catch { $('full').hidden = true; } canvas.focus(); };
+if (!globalThis.crossOriginIsolated) { $('say').textContent = 'This page needs a newer browser, or an address that starts with https.'; $('more').hidden = true; $('hills').disabled = $('open').disabled = true; $('hills').hidden = $('open').hidden = true; }
+</script>
+</body>
+</html>

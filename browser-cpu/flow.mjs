@@ -10,16 +10,16 @@ export const GIVEN = 0x306; // rcx, rdx, r8, r9: a called function gets these di
 export const SCRATCH = 0x003f0f07; // what a Windows function may change without putting it back: rax rcx rdx r8-r11 xmm0-5
 // What is known about a function nobody has looked at, or that is reached through a pointer.
 export const UNKNOWN = { reads: EVERY, writes: SCRATCH, open: true };
-const X = (n) => (1 << (n + 16)) >>> 0, RSP = 1 << 4, RAX = 1, RCX = 2, RDX = 4, RSI = 64, RDI = 128;
+const X = (n) => (1 << (n + 16)) >>> 0, RSP = 1 << 4, RAX = 1, RCX = 2, RDX = 4, RBX = 8, RSI = 64, RDI = 128;
 
 const same = (i) => i.b && ((i.a.r !== undefined && i.a.r === i.b.r) || (i.a.x !== undefined && !i.a.m && i.a.x === i.b.x && !i.b.m));
 const address = (o) => (o.b >= 0 ? 1 << o.b : 0) | (o.x >= 0 ? 1 << o.x : 0);
 const whole = (o) => (o.m ? 0 : o.r !== undefined ? 1 << o.r : o.h !== undefined ? 1 << o.h : o.x !== undefined ? X(o.x) : 0);
 
-const READS_BOTH = new Set(['add', 'or', 'adc', 'sbb', 'and', 'sub', 'xor', 'rol', 'ror', 'rcl', 'rcr', 'shl', 'shr', 'sar', 'inc', 'dec', 'neg', 'not', 'bts', 'btr', 'btc', 'shld', 'shrd', 'xadd', 'cmpxchg', 'bswap', 'xchg', 'cmov', 'bsf', 'bsr']);
-const READS_ONLY = new Set(['cmp', 'test', 'bt', 'push', 'fcmp', 'callr', 'jmpr']); // a switch reads nothing: its number was noted earlier
-const VECTOR_WRITE = new Set(['pshufd', 'cvtps2dq', 'cvtdq2ps', 'cvtdq2pd', 'movd', 'movq', 'movmsk', 'cvt2si']);
-const FLAGS = { add: ALL, or: ALL, adc: ALL, sbb: ALL, and: ALL, sub: ALL, xor: ALL, cmp: ALL, test: ALL, neg: ALL, inc: ALL & ~C, dec: ALL & ~C, shl: ALL, shr: ALL, sar: ALL, shld: ALL, shrd: ALL, rol: C | O, ror: C | O, imul: ALL, imul1: ALL, mul: ALL, div: ALL, idiv: ALL, bt: ALL & ~Z, bts: ALL & ~Z, btr: ALL & ~Z, btc: ALL & ~Z, xadd: ALL, cmpxchg: ALL, bsf: ALL, bsr: ALL, popcnt: ALL, fcmp: ALL };
+const READS_BOTH = new Set(['add', 'or', 'adc', 'sbb', 'and', 'sub', 'xor', 'rol', 'ror', 'rcl', 'rcr', 'shl', 'shr', 'sar', 'inc', 'dec', 'neg', 'not', 'bts', 'btr', 'btc', 'shld', 'shrd', 'xadd', 'cmpxchg', 'bswap', 'xchg', 'cmov', 'bsf', 'bsr', 'crc32']);
+const READS_ONLY = new Set(['cmp', 'test', 'bt', 'push', 'fcmp', 'callr', 'jmpr', 'ptest', 'pcmpstr']); // a switch reads nothing: its number was noted earlier
+const VECTOR_WRITE = new Set(['pshufd', 'cvtps2dq', 'cvtdq2ps', 'cvtdq2pd', 'movd', 'movq', 'movmsk', 'cvt2si', 'movddup', 'cvtpd2dq', 'pshufw', 'pextrw', 'pabs', 'pmovx']);
+const FLAGS = { add: ALL, or: ALL, adc: ALL, sbb: ALL, and: ALL, sub: ALL, xor: ALL, cmp: ALL, test: ALL, neg: ALL, inc: ALL & ~C, dec: ALL & ~C, shl: ALL, shr: ALL, sar: ALL, shld: ALL, shrd: ALL, rol: C | O, ror: C | O, imul: ALL, imul1: ALL, mul: ALL, div: ALL, idiv: ALL, bt: ALL & ~Z, bts: ALL & ~Z, btr: ALL & ~Z, btc: ALL & ~Z, xadd: ALL, cmpxchg: ALL, cmpxchg16: Z, bsf: ALL, bsr: ALL, popcnt: ALL, fcmp: ALL, ptest: ALL, pcmpstr: ALL };
 
 // A shift by nothing leaves the flags alone, and with the count in cl nobody knows beforehand.
 const SHIFTS = new Set(['rol', 'ror', 'rcl', 'rcr', 'shl', 'shr', 'sar', 'shld', 'shrd']);
@@ -28,7 +28,7 @@ const maybe = (i) => { const n = i.op === 'shld' || i.op === 'shrd' ? i.k : i.b.
 // r: registers read, w: registers replaced completely, d: registers changed at all, fr and fw: flags read and changed.
 export function effects(i) {
   let r = 0, w = 0, d = 0, fr = 0;
-  const fw = SHIFTS.has(i.op) && maybe(i) ? 0 : FLAGS[i.op] ?? 0;
+  const fw = i.op === 'popf' ? ALL : i.op === 'scan' ? (i.rep ? 0 : ALL) : SHIFTS.has(i.op) && maybe(i) ? 0 : FLAGS[i.op] ?? 0;
   for (const o of [i.a, i.b, i.c]) if (o?.m) r |= address(o);
   if (i.b && !i.b.m) r |= whole(i.b);
   if (i.c && !i.c.m) r |= whole(i.c);
@@ -50,21 +50,31 @@ export function effects(i) {
     case 'jcc': case 'cmov': case 'set': fr = flagsOf(i.cc); break;
     case 'adc': case 'sbb': case 'rcl': case 'rcr': fr = C; break;
     case 'shld': case 'shrd': if (i.k === undefined) r |= RCX; break;
+    case 'pushf': fr = ALL; r = d = w = RSP; break;
+    case 'popf': r = d = w = RSP; break;
     case 'push': r |= RSP; d |= RSP; w |= RSP; break;
     case 'pop': case 'ret': r |= RSP; d |= RSP; w |= RSP; break;
     case 'leave': r |= 32; d |= RSP | 32; w |= RSP | 32; break;
     case 'xchg': case 'xadd': d |= whole(i.b); w |= whole(i.b); break;
     case 'cmpxchg': r |= RAX; d |= RAX; w |= RAX; break;
+    case 'cmpxchg16': r |= RAX | RDX | RBX | RCX; d |= RAX | RDX; w |= RAX | RDX; break;
+    case 'ask': r |= RAX | RCX; d = w = RAX | RDX | (i.what ? 0 : RBX | RCX); break;
+    case 'blendv': r |= X(0); break;
+    case 'pcmpstr': if (i.counted) r |= RAX | RDX; d = w = RCX; break;
     case 'cdq': r |= RAX; if (i.s < 4) r |= RDX; d |= RDX; w |= RDX; break;
     case 'mul': case 'imul1': r |= RAX | whole(i.a); if (i.s < 4) r |= RDX; d = w = RAX | (i.s > 1 ? RDX : 0); break;
     case 'div': case 'idiv': r |= RAX | RDX | whole(i.a); d = w = RAX | (i.s > 1 ? RDX : 0); break;
+    case 'movs': r |= RSI | RDI; d |= RSI | RDI; w |= RSI | RDI; break;
+    case 'lods': r |= RSI | (i.s < 4 ? RAX : 0); d = w = RSI | RAX; break;
+    case 'scan': d = w = RDI | (i.two ? RSI : 0) | (i.rep ? RCX : 0); r |= d | (i.two ? 0 : RAX); break;
+    case 'stos': r |= RAX | RDI; d |= RDI; w |= RDI; break;
     case 'repmovs': r |= RSI | RDI | RCX; d |= RSI | RDI | RCX; w |= RSI | RDI | RCX; break;
     case 'repstos': r |= RAX | RDI | RCX; d |= RDI | RCX; w |= RDI | RCX; break;
   }
   return { r: r >>> 0, w: w >>> 0, d: d >>> 0, fr, fw };
 }
 // Packed operations whose result also depends on what the destination held.
-const FOLLOWS = new Set(['fadd', 'fsub', 'fmul', 'fdiv', 'fmin', 'fmax', 'fcmpv']);
+const FOLLOWS = new Set(['fadd', 'fsub', 'fmul', 'fdiv', 'fmin', 'fmax', 'fcmpv', 'fhadd']);
 
 const ENDS = new Set(['jmp', 'jcc', 'ret', 'jmpr', 'switch', 'trap', 'missing']);
 
@@ -99,7 +109,8 @@ function cases(view, trail, jump, image) {
 }
 
 // The blocks of the function that starts at `entry`. `isFunction(address)`: a jump there leaves this function.
-export function discover(view, entry, isFunction = () => false, image = null, limit = 20000) {
+// `inside(address)`: the blocks of a small function to put in place of a call to it, or null.
+export function discover(view, entry, isFunction = () => false, image = null, limit = 20000, inside = null) {
   const at = new Map(), leaders = new Set([entry]), todo = [[entry, []]], calls = new Set();
   while (todo.length) {
     let [pc, trail] = todo.pop();
@@ -136,8 +147,39 @@ export function discover(view, entry, isFunction = () => false, image = null, li
       if (byPc.has(pc)) { b.succ = [byPc.get(pc)]; break; }
     }
   }
+  if (inside) for (const b of blocks) { // also goes over the blocks added on the way
+    let g = null;
+    const k = b.list.findIndex((i) => i.op === 'call' && (b.deep ?? 0) < 3 && (g = inside(i.to)));
+    if (k < 0) continue;
+    const i = b.list[k];
+    // The call becomes: put the address to come back to on the stack, the function's own code, and take it off again.
+    const step = (op, more) => { const j = { pc: i.pc, next: i.next, op, s: 8, ...more }; j.fx = effects(j); return j; };
+    const rest = b.list.slice(k + 1), after = rest.length ? { pc: i.next, list: rest, succ: b.succ, pred: [], deep: b.deep } : b.succ[0];
+    b.list.length = k; b.list.push(step('push', { a: { i: BigInt(i.next) } })); b.succ = [g.first];
+    for (const x of g.blocks) {
+      x.deep = (b.deep ?? 0) + 1;
+      if (x.list.at(-1).op === 'ret') { x.list[x.list.length - 1] = step('lea', { a: { r: 4 }, b: { m: 1, b: 4, x: -1, s: 0, d: 8 } }); x.succ = [after]; }
+      blocks.push(x);
+    }
+    if (rest.length) blocks.push(after);
+  }
   return { entry, first: byPc.get(entry), blocks, calls };
 }
+
+// Which functions are worth putting inside their callers: small ones that come back in the ordinary way. What was found
+// out about each is kept in `known`: 0 for "no", otherwise how many instructions it has.
+export function small(view, entry, known) {
+  const size = known.get(entry);
+  if (size === 0) return null;
+  const f = discover(view, entry, () => false, null, SMALL);
+  if (size) return f;
+  const list = f.blocks.flatMap((b) => b.list), calls = list.some((i) => i.op === 'call' || i.op === 'callr');
+  let good = list.length <= (calls ? SMALL / 2 : SMALL) && !list.some((i) => i.leaves || i.op === 'jmpr' || i.op === 'switch' || i.op === 'missing' || i.op === 'ask');
+  if (good) good = !frame(shape(f), () => UNKNOWN).open && list.some((i) => i.op === 'ret');
+  known.set(entry, good ? list.length : 0);
+  return good ? discover(view, entry, () => false, null, SMALL) : null;
+}
+const SMALL = 48;
 
 // Puts the blocks in order and finds loops, so that jumps can become WebAssembly blocks. Compilers only make loops with
 // one way in; `tangled` says when a function has another kind.
@@ -191,8 +233,9 @@ function follow(i, s, about) {
     return wide(v) === xmm ? v : LOST;
   };
   switch (i.op) {
-    case 'push': {
-      const v = value(a, false), sp = s.v[4];
+    case 'popf': if (stack(s.v[4])) set(s, 4, s.v[4] + 8); return;
+    case 'push': case 'pushf': {
+      const v = i.op === 'pushf' ? LOST : value(a, false), sp = s.v[4];
       if (stack(sp)) { set(s, 4, sp - 8); write(s, sp - 8, 8, v); }
       return;
     }
@@ -250,7 +293,7 @@ export function frame(f, about) {
   let writes = 0, open = false;
   for (const b of f.blocks) {
     const i = b.list.at(-1);
-    if (i.op === 'jmpr') open = true;
+    if (i.op === 'jmpr' || i.op === 'missing') open = true;
     else if (i.op === 'ret' || i.leaves) {
       const g = i.leaves ? about(i) : null;
       if (!i.good || g?.open) open = true; else writes |= ~i.own | (g?.writes ?? 0);
@@ -345,6 +388,52 @@ export function arrange(f) {
     }
     while (at !== f.first && at.looped) at = at.above;
     at.loads = (at.loads | (1 << r)) >>> 0;
+  }
+  return f;
+}
+
+// How an instruction uses its xmm operands: 'f32' or 'f64' when only their lowest number matters.
+const plain = (i) => {
+  if (i.op === 'movq') return 'f64';
+  if (i.op === 'movd') return i.s === 8 ? 'f64' : 'f32';
+  if (i.op === 'vmov') return i.w === 4 ? 'f32' : i.w === 8 ? 'f64' : null;
+  return i.t === 'ss' ? 'f32' : i.t === 'sd' ? 'f64' : null;
+};
+const TWO = new Set(['fadd', 'fsub', 'fmul', 'fdiv', 'fmin', 'fmax', 'fcmp']);
+
+// For every block and xmm register: as what it is wanted next, so that a float can stay a float from block to block.
+// Only a matter of speed: a wrong guess costs a conversion, never a wrong answer. b.likes[x]: 'f32', 'f64' or null.
+export function prefer(f) {
+  const start = new Array(32).fill(null);
+  for (const b of f.blocks) { b.likes = new Array(16).fill(null); b.within = 0; }
+  if (f.tangled) return f;
+  for (const b of f.blocks) for (let r = 16; r < 32; r++) if (b.loads & (1 << r)) start[r] = b; // before that block the register has not been read yet
+  for (const b of f.blocks) if (b.loop) { const all = new Set([b]), todo = b.pred.filter((p) => p.n >= b.n); while (todo.length) { const x = todo.pop(); if (!all.has(x)) { all.add(x); todo.push(...x.pred); } } for (const x of all) x.within++; }
+  const wants = new Map(f.blocks.map((b) => [b, new Array(16).fill(null)]));
+  for (let pass = 0, again = true; again && pass < 6; pass++) {
+    again = false;
+    for (let n = f.blocks.length - 1; n >= 0; n--) {
+      const b = f.blocks[n], next = [...b.succ].sort((p, q) => q.within - p.within), k = Array.from({ length: 16 }, (_, x) => next.map((s) => wants.get(s)[x]).find((t) => t) ?? null);
+      for (let j = b.list.length - 1; j >= 0; j--) {
+        const i = b.list[j], t = plain(i), { a, b: o } = i, ax = a && !a.m ? a.x : undefined, ox = o && !o.m ? o.x : undefined;
+        if (i.op === 'vmov' && i.w === 16 && ax !== undefined && ox !== undefined) { if (ax !== ox) { k[ox] = k[ax] ?? k[ox]; k[ax] = null; } continue; }
+        for (let x = 0; x < 16; x++) if ((i.fx.d >>> 16) & (1 << x)) k[x] = null;
+        const reads = ((i.fx.r | (i.saves ?? 0)) >>> 16) & 0xffff;
+        for (let x = 0; x < 16; x++) if (reads & (1 << x)) {
+          if (!t) k[x] = 'wide'; else if (x === ox || (x === ax && TWO.has(i.op))) k[x] = t;
+        }
+      }
+      const old = wants.get(b);
+      for (let x = 0; x < 16; x++) if (!old[x] && k[x]) { old[x] = k[x]; again = true; }
+    }
+  }
+  const under = (b, top) => { for (let p = b; ; p = p.above) { if (p === top) return true; if (p === f.first) return false; } };
+  for (const b of f.blocks) {
+    if (b === f.first) continue;
+    for (let x = 0; x < 16; x++) {
+      const t = wants.get(b)[x], bit = (1 << (x + 16)) >>> 0, from = start[x + 16];
+      if ((t === 'f32' || t === 'f64') && b.liveIn & bit && !(b.loads & bit) && (!from || under(b, from))) b.likes[x] = t;
+    }
   }
   return f;
 }
