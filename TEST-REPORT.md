@@ -2,6 +2,24 @@
 
 What is verified, how, and what is not. Update with every release. Newest first.
 
+## 2026-12-27 (2.2.1: 1.10 matches play past the lobby)
+
+**Automated, all passing:** backend 483 tests, launcher 54 unit tests.
+
+**Verified with the real 1.10 build** (`tools/buildprobe`, throwaway server, hidden desktop)
+- **two games in one match, judged by what the player's game knows:** it joins, the bus opens, it jumps, lands and sees the storm.
+  58 to 60 updates a second, usual worst gap 18 to 20 ms. In 2.2.0 the player's game heard of no change after joining
+- 100 health and 0 of 100 shield in the lobby, right after the jump and to the end. The game asked for 440 and 172 again at the jump
+  and was corrected
+- the match keeps running after the player leaves. In 2.2.0 it crashed
+- that run used the test build of the match server. The released file differs only by its missing test and log lines; it was run on
+  its own: a match opened after 40 s and was still running at 150 s
+
+**Not verified**
+- a person playing a 1.10 match to the end; host and players on different PCs
+- 7.40: there is no 7.40 on the dev PC
+- every version other than 1.10 and 7.40
+
 ## 2026-12-26 (2.2.0: 1.10 without teleporting, chat on 1.10, any version can be added)
 
 **Automated, all passing:** backend 483 tests, launcher 54 unit tests. New: `pinned.test.ts` (what 7.40 and 1.10 are sent

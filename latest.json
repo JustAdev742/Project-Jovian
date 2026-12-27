@@ -1,11 +1,11 @@
 {
-  "version": "2.2.0",
-  "notes": "Fixes the teleporting on Fortnite 1.10, and chat works there. Whoever hosts needs this version.\n\n- The match server now runs at about 60 updates a second instead of 21 to 27, so walking no longer puts you back.\n- Hosting holds up better while other programs keep the PC busy. It can still stutter when the processor is maxed out.\n- 1.10 signs in to chat, which friends and parties need.\n- You can add any version from Chapters 1 to 4. Nova reads the version and picks how to start it. Only 7.40 and 1.10 have been played; the others may stop at any step, and Chapter 4 can't be hosted yet.",
-  "pub_date": "2026-12-26T03:27:40Z",
+  "version": "2.2.1",
+  "notes": "Fixes Fortnite 1.10 matches, which froze after joining in 2.2.0. Whoever hosts needs this version.\n\n- The bus opens again on 1.10, and the timer, health, items and storm change as they should.\n- The match keeps going when a player leaves. Before, it crashed on 1.10.\n- Players on 1.10 have 100 health and no shield, instead of 440 and 172.\n- Signing in to 1.10 got stuck now and then because one request went to Epic instead of Nova. That way out is closed.\n- Chat now also works on versions before Season 7 when Nova's redirect loads late.\n- You can add any version from Chapters 1 to 4. Nova reads the version and picks how to start it. Only 7.40 and 1.10 have been played; the others may stop at any step, and Chapter 4 can't be hosted yet.",
+  "pub_date": "2026-12-27T05:12:23Z",
   "platforms": {
     "windows-x86_64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRR2locnZRRnY2bWJQSnhYcHBTN1JLRjVGcjQrY1hJUm51OTZRdkgwMkRkYkUycFBoTVRzMENITW9Hdi84M0tTWmgyVFFwK0Zyc0lhQzFma2REWWluL08zR1NEU1IrWHdRPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4MjU1NjYwCWZpbGU6UHJvamVjdCBMYXVuY2hlcl8yLjIuMF94NjQtc2V0dXAubnNpcy56aXAKU2kxQkpwSzZvdWhhOGJrTWNtVjkyRlRJRzNEdGY0S2dZUzVtQlRHN1QweGlVRDJPeTBtNmRBWnJXMVlydXVvZXNDRXNPNkQwTG1PT2VOdG5SOEhFQmc9PQo=",
-      "url": "https://github.com/JustAdev742/Project-Jovian/releases/download/v2.2.0/Project.Launcher_2.2.0_x64-setup.nsis.zip"
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRR2locnZRRnY2bVU5SVI0VUFCcEVQT09jcENXeEF3SGdsMkdpUnFQZk0xS0xZeFduaXIvcDhkeHJ3dUJMdE9uV2plaUFNaEtaVFZ0Y1o4alJiZWU1Qlp3U2RYR2t6elFzPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4MzQ4MzQzCWZpbGU6UHJvamVjdCBMYXVuY2hlcl8yLjIuMV94NjQtc2V0dXAubnNpcy56aXAKUzFyS3lLN25FdHRNUlBDNVFHcVNIOVF2WGhXK01WbG5MdmJ4OHI5MkFLQzRxQVlWRUJHVGpyVGxCdjkrSkpMb014bzRpeWQzcEhEUHN6Vjg4YURpQ0E9PQo=",
+      "url": "https://github.com/JustAdev742/Project-Jovian/releases/download/v2.2.1/Project.Launcher_2.2.1_x64-setup.nsis.zip"
     }
   }
 }
