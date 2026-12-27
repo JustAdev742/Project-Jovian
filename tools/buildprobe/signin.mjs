@@ -110,7 +110,7 @@ function restore() {
     try { if (!fs.existsSync(b) || !fs.readFileSync(a).equals(fs.readFileSync(b))) { fs.copyFileSync(a, b); fs.utimesSync(b, fs.statSync(a).atime, fs.statSync(a).mtime); } } catch (x) { console.error(`could not restore ${b}: ${x.code}`); } } };
   if (fs.existsSync(cobaltLog)) fs.writeFileSync(path.join(work, 'cobalt.log'), fs.readFileSync(cobaltLog).subarray(cobaltFrom));
   // How well the server kept up, and how often the walking player was put back.
-  if (joining && fs.existsSync(path.join(work, 'cobalt.log'))) for (const l of fs.readFileSync(path.join(work, 'cobalt.log'), 'utf8').split(/\r?\n/)) if (/\[(Perf|Walk)\]/.test(l)) console.log(l);
+  if (joining && fs.existsSync(path.join(work, 'cobalt.log'))) for (const l of fs.readFileSync(path.join(work, 'cobalt.log'), 'utf8').split(/\r?\n/)) if (/\[(Perf|Walk|See)\]|skipped a game function/.test(l)) console.log(l);
   // Anything the run left in the build's folder goes with the logs.
   if (game) for (const f of fs.readdirSync(win64)) if (!before.has(f)) { try { fs.cpSync(path.join(win64, f), path.join(work, f), { recursive: true }); fs.rmSync(path.join(win64, f), { recursive: true }); } catch (x) { console.error(`left behind ${f}: ${x.code}`); } }
   // Windows holds a DLL for a moment after its program has ended.
@@ -168,7 +168,7 @@ game.on('exit', (c) => { quit = `${((Date.now() - t0) / 1000).toFixed(1)}s, code
 // Once the player's island has loaded, watch for a while longer: that is when a match goes wrong. The bus leaves
 // after 45 s and has crossed the island about 90 s later. NOVA_TEST_WATCH: how long, in seconds.
 const watch = Number(process.env.NOVA_TEST_WATCH || 60) * 1000;
-while (!quit && (Date.now() - t0 < Number(secs) * 1000 || (player?.end && Date.now() - player.end < watch))) {
+while (!quit && (Date.now() - t0 < Number(secs) * 1000 || (player?.end && Date.now() - player.end < watch + 30000))) {
   least = Math.min(least, os.freemem());
   const st = agentMode && !loaded ? await api(3552, '/nova/api/host/status') : null;
   if (st?.injectable) { console.log(`${at()} the agent says its server (process ${st.pid}) is at the menu`); signedIn = 1; }
@@ -207,7 +207,17 @@ while (!quit && (Date.now() - t0 < Number(secs) * 1000 || (player?.end && Date.n
   }
   if (player?.end && !player.spawned && fs.readFileSync(cobaltLog).subarray(cobaltFrom).includes('Spawn Loc')) { player.spawned = true; console.log(`${at()} the match server gives the player a character`); }
   if (!before.has('crash.log') && fs.existsSync(path.join(win64, 'crash.log'))) { await wait(3000); console.log(`${at()} THE MATCH SERVER CRASHED\n${fs.readFileSync(path.join(win64, 'crash.log'), 'utf8').trim()}`); break; }
-  if (player?.end && Date.now() - player.end > watch) { console.log(`${at()} ${watch / 1000} s after the island loaded, the player's game is ${player.exitCode === null ? 'still running' : 'gone'}`); break; }
+  if (player?.end && Date.now() - player.end > watch) {
+    console.log(`${at()} ${watch / 1000} s after the island loaded, the player's game is ${player.exitCode === null ? 'still running' : 'gone'}`);
+    // A player who leaves counts as a death. On 1.10 that once closed the match for everybody.
+    const left = Date.now();
+    kill(player);
+    await wait(15000);
+    const crashLog = path.join(win64, 'crash.log'); // may be there from an earlier run
+    const crashed = (fs.existsSync(crashLog) && fs.statSync(crashLog).mtimeMs > left) || !running('FortniteClient-Win64-Shipping.exe');
+    console.log(`${at()} 15 s after the player left, ${crashed ? 'THE MATCH SERVER IS GONE' : 'the match server is still running'}`);
+    break;
+  }
   if (os.freemem() < 700 * 2 ** 20) { console.log('stopped early: this PC is almost out of memory'); break; }
   await wait(500);
 }

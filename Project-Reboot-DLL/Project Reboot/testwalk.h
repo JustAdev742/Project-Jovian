@@ -25,11 +25,66 @@ namespace NovaWalk
 
 	inline double Far(const FVector& A, const FVector& B) { return std::sqrt(std::pow(A.X - B.X, 2) + std::pow(A.Y - B.Y, 2) + std::pow(A.Z - B.Z, 2)) / 100; }
 
+	// What this player's own game knows, not what the server believes. A match in which nothing changed after the first
+	// moment once passed every other check here.
+	inline double LastSaw = 0;
+	inline bool bJumped = false;
+
+	template <typename T>
+	inline T Read(UObject* Object, const char* Name, T Missing)
+	{
+		auto Offset = Object ? Object->GetOffset(Name, false, false, false) : 0;
+		return Offset ? *Get<T>(Object, Offset) : Missing;
+	}
+
+	inline float Ask(UObject* Pawn, UObject* Function)
+	{
+		float Out = -1;
+		if (Pawn && Function) ProcessEventO(Pawn, Function, &Out);
+		return Out;
+	}
+
+	inline void See(double T, UObject* PC, UObject* Pawn)
+	{
+		auto GameState = Read<UObject*>(Helper::GetWorld(), "GameState", nullptr);
+
+		if (!GameState)
+			return;
+
+		const int Phase = Read<uint8_t>(GameState, "GamePhase", 255), Locked = Read<uint8_t>(GameState, "bAircraftIsLocked", 255);
+
+		if (!bJumped && Phase == 3 && !(Locked & 1)) // the two things 1.10 asks before it lets a player out of the bus
+		{
+			static auto Leave = FindObject("/Script/FortniteGame.FortPlayerControllerAthena.ServerAttemptAircraftJump");
+			FRotator Look{};
+			bJumped = true;
+			std::cout << "[See] the bus is open; jumping" << (Leave ? "" : ": no such function") << std::endl;
+			if (Leave) ProcessEventO(PC, Leave, &Look);
+		}
+
+		if (T - LastSaw < 5)
+			return;
+
+		LastSaw = T;
+		static auto HealthFn = FindObject("/Script/FortniteGame.FortPawn.GetHealth");
+		static auto ShieldFn = FindObject("/Script/FortniteGame.FortPawn.GetShield");
+		static auto MaxShieldFn = FindObject("/Script/FortniteGame.FortPawn.GetMaxShield");
+		auto State = Read<UObject*>(PC, "PlayerState", nullptr);
+
+		std::cout << std::format("[See] phase {} | bus locked {} | players left {} | health {:.0f} shield {:.0f} of {:.0f} | on the board {:.0f} and {:.0f} | storm {} | at {:.0f}, {:.0f}, {:.0f} m\n",
+			Phase, Locked, Read<int>(GameState, "PlayersLeft", -1), Ask(Pawn, HealthFn), Ask(Pawn, ShieldFn), Ask(Pawn, MaxShieldFn),
+			Read<float>(State, "CurrentHealth", -1.f), Read<float>(State, "CurrentShield", -1.f),
+			Read<UObject*>(GameState, "SafeZoneIndicator", nullptr) ? "yes" : "no", At.X / 100, At.Y / 100, At.Z / 100) << std::flush;
+	}
+
 	inline void Step(double T)
 	{
 		auto PC = Helper::GetLocalPlayerController();
 		static auto PawnOffset = PC ? PC->GetOffset("Pawn") : 0;
 		auto Pawn = PC && PawnOffset ? *Get<UObject*>(PC, PawnOffset) : nullptr;
+
+		if (PC)
+			See(T, PC, Pawn);
 
 		if (!Pawn)
 		{

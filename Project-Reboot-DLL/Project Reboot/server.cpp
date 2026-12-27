@@ -7,6 +7,7 @@
 #include "team.h"
 #include "replication.h"
 #include "perf.h"
+#include "health.h"
 
 void Server::PauseBeaconRequests(bool bPause)
 {
@@ -809,6 +810,7 @@ void Server::Hooks::TickFlush(UObject* thisNetDriver, float DeltaSeconds)
 		if (NetDriver)
 		{
 			NovaPerf::Update();
+			NovaHealth::Update();
 			const double SendingSince = NovaPerf::Now();
 
 			if (Fortnite_Version <= 3.3 || Fortnite_Version >= 19.40)

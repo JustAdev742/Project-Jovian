@@ -6,6 +6,7 @@
 #include <map>
 #include <windows.h>
 #include <winhttp.h>
+#include "health.h"
 #pragma comment(lib, "winhttp.lib")
 
 UObject* Helper::Easy::SpawnActor(UObject* Class, FVector Location, FRotator Rotation, UObject* Owner)
@@ -773,6 +774,8 @@ UObject* Helper::SpawnPawn(UObject* Controller, BothVector Location, bool bAssig
 			SetMaxShield(Pawn, 100);
 			SetShield(Pawn, 0);
 		}
+
+		NovaHealth::Watch(Pawn);
 
 		if (Fortnite_Season >= 16)
 		{

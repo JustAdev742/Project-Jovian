@@ -154,8 +154,13 @@ static void ListChannels(UObject* Connection, std::unordered_map<UObject*, UObje
 int* GetReplicationFrame(UObject* NetDriver)
 {
     // return (int*)(__int64(NetDriver) + 0x428);
-    if (Fortnite_Season == 1)
+    // This has to be the number the game itself compares with: when that one does not move, it takes it that nothing
+    // changed and sends every property once and never again. 1.10 and 1.11 are on the newer engine and read 0x2C8
+    // (1.10: 0x1954b3f). With 0x288 a player stayed in the warm-up phase, on a locked bus, for the whole match.
+    if (Fortnite_Season == 1 && Engine_Version < 419)
         return (int*)(__int64(NetDriver) + 0x288);
+    if (Fortnite_Season == 1)
+        return (int*)(__int64(NetDriver) + 0x2C8);
     if (Fortnite_Season == 2)
         return (int*)(__int64(NetDriver) + 0x2C8);
     else if (Fortnite_Season == 20 || Fortnite_Season == 21) // tested on 20.40 and 21.00

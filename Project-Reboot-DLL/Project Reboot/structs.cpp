@@ -3,6 +3,7 @@
 #include <format>
 #include <mutex>
 #include <set>
+#include <intrin.h>
 #include "definitions.h"
 
 std::string FName::ToString()
@@ -116,6 +117,22 @@ std::string UObject::GetFullName()
 
 void UObject::ProcessEvent(struct UFunction* Function, void* Parameters)
 {
+	// A function this version of the game does not have. The game reads it without looking and the match closes: on
+	// 1.10, which has no OnRep_PlayersLeft, each time a player died or left.
+	if (!Function)
+	{
+		static int Said = 0;
+
+		if (Said < 20)
+		{
+			Said++;
+			std::cout << "[Nova] skipped a game function this version does not have (asked for at Reboot+0x" << std::hex
+				<< __int64(_ReturnAddress()) - __int64(GetModuleHandleA("Project Reboot.dll")) << std::dec << ")\n";
+		}
+
+		return;
+	}
+
 	return ProcessEventO(this, reinterpret_cast<UObject*>(Function), Parameters);
 }
 
