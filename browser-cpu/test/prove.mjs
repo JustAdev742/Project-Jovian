@@ -152,12 +152,13 @@ function run(tests, states) { // the memory afterwards: [real processor, layer]
     image.set([...code, 0x48, 0x83, 0xc4, 0x28, 0xc3], at_); at_ += ROOM;
   }
   view.setUint32(0, drivers.length, true); drivers.forEach((d, k) => view.setUint32(4 + k * 4, d, true));
-  const [input, output] = [here('../bench/out/prove-in.bin'), here('../bench/out/prove-out.bin')];
+  const [input, output] = ['in', 'out'].map((x) => here(`../bench/out/prove-${x}-${process.pid}.bin`)); // several runs may go on at once
   fs.writeFileSync(input, image); execFileSync(here('../bench/out/prove.exe'), [input, output]);
+  const real_ = new Uint8Array(fs.readFileSync(output)); fs.rmSync(input); fs.rmSync(output);
   const m = new Machine({ megabytes: 96, together: GROUP + 1 });
   m.bytes.set(image, BASE);
   for (const d of drivers) m.call(d);
-  return [new Uint8Array(fs.readFileSync(output)), m.bytes.slice(BASE, BASE + SIZE)];
+  return [real_, m.bytes.slice(BASE, BASE + SIZE)];
 }
 const NAMES = ['rax', 'rcx', 'rdx', 'rbx', 'rsp', 'rbp', 'rsi', 'rdi', 'r8', 'r9', 'r10', 'r11', 'r12', 'r13', 'r14', 'r15'];
 function differences(real_, layer, n, bad) {
@@ -189,7 +190,7 @@ while (done < count) {
     // Which instruction is to blame: the same test again, cut off after 1, 2, 3... instructions.
     const cuts = tests[k].map((_, j) => tests[k].slice(0, j + 1)), same = cuts.map(() => states[k].slice()); aim(same);
     const [r2, l2] = run(cuts, same), j = cuts.findIndex((c, q) => differences(r2, l2, q, c.at(-1).bad).length), i = tests[k][Math.max(j, 0)];
-    if (!wrong.has(i.name)) wrong.set(i.name, `${i.name}: ${i.bytes.map((b) => b.toString(16).padStart(2, '0')).join(' ')}\n    ${(j < 0 ? ['only together with what follows'] : differences(r2, l2, j, i.bad)).slice(0, 4).join('\n    ')}`);
+    if (!wrong.has(i.name)) wrong.set(i.name, `${i.name}: ${tests[k].slice(0, j < 0 ? undefined : j + 1).map((q) => `${q.name} ${q.bytes.map((b) => b.toString(16).padStart(2, '0')).join('')}`).join(' | ')}\n    ${(j < 0 ? ['only together with what follows'] : differences(r2, l2, j, i.bad)).slice(0, 4).join('\n    ')}`);
   }
   done += n;
   console.log(`${done} tests, ${failed} different`);

@@ -10,24 +10,25 @@ threads and error handling, and none of those exist here. To play 1.10 in a tab 
 
 ## Where it stands (27 December 2026)
 
-The first version ran all eight speed tests and gave the same answers as the real processor. Speeds were measured once,
-in Node, which has the same WebAssembly engine as Chrome, while two copies of the game were using the PC. Take them as rough:
+It gives the same answers as the real processor in every check so far: more than 126,000 random pieces of machine code, ten
+small programs built with and without optimising, and the eight speed tests.
+
+Speeds were measured in Node, which has the same WebAssembly engine as Chrome, on a Ryzen 7 250 with no game running:
 
 | Test | What it does | Share of the PC's full speed |
 |---|---|---|
-| blocks | copying and comparing memory | 137 % |
-| mixing | 64-bit multiplying | 110 % |
-| sorting | branches that are hard to guess | 82 % |
-| physics | decimal numbers one at a time | 80 % |
-| primes | whole numbers and memory | 77 % |
-| matrices | 4x4 matrices, a call for each | 42 % |
-| objects | calls through pointers, as Unreal's objects make | 36 % |
-| calling | a function that calls itself | 29 % |
+| mixing | 64-bit multiplying | 108 % |
+| physics | decimal numbers one at a time | 107 % |
+| blocks | copying and comparing memory | 104 % |
+| primes | whole numbers and memory | 96 % |
+| sorting | branches that are hard to guess | 77 % |
+| matrices | 4x4 matrices, a call for each | 56 % |
+| objects | calls through pointers, as Unreal's objects make | 37 % |
+| calling | a function that calls itself | 36 % |
+| together | | 71 % |
 
-Results above 100 % mean that the browser's compiler did better on that loop than Microsoft's, or that the measurement was noisy.
-
-Calls were the slow part, so how they work was rewritten the same day. **The new version has never been run**, and neither
-have the correctness tests. Until both have, expect mistakes, and do not quote a speed for it.
+Results above 100 % mean that the browser's compiler did better on that loop than Microsoft's. Calls are still the slow
+part, and a game makes a great many of them. The first call of a function is slower, up to 6 times in these tests.
 
 ## What the rewrite changed
 

@@ -318,7 +318,7 @@ class Function_ {
         const u = { 1: ['lt_u', 'ge_u'], 2: ['eq', 'ne'], 3: ['le_u', 'gt_u'], 6: ['lt_s', 'ge_s'], 7: ['le_s', 'gt_s'] }[k];
         if (u) { if (k > 5) { this.signed(p.a, p.s); this.signed(p.b, p.s); } else c.get(p.a).get(p.b); c.op(this.t(p.s) + u[not]); return; }
       }
-      if (p.kind === 'logic' && k >= 6 && p.s >= 4) { c.get(p.r); this.constant(0, p.s); c.op(this.t(p.s) + (k === 6 ? ['lt_s', 'ge_s'] : ['le_s', 'gt_s'])[not]); return; }
+      if (p.kind === 'logic' && k >= 6 && p.s >= 4 && p.z === undefined) { c.get(p.r); this.constant(0, p.s); c.op(this.t(p.s) + (k === 6 ? ['lt_s', 'ge_s'] : ['le_s', 'gt_s'])[not]); return; }
       if (p.kind === 'float') {
         if (k === 1) { c.get(p.a).get(p.b).op(p.t + '.ge'); if (!not) c.op('i32.eqz'); return; }
         if (k === 3) { c.get(p.a).get(p.b).op(p.t + '.gt'); if (!not) c.op('i32.eqz'); return; }
@@ -628,7 +628,8 @@ class Function_ {
     this.push({ r: RAX }, s); const want = this.keep(type);
     this.push(i.b, s); const b = this.keep(type);
     let found;
-    this.change(i.a, s, (a) => { found = a; c.get(b).get(a).get(a).get(want).op(this.t(s) + 'eq', 'select'); return this.keep(type); });
+    if (i.a.m) this.change(i.a, s, (a) => { found = a; c.get(b).get(a).get(a).get(want).op(this.t(s) + 'eq', 'select'); return this.keep(type); });
+    else { this.push(i.a, s); found = this.keep(type); c.get(found).get(want).op(this.t(s) + 'eq').if().get(b); this.setReg(i.a, s); c.end(); } // otherwise not even its upper half changes
     const r = this.R[RAX]; // unchanged when equal
     c.get(found).get(want).op(this.t(s) + 'ne').if().get(found); this.setReg({ r: RAX }, s); c.end();
     if (i.flags) { c.get(want).get(found).op(this.t(s) + 'sub'); this.trim(s); this.flagged({ kind: 'sub', s, a: want, b: found, r: this.keep(type) }); }

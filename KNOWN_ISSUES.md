@@ -18,6 +18,20 @@ signature catalog (`doctor/rules/signatures.mjs`) cites the entry each rule come
 
 ## Open — P1
 
+### `frozen-after-joining-1.10` · CONFIRMED · **FIXED 2026-12-27 (2.2.1)**, proven with two real 1.10 games
+After joining, nothing changed any more: the bus stayed locked, and the timer, health and items stood still.
+**Cause.** The match server raised its "something changed" counter at NetDriver+0x288. 1.10 and 1.11 keep it at +0x2C8.
+**Fix.** `replication.cpp`, `GetReplicationFrame`. **Trap.** Earlier tests looked only from the server's side and missed it.
+The test build now says what the player's own game knows (`[See]` lines: phase, bus lock, health, storm).
+
+### `match-ends-when-a-player-leaves-1.10` · CONFIRMED · **FIXED 2026-12-27 (2.2.1)**
+The match server crashed when somebody left: it called a game function that 1.10 does not have (`OnRep_PlayersLeft`).
+**Fix.** `UObject::ProcessEvent` skips a missing function and says so once in the log.
+
+### `health-440-shield-172-on-1.10` · CONFIRMED · **FIXED 2026-12-27 (2.2.1)**
+About a second after spawning, 1.10 gives a player its Save the World numbers, in the lobby and again after the bus.
+**Fix.** `health.h` watches a new pawn for 10 s and puts back 100 health and 0 of 100 shield. Only below version 2.
+
 ### `invalidparams-joining-1.10` · CONFIRMED · **FIXED 2026-12-25 (2.1.1)**, proven with two real 1.10 games on one PC
 Pressing Play found the match, then the game showed *"A PROBLEM OCCURRED: InvalidParams"*.
 

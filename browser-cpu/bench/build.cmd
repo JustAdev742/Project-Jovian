@@ -7,4 +7,4 @@ cl /nologo /O2 /Foout\ native.c /link /OUT:out\native.exe || exit /b 1
 cl /nologo /O2 /Foout\ ..\test\prove.c /link /OUT:out\prove.exe || exit /b 1
 rem The same small programs twice: optimised, and the way a debug build looks.
 cl /nologo /O2 /GS- /Gs1000000 /fp:precise /Foout\quick.obj ..\test\programs.c /link /DLL /NODEFAULTLIB /ENTRY:_DllMainCRTStartup /BASE:0x140000000 /DYNAMICBASE:NO /FIXED /OUT:out\quick.dll /IMPLIB:out\quick.lib || exit /b 1
-cl /nologo /Od /GS- /Gs1000000 /fp:precise /Foout\plain.obj ..\test\programs.c /link /DLL /NODEFAULTLIB /ENTRY:_DllMainCRTStartup /BASE:0x140000000 /DYNAMICBASE:NO /FIXED /OUT:out\plain.dll /IMPLIB:out\plain.lib || exit /b 1
+cl /nologo /Od /Oi /GS- /Gs1000000 /fp:precise /Foout\plain.obj ..\test\programs.c /link /DLL /NODEFAULTLIB /ENTRY:_DllMainCRTStartup /BASE:0x140000000 /DYNAMICBASE:NO /FIXED /OUT:out\plain.dll /IMPLIB:out\plain.lib || exit /b 1
