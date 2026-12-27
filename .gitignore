@@ -50,3 +50,6 @@ Launcher/cobalt/Cobalt/tests/*.pdb
 # source, and are named *.log on purpose, so they must survive the *.log rule above.
 doctor/out/
 !doctor/test/fixtures/**
+
+# Speed tests and proofs of the 64-bit layer: built by browser-cpu/bench/build.cmd
+browser-cpu/bench/out/
