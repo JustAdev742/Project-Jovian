@@ -21,10 +21,14 @@ const READS_ONLY = new Set(['cmp', 'test', 'bt', 'push', 'fcmp', 'callr', 'jmpr'
 const VECTOR_WRITE = new Set(['pshufd', 'cvtps2dq', 'cvtdq2ps', 'cvtdq2pd', 'movd', 'movq', 'movmsk', 'cvt2si']);
 const FLAGS = { add: ALL, or: ALL, adc: ALL, sbb: ALL, and: ALL, sub: ALL, xor: ALL, cmp: ALL, test: ALL, neg: ALL, inc: ALL & ~C, dec: ALL & ~C, shl: ALL, shr: ALL, sar: ALL, shld: ALL, shrd: ALL, rol: C | O, ror: C | O, imul: ALL, imul1: ALL, mul: ALL, div: ALL, idiv: ALL, bt: ALL & ~Z, bts: ALL & ~Z, btr: ALL & ~Z, btc: ALL & ~Z, xadd: ALL, cmpxchg: ALL, bsf: ALL, bsr: ALL, popcnt: ALL, fcmp: ALL };
 
+// A shift by nothing leaves the flags alone, and with the count in cl nobody knows beforehand.
+const SHIFTS = new Set(['rol', 'ror', 'rcl', 'rcr', 'shl', 'shr', 'sar', 'shld', 'shrd']);
+const maybe = (i) => { const n = i.op === 'shld' || i.op === 'shrd' ? i.k : i.b.i; return n === undefined || !(n & (i.s === 8 ? 63 : 31)); };
+
 // r: registers read, w: registers replaced completely, d: registers changed at all, fr and fw: flags read and changed.
 export function effects(i) {
   let r = 0, w = 0, d = 0, fr = 0;
-  const fw = FLAGS[i.op] ?? 0;
+  const fw = SHIFTS.has(i.op) && maybe(i) ? 0 : FLAGS[i.op] ?? 0;
   for (const o of [i.a, i.b, i.c]) if (o?.m) r |= address(o);
   if (i.b && !i.b.m) r |= whole(i.b);
   if (i.c && !i.c.m) r |= whole(i.c);
@@ -45,6 +49,7 @@ export function effects(i) {
   switch (i.op) {
     case 'jcc': case 'cmov': case 'set': fr = flagsOf(i.cc); break;
     case 'adc': case 'sbb': case 'rcl': case 'rcr': fr = C; break;
+    case 'shld': case 'shrd': if (i.k === undefined) r |= RCX; break;
     case 'push': r |= RSP; d |= RSP; w |= RSP; break;
     case 'pop': case 'ret': r |= RSP; d |= RSP; w |= RSP; break;
     case 'leave': r |= 32; d |= RSP | 32; w |= RSP | 32; break;

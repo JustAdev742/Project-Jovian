@@ -65,6 +65,8 @@ export class Machine {
     if (!this.slots.has(a)) { if (a >= HOST) this.wrap(a); else this.compile(a); }
     const s = this.slots.get(a), at = CACHE + (((a % GB4) >>> 4) & 1023) * 8;
     this.view.setUint32(at, a % GB4, true); this.view.setUint32(at + 4, s, true);
+    const cell = this.cells.get(a);
+    if (cell) this.view.setUint32(cell, s, true);
     return s;
   }
 

@@ -187,8 +187,9 @@ export function decode(view, pc) {
     case 0xC2: { modrm = u8(); const e = E('x', 1); return done('fcmpv', { t, w: width, a: X(), b: e, k: u8() }); }
     case 0xC6: { modrm = u8(); const e = E('x', 1); return done('shufp', { lane: o16 ? 64 : 32, w: 16, a: X(), b: e, k: u8() }); }
     case 0xA2: no('cpuid');
-    case 0xA3: case 0xAB: case 0xB3: case 0xBB: { modrm = u8(); const e = E(size); if (e.m) no('bit test in memory by register'); return done(['bt', 'bts', 'btr', 'btc'][(b >> 3) & 3], { s: size, a: e, b: { r: G() } }); }
+    case 0xA3: case 0xAB: case 0xB3: case 0xBB: { modrm = u8(); const e = E(size); return done(['bt', 'bts', 'btr', 'btc'][(b >> 3) & 3], { s: size, a: e, b: { r: G() } }); }
     case 0xBA: { modrm = u8(); const e = E(size, 1); return done(['bt', 'bts', 'btr', 'btc'][(modrm >> 3) & 3], { s: size, a: e, b: { i: u8() } }); }
+    case 0xA5: case 0xAD: { modrm = u8(); const e = E(size); return done(b === 0xA5 ? 'shld' : 'shrd', { s: size, a: e, b: { r: G() } }); } // by cl
     case 0xA4: case 0xAC: { modrm = u8(); const e = E(size, 1); return done(b === 0xA4 ? 'shld' : 'shrd', { s: size, a: e, b: { r: G() }, k: u8() }); }
     case 0xAE: modrm = u8(); if (modrm >> 6 === 3) return done('nop'); no('cache or float control'); // fences: one thread at a time here
     case 0xAF: { modrm = u8(); const e = E(size); return done('imul', { s: size, a: { r: G() }, b: { r: G() }, c: e }); }

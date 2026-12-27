@@ -261,10 +261,10 @@ class Function_ {
   }
   store(s, off) { this.c.mem(s === 8 ? 'i64.store' : s === 4 ? 'i32.store' : s === 2 ? 'i32.store16' : 'i32.store8', off); }
   // Reads the destination, lets `make` turn it into a new value held in a local, writes that back.
-  change(o, s, make) {
+  change(o, s, make, move) { // move: adds to the address on the stack
     const c = this.c, type = s === 8 ? I64 : I32;
     let at, off;
-    if (o.m) { off = this.addr(o); at = this.temp(I32); c.tee(at); this.read(s, off); } else this.push(o, s);
+    if (o.m) { off = this.addr(o); move?.(); at = this.temp(I32); c.tee(at); this.read(s, off); } else this.push(o, s);
     const old = this.keep(type), now = make(old);
     if (now === undefined) return;
     if (o.m) { c.get(at).get(now); this.store(s, off); } else { c.get(now); this.setReg(o, s); }
@@ -472,7 +472,7 @@ class Function_ {
     const c = this.c, s = i.s, bits = s * 8, t = this.t(s);
     const known = i.b.i !== undefined ? i.b.i & (s === 8 ? 63 : 31) : -1;
     if (known === 0) return;
-    if (known < 0 && i.flags & (C | O)) this.settle(i.flags);
+    if (known < 0 && i.flags & (C | O)) this.settle(i.flags); // all of them: below, nothing may be left waiting
     this.push(i.b, 1); c.i32(s === 8 ? 63 : 31).op('i32.and'); const n = this.keep(I32);
     this.change(i.a, s, (a) => {
       if (s >= 4) { c.get(a).get(n); if (s === 8) c.op('i64.extend_i32_u'); c.op(t + (left ? 'rotl' : 'rotr')); } else {
@@ -492,19 +492,28 @@ class Function_ {
   }
   rol_(i) { this.rotate(i, true); }
   ror_(i) { this.rotate(i, false); }
-  double(i, left) { // shld and shrd by a constant
-    const c = this.c, s = i.s, t = this.t(s), bits = s * 8, n = i.k & (s === 8 ? 63 : 31);
-    if (!n) return;
+  double(i, left) { // shld and shrd, by a constant or by cl
+    const c = this.c, s = i.s, t = this.t(s), bits = s * 8, most = s === 8 ? 63 : 31;
+    const known = i.k !== undefined ? i.k & most : -1;
+    if (known === 0) return;
     if (s < 4) { c.i64(i.pc).i32(1).call(IMPORTS.stop); return; }
+    if (known < 0 && i.flags) this.settle(i.flags); // as in shift()
+    let n;
+    if (known < 0) { this.push({ r: RCX }, 1); c.i32(most).op('i32.and'); n = this.keep(I32); }
+    const by = (add, minus) => { // add + n, or add - n
+      if (known >= 0) { this.constant(minus ? add - known : add + known, s); return; }
+      c.i32(add).get(n).op(minus ? 'i32.sub' : 'i32.add'); if (s === 8) c.op('i64.extend_i32_u');
+    };
     this.push(i.b, s); const b = this.keep(this.type(s));
     this.change(i.a, s, (a) => {
-      c.get(a); this.constant(n, s); c.op(t + (left ? 'shl' : 'shr_u')).get(b); this.constant(bits - n, s); c.op(t + (left ? 'shr_u' : 'shl'), t + 'or');
+      c.get(a); by(0); c.op(t + (left ? 'shl' : 'shr_u')).get(b); by(bits, true); c.op(t + (left ? 'shr_u' : 'shl'), t + 'or');
+      if (known < 0) c.get(a).get(n).op('select');
       const r = this.keep(this.type(s));
       if (i.flags) {
         const p = { kind: 'shift', s, r };
-        c.get(a); this.constant(left ? bits - n : n - 1, s); c.op(t + 'shr_u'); if (s === 8) c.op('i32.wrap_i64'); c.i32(1).op('i32.and'); p.c = this.keep(I32);
+        c.get(a); if (left) by(bits, true); else by(-1); c.op(t + 'shr_u'); if (s === 8) c.op('i32.wrap_i64'); c.i32(1).op('i32.and'); p.c = this.keep(I32);
         c.get(a).get(r).op(t + 'xor'); this.constant(bits - 1, s); c.op(t + 'shr_u'); if (s === 8) c.op('i32.wrap_i64'); p.o = this.keep(I32);
-        this.flagged(p);
+        if (known >= 0) this.flagged(p); else { this.pending = p; c.get(n).if(); this.settle(i.flags); c.end(); this.pending = null; }
       }
       return r;
     });
@@ -645,13 +654,17 @@ class Function_ {
   popcnt_(i) { this.bits(i, 'popcnt'); }
   bit(i, op) {
     const c = this.c, s = i.s, t = this.t(s);
-    this.push(i.b, s); this.constant(s * 8 - 1, s); c.op(t + 'and'); const n = this.keep(this.type(s));
+    this.push(i.b, s); const far = i.a.m && i.b.r !== undefined ? this.temp(this.type(s)) : -1;
+    if (far >= 0) c.tee(far);
+    this.constant(s * 8 - 1, s); c.op(t + 'and'); const n = this.keep(this.type(s));
+    // In memory, a number in a register may reach past the operand, to either side.
+    const move = far < 0 ? undefined : () => { this.signed(far, s); this.constant(Math.log2(s * 8), s); c.op(t + 'shr_s'); if (s === 8) c.op('i32.wrap_i64'); c.i32(Math.log2(s)).op('i32.shl', 'i32.add'); };
     this.change(i.a, s, (a) => {
       if (i.flags & C) { c.get(a).get(n).op(t + 'shr_u'); if (s === 8) c.op('i32.wrap_i64'); c.i32(1).op('i32.and'); this.flagged({ kind: 'bit', has: C, s, c: this.keep(I32) }); }
       if (!op) return undefined;
       c.get(a); this.constant(1, s); c.get(n).op(t + 'shl'); if (op === 'and') { this.constant(-1, s); c.op(t + 'xor'); } c.op(t + op); this.trim(s);
       return this.keep(this.type(s));
-    });
+    }, move);
   }
   bt_(i) { this.bit(i); }
   bts_(i) { this.bit(i, 'or'); }
