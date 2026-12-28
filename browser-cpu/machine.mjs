@@ -3,12 +3,13 @@
 import { Body, module } from './wasm.mjs';
 import { decode } from './decode.mjs';
 import { analyse, frame, UNKNOWN } from './flow.mjs';
-import { plan, translate, helpers, CACHE, FIRST, ODD, REGS, SPARE, XMMS, TYPES } from './translate.mjs';
+import { plan, translate, helpers, CACHE, FIRST, ODD, REGS, SPARE, XMMS, TYPES, FAULT, RAISE } from './translate.mjs';
 
 const RAX = 0, RCX = 1, RDX = 2, RSP = 4, GIVEN = [RCX, RDX, 8, 9];
-const HOST = 0x7ff000010000; // addresses from here up stand for functions of the host. Their low half is never 0: that means an empty place in the cache
+const HOST = RAISE; // addresses from here up stand for functions of the host. Their low half is never 0: that means an empty place in the cache
 const CELLS = 0x3000, LOW = 0x10000; // table slots of functions that do not start at a 16th byte
 const GB4 = 4294967296;
+export const PAUSES = typeof WebAssembly.Suspending === 'function'; // can a running program be paused? Threads need it
 const MEMORY = { module: 'nova', name: 'memory', memory: { min: 1, max: 65536 } }, TABLE = { module: 'nova', name: 'table', table: { min: 1 } };
 
 // pcmpistri and pcmpestri: where in the second text something of the first is found. Gives ecx, then a number with the
@@ -29,6 +30,19 @@ function search(v, k, counted) {
   return [at < 0 ? n : at, a < n ? 0x80000001 : 1, b < n ? 1 : 0, at < 0 ? 0 : 1, hit[0] ? 1 : 0];
 }
 
+// A module with translated functions, which go into the table one after another.
+export const pack = (bodies) => module({
+  types: TYPES, functions: [...helpers(), ...bodies], block: [FIRST, bodies.length],
+  imports: [{ module: 'nova', name: 'resolve', func: 1 }, { module: 'nova', name: 'stop', func: 2 }, { module: 'nova', name: 'divide', func: 3 }, { module: 'nova', name: 'ask', func: 2 }, { module: 'nova', name: 'spin', func: 5 }, { module: 'nova', name: 'first', number: true }, MEMORY, TABLE],
+});
+
+// For finding faults: the names of the functions, so that an error says where in the program it happened.
+function called(code, names) {
+  const number = (n) => { const o = []; do { o.push((n & 127) | (n > 127 ? 128 : 0)); n >>>= 7; } while (n); return o; }, text = (s) => [...number(s.length), ...new TextEncoder().encode(s)];
+  const list = [...number(names.length), ...names.flatMap(([n, s]) => [...number(n), ...text(s)])], body = [...text('name'), 1, ...number(list.length), ...list], out = new Uint8Array(code.length + 1 + number(body.length).length + body.length);
+  out.set(code); out.set([0, ...number(body.length), ...body], code.length); return out;
+}
+
 export class Machine {
   // megabytes: how much memory to begin with. Never more than 4 GB: an address is its low 32 bits.
   // together: how many functions to translate at once. More makes more calls direct, and the first call slower.
@@ -39,7 +53,7 @@ export class Machine {
     this.slots = new Map(); // address -> table slot
     this.facts = new Map(); // address -> what a caller must know about that function
     this.known = new Map(); // address -> how many instructions, for functions small enough to put inside their callers
-    this.called = new Set(); this.cells = new Map(); this.hosts = [];
+    this.called = new Set(); this.cells = new Map(); this.hosts = []; this.waits = new Set(); this.leaps = new Set();
     this.spans = new Map(); this.wary = []; this.images = []; // address -> [first, last] byte of its code; places whose code changes while the program runs
     this.image = this.map = null; this.top = 0x100000; // the first megabyte: the layer's own things, then a stack
     this.stack = 0x0f0000;
@@ -55,13 +69,18 @@ export class Machine {
       },
       divide: (by, signed) => this.divide(by, signed),
       ask: (given, what) => this.ask(given, what),
+      spin: PAUSES ? new WebAssembly.Suspending(() => this.spin?.()) : () => {},
     };
+    this.host(() => { if (!this.raise) throw new Error('the program stopped itself at 0x' + this.view.getBigUint64(FAULT, true).toString(16)); return this.raise(); }, true, true); // is at RAISE
+    this.pausable = new Map(); // table slot -> the same function, called in a way that lets it be paused
   }
   refresh() { this.view = new DataView(this.memory.buffer); this.bytes = new Uint8Array(this.memory.buffer); this.regs = new BigInt64Array(this.memory.buffer, REGS, 16); }
   room(end) { // makes sure the memory reaches to `end`
     const missing = end - this.memory.buffer.byteLength;
     if (missing > 0) { this.memory.grow(Math.ceil(missing / 65536)); this.refresh(); }
   }
+  apart(size) { this.dlls = { at: this.reserve(size), end: this.top }; }
+  place(size) { const d = this.dlls, n = Math.ceil(size / 65536) * 65536; if (!d || d.at + n > d.end) return this.reserve(size); d.at += n; return d.at - n; }
   reserve(size) { const at = this.top; this.top += Math.ceil(size / 65536) * 65536; this.room(this.top); return at; }
   why(pc) { try { return plan(this.view, Number(pc), this.link(new Map(), new Map())).first.list[0].why ?? 'no translation'; } catch (e) { return e.message; } }
 
@@ -85,9 +104,11 @@ export class Machine {
 
   link(index, facts, wary = false, entry = 0) {
     const image = this.images.find((i) => entry >= i.low && entry < i.high) ?? this.image;
-    if (wary) return { image, map: this.map, isFunction: (a) => this.called.has(a), index: () => -1, cell: (a) => this.cell(a), about: () => UNKNOWN };
+    const look = !!this.look?.(entry); // for finding faults: remember every instruction. Very slow
+    const handled = wary || !this.images.some((i) => entry >= i.low && entry < i.high); // code that was made or unpacked while running: there an error may be on purpose
+    if (wary) return { image, look, handled, map: this.map, isFunction: (a) => this.called.has(a), index: () => -1, cell: (a) => this.cell(a), about: () => UNKNOWN };
     return {
-      image, map: this.map, known: this.known,
+      image, look, handled, map: this.map, known: this.known,
       isFunction: (a) => this.called.has(a),
       index: (a) => index.get(a) ?? -1,
       cell: (a) => this.cell(a),
@@ -106,7 +127,8 @@ export class Machine {
   // The table slot of the function at `address`, translated now if nobody has called it before.
   resolve(address) {
     const a = Number(address);
-    if (!this.slots.has(a)) { if (a >= HOST) this.wrap(a); else this.compile(a); }
+    if (a < 65536) throw new Error('the program called a function that is not there (an empty address)');
+    if (!this.slots.has(a)) { if (a >= HOST) this.wrap(a); else if (!this.saved?.find(a)) this.compile(a); }
     const s = this.slots.get(a), at = CACHE + (((a % GB4) >>> 4) & 1023) * 8;
     this.view.setUint32(at, a % GB4, true); this.view.setUint32(at + 4, s, true);
     const cell = this.cells.get(a);
@@ -124,6 +146,7 @@ export class Machine {
       index.set(a, FIRST + plans.length);
       const f = plan(this.view, a, link);
       plans.push(f);
+      if (this.lacking) for (const b of f.blocks) for (const i of b.list) if (i.op === 'missing') this.lacking(i);
       for (const c of f.targets) { this.called.add(c); if (!wary) todo.push(c); }
     }
     // What each function reads and changes depends on the functions it calls, and those may call it in turn. Begin with
@@ -143,15 +166,10 @@ export class Machine {
       facts.set(f.address, { ...old, reads }); return true;
     });
 
-    const functions = [...helpers(), ...plans.map((f) => ({ type: 0, body: translate(f, link) }))];
-    const slots = plans.map(() => this.slot());
-    const code = module({
-      types: TYPES,
-      imports: [{ module: 'nova', name: 'resolve', func: 1 }, { module: 'nova', name: 'stop', func: 2 }, { module: 'nova', name: 'divide', func: 3 }, { module: 'nova', name: 'ask', func: 2 }, MEMORY, TABLE],
-      functions, elements: plans.map((f, n) => [slots[n], index.get(f.address)]),
-    });
+    const bodies = plans.map((f) => ({ type: 0, body: translate(f, link) })), slots = plans.map(() => this.slot()), code = pack(bodies);
     this.last = code;
-    new WebAssembly.Instance(new WebAssembly.Module(code), { nova: this.nova });
+    this.instantiate(code, slots[0], plans);
+    this.saved?.keep(plans, bodies, code, wary, facts, slots[0]);
     plans.forEach((f, n) => {
       this.slots.set(f.address, slots[n]); this.facts.set(f.address, facts.get(f.address));
       this.spans.set(f.address, f.blocks.reduce(([low, high], b) => [Math.min(low, b.pc), Math.max(high, b.list.at(-1).next)], [Infinity, 0]));
@@ -161,6 +179,8 @@ export class Machine {
     });
     this.stats.modules++; this.stats.functions += plans.length; this.stats.bytes += code.length; this.stats.ms += performance.now() - t;
   }
+
+  instantiate(code, first, list) { new WebAssembly.Instance(new WebAssembly.Module(this.naming ? called(code, list.map((f, n) => [FIRST + n, this.naming(f.address)])) : code), { nova: { ...this.nova, first } }); }
 
   divide(by, signed) { // 128 bits by 64, for the rare case where rdx is more than a sign
     const v = this.view, d = signed ? by : BigInt.asUintN(64, by), low = v.getBigUint64(SPARE, true);
@@ -184,15 +204,18 @@ export class Machine {
     else put(0, 0, 0, 0);
   }
 
-  // A function of the host that the program can call: gets (machine, rcx, rdx, r8, r9) and returns rax.
-  host(call) { this.hosts.push(call); return HOST + (this.hosts.length - 1) * 16; }
+  // A function of the host that the program can call: gets (machine, rcx, rdx, r8, r9) and returns rax. One that `waits`
+  // may return a promise of it: the program is paused until then.
+  // One that `leaps` does not return but says in memory, registers and all, where the program goes on.
+  host(call, waits = false, leaps = false) { this.hosts.push(call); if (waits) this.waits.add(call); if (leaps) this.leaps.add(call); return HOST + (this.hosts.length - 1) * 16; }
   wrap(a) {
     const call = this.hosts[(a - HOST) / 16];
     if (!call) throw new Error('call to unknown address 0x' + a.toString(16));
-    const run = () => { const value = call(this, ...GIVEN.map((r) => this.regs[r])); if (value !== undefined) this.regs[RAX] = BigInt.asIntN(64, BigInt(value)); };
+    const leaps = this.leaps.has(call), put = (value) => { if (value !== undefined && !leaps) this.regs[RAX] = BigInt.asIntN(64, BigInt(value)); }, plain = () => put(call(this, ...GIVEN.map((r) => this.regs[r])));
+    const run = PAUSES && this.waits.has(call) ? new WebAssembly.Suspending(() => { const value = call(this, ...GIVEN.map((r) => this.regs[r])); if (value instanceof Promise) return value.then(put); put(value); }) : plain;
     const c = new Body(5), s = this.slot();
     [RSP, ...GIVEN].forEach((r, k) => c.i32(0).get(k).mem('i64.store', REGS + r * 8));
-    c.call(0).get(0).op('i32.wrap_i64').mem('i64.load').i32(0).mem('i64.load', REGS + RAX * 8);
+    c.call(0); if (leaps) c.i64(-1).i64(0); else c.get(0).op('i32.wrap_i64').mem('i64.load').i32(0).mem('i64.load', REGS + RAX * 8);
     const code = module({ types: TYPES, imports: [{ module: 'nova', name: 'run', func: 5 }, MEMORY, TABLE], functions: [{ type: 0, body: c }], elements: [[s, 1]] });
     new WebAssembly.Instance(new WebAssembly.Module(code), { nova: { ...this.nova, run } });
     this.slots.set(a, s);
@@ -206,7 +229,7 @@ export class Machine {
     const head = pe + 24, asked = Number(v.getBigUint64(head + 24, true)), size = v.getUint32(head + 56, true);
     const about = (n) => ({ at: v.getUint32(head + 112 + n * 8, true), size: v.getUint32(head + 116 + n * 8, true) });
     const moves = about(5).size > 0 && (v.getUint16(head + 70, true) & 0x40 || asked % GB4 < this.top), // Windows, too, moves an older one when its place is taken
-      base = moves ? this.reserve(size) : asked, at = base % GB4;
+      base = moves ? this.place(size) : asked, at = base % GB4;
     if (!moves && at < this.top) throw new Error('the program wants to be where the layer keeps its own things');
     this.room(at + size);
     this.bytes.set(file.subarray(0, v.getUint32(head + 60, true)), at);
@@ -277,6 +300,27 @@ export class Machine {
       }
       return this.regs[RAX];
     } finally { this.running = outer; if (kept) this.bytes.set(kept, REGS); }
+  }
+  // The same for a program with threads: the call may be paused inside, so what it returns is a promise. `stack` is where
+  // a new thread's stack begins; without it the call goes on below whatever the running thread is doing.
+  async go(address, stack, ...values) {
+    this.exit ??= this.host(() => {});
+    const kept = stack ? null : this.bytes.slice(REGS, XMMS + 256);
+    let sp = (stack ?? Number(this.regs[RSP])) - 32 - Math.max(0, values.length - 4) * 8; sp -= sp % 16;
+    values.forEach((x, n) => { const w = BigInt.asIntN(64, BigInt(x)); if (n < 4) this.regs[GIVEN[n]] = w; else this.view.setBigInt64(sp + n * 8, w, true); });
+    sp -= 8; this.view.setBigInt64(sp, BigInt(this.exit), true);
+    this.regs[RSP] = BigInt(sp);
+    for (let to = address; to !== this.exit;) {
+      const slot = this.resolve(BigInt(to)), at = this.regs[RSP];
+      let f = this.pausable.get(slot);
+      if (!f) this.pausable.set(slot, f = WebAssembly.promising(this.table.get(slot)));
+      const [back, rax] = await f(at, ...GIVEN.map((r) => this.regs[r]));
+      if (back === -1n) { to = Number(this.view.getBigUint64(ODD, true)); continue; }
+      this.regs[RAX] = rax; this.regs[RSP] = at + 8n; to = Number(BigInt.asUintN(64, back));
+    }
+    const value = this.regs[RAX];
+    if (kept) this.bytes.set(kept, REGS);
+    return value;
   }
   xmm(n) { return new DataView(this.memory.buffer, XMMS + n * 16, 16); }
 }

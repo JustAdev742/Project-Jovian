@@ -48,7 +48,8 @@ const KINDS = {
   test() { const s = size(); return { does: ALL, bytes: upTo(2) ? enc([sized(0x84, s)], reg(), place(), opts(s)) : enc([sized(0xf6, s)], 0, place(), opts(s, { imm: imms(s) })) }; },
   mov() { const s = size(); return { bytes: pick([() => enc([sized(0x88, s)], reg(), place(), opts(s)), () => enc([sized(0x8a, s)], reg(), place(), opts(s)), () => enc([sized(0xc6, s)], 0, place(), opts(s, { imm: imms(s) }))])() }; },
   extend() { const s = pick([2, 4, 8]), op = pick([0xb6, 0xb7, 0xbe, 0xbf]); return { bytes: s === 8 && !upTo(3) ? enc([0x63], reg(), place(), { s }) : enc([0x0f, op], reg(), place(), opts(s, { byte: !(op & 1) })) }; },
-  lea() { const s = pick([4, 8]); return { bytes: enc([0x8d], reg(), { b: reg(), x: reg(), s: upTo(4), d: (next() | 0) >> upTo(32) }, { s }) }; },
+  lea() { const s = pick([4, 8]); return { bytes: [...(upTo(4) ? [] : [0x67]), ...enc([0x8d], reg(), { b: reg(), x: reg(), s: upTo(4), d: (next() | 0) >> upTo(32) }, { s })] }; },
+  narrow() { return { bytes: [0x67, ...enc([0x8b], reg(), mem(), { s: pick([4, 8]) })] }; }, // addresses of 32 bits
   one() { const s = size(), k = upTo(2); return { does: ALL & ~C, bytes: enc([sized(0xfe, s)], k, place(), opts(s)) }; },
   flip() { const s = size(), k = 2 + upTo(2); return { does: k === 3 ? ALL : 0, bytes: enc([sized(0xf6, s)], k, place(), opts(s)) }; },
   shift() {

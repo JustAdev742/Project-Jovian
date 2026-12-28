@@ -38,17 +38,19 @@ export function decode(view, pc) {
   const u8 = () => view.getUint8(p++ >>> 0), s8 = () => view.getInt8(p++ >>> 0);
   const s32 = () => { p += 4; return view.getInt32((p - 4) >>> 0, true); };
   const u16 = () => { p += 2; return view.getUint16((p - 2) >>> 0, true); };
-  let rex = 0, o16 = false, rep = 0, lock = false, seg = 0, b;
+  let rex = 0, o16 = false, rep = 0, lock = false, seg = 0, narrow = false, b;
   for (;;) {
     b = u8();
     if (b === 0x66) o16 = true;
     else if (b === 0xF2 || b === 0xF3) rep = b;
     else if (b === 0xF0) lock = true;
+    else if (b === 0x67) narrow = true; // addresses of 32 bits
     else if (b === 0x64 || b === 0x65) seg = b;
     else if (b === 0x2E || b === 0x3E || b === 0x26 || b === 0x36) { /* no meaning in 64-bit code */ }
     else break;
   }
   if ((b & 0xF0) === 0x40) { rex = b; b = u8(); }
+  if (narrow && ((b >= 0xA0 && b <= 0xAF && b !== 0xA8 && b !== 0xA9) || (b >= 0xE0 && b <= 0xE3))) no(`opcode 67 ${b.toString(16)}`);
   const W = rex & 8, size = W ? 8 : o16 ? 2 : 4;
   let modrm = -1, tail = 0;
   const reg8 = (n) => (rex || n < 4 || n > 7 ? { r: n } : { h: n - 4 });
@@ -69,6 +71,7 @@ export function decode(view, pc) {
     } else if (rm === 5 && mod === 0) { m.d = s32(); rip = m; tail = after; } else m.b = rm | (rex & 1 ? 8 : 0);
     if (mod === 1) m.d = s8(); else if (mod === 2) m.d = s32();
     if (seg) m.d += THREAD;
+    if (narrow) m.narrow = 1;
     return m;
   };
   const imm = (s) => ({ i: s === 1 ? s8() : s === 2 ? (u16() << 16) >> 16 : s32() });
@@ -119,7 +122,7 @@ export function decode(view, pc) {
     case 0xAA: case 0xAB: return done(rep ? 'repstos' : 'stos', { s: b & 1 ? size : 1 });
     case 0xA6: case 0xA7: case 0xAE: case 0xAF: return done('scan', { s: b & 1 ? size : 1, two: b < 0xA8, rep }); // cmps, scas
     case 0xAC: case 0xAD: if (rep) no('repeated lods'); return done('lods', { s: b & 1 ? size : 1 });
-    case 0xCD: { const n = u8(); if (n !== 0x29 && n !== 0x2c) no('interrupt ' + n); return done('trap'); } // the program gives up
+    case 0xCD: { const n = u8(); if (n === 0x2d || n === 3) return done('raise', { code: 0x80000003, at: n === 3 ? p - 1 : p + 1, on: n === 3 ? p - 1 : p }); if (n !== 0x29 && n !== 0x2c) no('interrupt ' + n); return done('trap'); } // the program gives up
     case 0xFC: return done('nop'); // cld: strings always go up here
     case 0xA8: return done('test', { s: 1, a: { r: 0 }, b: imm(1) });
     case 0xA9: return done('test', { s: size, a: { r: 0 }, b: imm(size) });
@@ -130,7 +133,7 @@ export function decode(view, pc) {
     case 0xC3: return done('ret', { pop: 0 });
     case 0xC6: case 0xC7: { const s = b & 1 ? size : 1; modrm = u8(); const e = E(s, Math.min(s, 4)); return done('mov', { s, a: e, b: imm(s) }); }
     case 0xC9: return done('leave');
-    case 0xCC: return done('trap');
+    case 0xCC: return done('trap', { code: 0x80000003, at: pc, on: pc });
     case 0xE8: { const d = s32(); return done('call', { to: p + d }); }
     case 0xE9: { const d = s32(); return done('jmp', { to: p + d }); }
     case 0xEB: { const d = s8(); return done('jmp', { to: p + d }); }
@@ -189,7 +192,7 @@ export function decode(view, pc) {
     no('opcode 66 0f 3a ' + b.toString(16));
   }
   switch (b) {
-    case 0x0B: return done('trap');
+    case 0x0B: return done('trap', { code: 0xc000001d, at: pc, on: pc });
     case 0x01: modrm = u8(); if (modrm === 0xD0) return done('ask', { what: 2 }); no('0f 01'); // xgetbv
     case 0x31: return done('ask', { what: 1 }); // rdtsc
     case 0xA2: return done('ask', { what: 0 }); // cpuid

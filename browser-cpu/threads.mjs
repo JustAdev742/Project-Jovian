@@ -1,0 +1,89 @@
+// Threads. They take turns on one core: a thread runs until it has to wait, then the next one that can go on does. The
+// browser keeps the paused ones, in the middle of whatever they were calling ("JavaScript Promise Integration").
+//
+// Only one thread runs at any moment, so nothing in the layer needs a lock of its own. What a thread has to itself, its
+// registers and the block that gs points at, lies at a fixed place in memory and is exchanged when the turn passes on.
+import { THREAD } from './decode.mjs';
+import { REGS, XMMS } from './translate.mjs';
+
+const SAVED = [[REGS, XMMS + 256 - REGS], [THREAD, 0x100]]; // [where, how many bytes]
+const TURN = 8; // milliseconds after which a thread that only looks at the clock or spins must let others go first
+
+export class Ended extends Error { constructor(code) { super('the thread ended with ' + code); this.code = code; } }
+
+export class Threads {
+  // idle(milliseconds): called when every thread waits; returns when that time has passed or when something happened.
+  // due(): when the program expects something by itself (a timer), as a time of performance.now(), or Infinity.
+  constructor(machine, { idle, due = () => Infinity }) {
+    this.m = machine; this.idle = idle; this.due = due;
+    this.all = []; this.now = null; this.last = -1; this.began = 0; this.turns = 0;
+  }
+
+  // A new thread. body() -> promise of the number it ends with; it is called on the thread itself.
+  add(id, body, held = 0) {
+    const t = { id, body, held, code: 259, over: false, resume: null, ready: null, until: Infinity, value: undefined, saved: SAVED.map(([, n]) => new Uint8Array(n)), locals: [], why: '' };
+    this.all.push(t); return t;
+  }
+
+  // Runs all threads until the first one has ended, and returns what it ended with.
+  async run() {
+    const first = this.all[0];
+    while (!first.over) {
+      const t = this.pick();
+      if (!t) { await this.rest(); continue; }
+      this.enter(t); this.turn?.(); this.began = performance.now(); this.turns++;
+      const paused = new Promise((go) => { this.paused = go; });
+      if (t.body) this.begin(t); else { const go = t.resume, value = t.value; t.resume = t.ready = null; t.value = undefined; go(value); }
+      await paused;
+      if (this.error) throw this.error;
+    }
+    return first.code;
+  }
+  begin(t) {
+    const body = t.body; t.body = null;
+    body().then((code) => { t.code = Number(code); }, (e) => { if (e instanceof Ended) t.code = e.code; else { this.error = e; e.thread = t; } })
+      .finally(() => { t.over = true; if (!this.error) this.all = this.all.filter((o) => o !== t || o === this.all[0]); this.paused(); });
+  }
+  enter(t) {
+    if (this.now === t) return;
+    SAVED.forEach(([at, n], k) => { if (this.now) this.now.saved[k].set(this.m.bytes.subarray(at, at + n)); this.m.bytes.set(t.saved[k], at); });
+    this.now = t;
+  }
+
+  // The next thread that can go on, in turn.
+  pick() {
+    const n = this.all.length, now = performance.now();
+    for (let k = 1; k <= n; k++) {
+      const at = (this.last + k) % n, t = this.all[at];
+      if (t.over || t.held > 0) continue;
+      if (t.body) { this.last = at; return t; }
+      if (!t.ready) continue;
+      const value = t.ready();
+      if (value !== undefined) t.value = value; else if (now < t.until) continue; else t.value = undefined;
+      this.last = at; return t;
+    }
+    return null;
+  }
+  async rest() {
+    let until = this.due();
+    for (const t of this.all) if (!t.over && t.held <= 0) until = Math.min(until, t.until);
+    if (this.idle(Math.max(0, until - performance.now())) === false) throw new Error('every thread waits for another one:\n' + this.all.filter((t) => !t.over).map((t) => `  thread ${t.id}: ${t.held > 0 ? 'not started' : t.why || 'waiting'}`).join('\n'));
+  }
+
+  // Makes the running thread wait until ready() gives something other than undefined, or until the time is up. Gives what
+  // ready() gave, or undefined. When there is nothing to wait for it answers directly, without a promise, which is much faster.
+  wait(ready, ms = Infinity, why = '') {
+    const value = ready();
+    if (value !== undefined || ms <= 0) return value;
+    return this.leave(ready, ms, why);
+  }
+  leave(ready, ms, why) {
+    const t = this.now; t.ready = ready; t.until = ms === Infinity ? Infinity : performance.now() + ms; t.why = why;
+    return new Promise((go) => { t.resume = go; this.paused(); });
+  }
+  // Lets the others go first, if there are any and this one has had its turn.
+  yield(always = false) { return this.all.length > 1 && (always || performance.now() - this.began > TURN) ? this.leave(() => 0, 0, 'its turn') : 0; }
+}
+
+// Calls `then` with the value now, or once it is there.
+export const after = (value, then) => (value instanceof Promise ? value.then(then) : then(value));

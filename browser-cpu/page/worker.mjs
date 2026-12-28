@@ -1,6 +1,7 @@
 // Runs one Windows program, away from the page so that the page never freezes. A Windows program expects to wait inside
 // a function until something happens, and only a worker may do that. Input comes through shared memory; pictures go back as messages.
 import { Machine } from '../machine.mjs';
+import { Saved } from '../saved.mjs';
 import { Disk, Windows } from '../windows.mjs';
 import { WRITTEN, READ, SHOWN, FIRST, EACH, PLACES } from './ring.mjs';
 
@@ -24,26 +25,81 @@ function events(ring) {
   };
 }
 
-self.onmessage = async ({ data: { file, files = [], name, args, shared } }) => {
-  const ring = new Int32Array(shared), idle = new Int32Array(new SharedArrayBuffer(4)), disk = new Disk(), reader = new FileReaderSync();
-  for (const f of files) disk.add('C:\\nova\\' + f.name, f.size, (from, to) => { const part = new Uint8Array(reader.readAsArrayBuffer(f.slice(from, from + to.length))); to.set(part); return part.length; });
-  let sent = 0;
-  const machine = new Machine({ megabytes: 64 });
-  const host = {
-    disk, print: (text) => postMessage({ print: text }), wait: (ms) => { Atomics.wait(idle, 0, 0, ms); },
-    screen: {
-      open: (title, width, height) => postMessage({ open: { title, width, height } }), title: (title) => postMessage({ title }), hold: (on) => postMessage({ hold: on }), next: events(ring),
-      frame(pixels, width, height) {
-        postMessage({ frame: pixels.buffer, width, height }, [pixels.buffer]);
-        sent = (sent + 1) | 0; const shown = Atomics.load(ring, SHOWN); // one picture may wait to be shown, not a queue of them
-        if (((sent - shown) | 0) > 1) Atomics.wait(ring, SHOWN, shown, 100);
-      },
-    },
+// ---- files: the ones the player chose, or a folder that the server on this PC reads. Only the pieces a program asks for.
+const PIECE = 1 << 18, MANY = 256; // pieces of 256 KB, and how many stay in memory
+function reader(get) { // get(file, from, to) -> bytes
+  const near = new Map();
+  return (f, id) => (from, out) => {
+    const end = Math.min(f.size, from + out.length); let at = from;
+    if (out.length >= PIECE * 4) { if (end > from) out.set(get(f, from, end)); return Math.max(0, end - from); }
+    while (at < end) {
+      const n = Math.floor(at / PIECE), key = id * 1e7 + n; let b = near.get(key);
+      if (b) near.delete(key); else { b = get(f, n * PIECE, Math.min(f.size, (n + 1) * PIECE)); if (near.size >= MANY) near.delete(near.keys().next().value); }
+      near.set(key, b); const part = b.subarray(at - n * PIECE, end - n * PIECE); out.set(part, at - from); at += part.length;
+    }
+    return Math.max(0, end - from);
   };
-  const windows = new Windows(machine, host);
+}
+const slices = new FileReaderSync(), chosen = reader((f, from, to) => new Uint8Array(slices.readAsArrayBuffer(f.slice(from, to))));
+const served = reader((f, from, to) => {
+  const q = new XMLHttpRequest(); q.open('GET', f.url, false); q.responseType = 'arraybuffer'; q.setRequestHeader('range', `bytes=${from}-${to - 1}`); q.send();
+  if (q.status !== 206 || q.response.byteLength !== to - from) throw new Error('a file of the program could not be read: ' + f.path);
+  return new Uint8Array(q.response);
+});
+
+// ---- translated code stays in this browser, so that a program starts faster the next time. It is only used by the same
+// version of this layer, and only where the program's own code is still the same (see saved.mjs).
+async function shelf(program, size) {
   try {
-    const bytes = new Uint8Array(await file.arrayBuffer());
-    const code = windows.run(bytes, { name, args });
-    postMessage({ ended: code, stats: machine.stats });
-  } catch (e) { postMessage({ stopped: e.message, where: String(e.stack), stats: machine.stats }); }
+    const parts = await Promise.all(['decode', 'flow', 'translate', 'wasm', 'machine', 'windows', 'saved'].map(async (n) => (await fetch(`../${n}.mjs`)).text()));
+    const sum = [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(parts.join('\n'))))].slice(0, 8).map((n) => n.toString(16).padStart(2, '0')).join('');
+    const folder = await (await navigator.storage.getDirectory()).getDirectoryHandle('code', { create: true }), start = `${program.toLowerCase()}-${size}-`, name = start + sum;
+    for await (const old of folder.keys()) if (old.startsWith(start) && old !== name) await folder.removeEntry(old).catch(() => {});
+    return await (await folder.getFileHandle(name, { create: true })).createSyncAccessHandle();
+  } catch { return null; } // private windows, a full disk, or the same program in another tab: it works without
+}
+function take(file) { // the length comes first and is written last, so a half-written file is never used
+  const head = new BigUint64Array(1), size = file.getSize(); if (size < 9) return null;
+  file.read(head, { at: 0 }); if (Number(head[0]) !== size - 8) return null;
+  const b = new Uint8Array(size - 8); file.read(b, { at: 8 }); return b;
+}
+function put(file, b) { try { file.truncate(0); file.write(b, { at: 8 }); file.flush(); file.write(new BigUint64Array([BigInt(b.length)]), { at: 0 }); file.flush(); } catch { try { file.truncate(0); } catch { /* no room */ } } }
+
+// ---- letters for programs that draw text themselves: how much of each dot they cover
+const pen = new OffscreenCanvas(1, 1).getContext('2d', { willReadFrequently: true });
+function letters(text, { size, weight, name = '' }) {
+  const font = `${weight} ${size}px "${name.replace(/["\\]/g, '')}", "Segoe UI", sans-serif`; pen.font = font;
+  const m = pen.measureText(text), width = Math.max(1, Math.ceil(m.width)), up = Math.ceil(m.fontBoundingBoxAscent), height = Math.max(1, up + Math.ceil(m.fontBoundingBoxDescent));
+  pen.canvas.width = width; pen.canvas.height = height; pen.font = font; pen.fillText(text, 0, up);
+  const d = pen.getImageData(0, 0, width, height).data; return { width, height, alpha: Uint8Array.from({ length: width * height }, (_, k) => d[k * 4 + 3]) };
+}
+
+// files: [{ path, size, file } or { path, size, url }] ; program: the path of the one to run
+self.onmessage = async ({ data: { files, program, args = '', megabytes = 64, shared } }) => {
+  const ring = new Int32Array(shared), idle = new Int32Array(new SharedArrayBuffer(4)), disk = new Disk();
+  files.forEach((f, id) => disk.add('C:\\nova\\' + f.path.replaceAll('/', '\\'), f.size, f.url ? served(f, id) : chosen(f.file, id)));
+  const own = files.find((f) => f.path === program), name = program.split('/').pop(), folder = program.split('/').slice(0, -1);
+  let sent = 0, machine, saved, known = 0, box = null;
+  const remember = () => { if (box && saved && saved.fresh - known > 200) { known = saved.fresh; put(box, saved.write()); } };
+  try {
+    box = await shelf(name, own.size);
+    machine = new Machine({ megabytes }); saved = new Saved(machine, box && take(box));
+    const host = {
+      disk, letters, print: (text) => postMessage({ print: text }), wait: (ms) => { Atomics.wait(idle, 0, 0, ms); },
+      screen: {
+        open: (title, width, height, bare) => postMessage({ open: { title, width, height, bare } }), title: (title) => postMessage({ title }), hold: (on) => postMessage({ hold: on }), next: events(ring),
+        frame(pixels, width, height) {
+          postMessage({ frame: pixels.buffer, width, height }, [pixels.buffer]);
+          sent = (sent + 1) | 0; if (sent === 1) remember();
+          const shown = Atomics.load(ring, SHOWN); // one picture may wait to be shown, not a queue of them
+          if (((sent - shown) | 0) > 1) Atomics.wait(ring, SHOWN, shown, 100);
+        },
+      },
+    };
+    const windows = new Windows(machine, host); windows.home = ['C:', 'nova', ...folder].join('\\');
+    const bytes = new Uint8Array(own.size); disk.files.get(`${windows.home}\\${name}`.toLowerCase()).read(0, bytes);
+    const code = await windows.run(bytes, { name, args });
+    remember(); postMessage({ ended: code, stats: machine.stats });
+  } catch (e) { try { remember(); } catch { /* what stopped it matters more */ } postMessage({ stopped: e.message, where: String(e.stack), stats: machine?.stats }); }
+  box?.close();
 };

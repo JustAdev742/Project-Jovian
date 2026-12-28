@@ -76,7 +76,7 @@ export function effects(i) {
 // Packed operations whose result also depends on what the destination held.
 const FOLLOWS = new Set(['fadd', 'fsub', 'fmul', 'fdiv', 'fmin', 'fmax', 'fcmpv', 'fhadd']);
 
-const ENDS = new Set(['jmp', 'jcc', 'ret', 'jmpr', 'switch', 'trap', 'missing']);
+const ENDS = new Set(['jmp', 'jcc', 'ret', 'jmpr', 'switch', 'trap', 'missing', 'raise']);
 
 // A `jmp register` at the end of a switch. Microsoft's compiler reads how far the case is from the start of the
 // program out of a table: cmp n, last / ja other / [movzx n, byte [base + n + ...]] / mov r, [base + n*4 + table] / add r, base / jmp r.
@@ -110,7 +110,10 @@ function cases(view, trail, jump, image) {
 
 // The blocks of the function that starts at `entry`. `isFunction(address)`: a jump there leaves this function.
 // `inside(address)`: the blocks of a small function to put in place of a call to it, or null.
-export function discover(view, entry, isFunction = () => false, image = null, limit = 20000, inside = null) {
+// A function too long to translate as one is cut into stretches of addresses: a jump out of the stretch around `entry`
+// goes to another function, which has a stretch of its own. (Few jumps are that long, so the pieces hardly overlap.)
+const BEFORE = 0x2000, AFTER = 0x6000;
+export function discover(view, entry, isFunction = () => false, image = null, limit = 20000, inside = null, handled = false, stretch = false) {
   const at = new Map(), leaders = new Set([entry]), todo = [[entry, []]], calls = new Set();
   while (todo.length) {
     let [pc, trail] = todo.pop();
@@ -120,7 +123,9 @@ export function discover(view, entry, isFunction = () => false, image = null, li
         if (!(e instanceof Unsupported) && !(e instanceof RangeError)) throw e;
         i = { pc, next: pc, op: 'missing', why: e.message };
       }
-      if (at.size > limit) i = { pc, next: pc, op: 'jmp', to: pc, leaves: true }; // the rest becomes a function of its own
+      if (handled && i.op === 'trap' && i.code) i = { ...i, op: 'raise' }; // an error the program may want to handle itself
+      if (at.size > limit) { if (!stretch && limit === 20000) return discover(view, entry, isFunction, image, limit, inside, handled, true); i = { pc, next: pc, op: 'jmp', to: pc, leaves: true, long: true }; }
+      if (stretch && pc !== entry && (pc < entry - BEFORE || pc >= entry + AFTER)) i = { pc, next: pc, op: 'jmp', to: pc, leaves: true, long: true }; // the rest becomes a function of its own
       if (i.op === 'jmpr') i = cases(view, trail, i, image) ?? i;
       at.set(pc, i); trail.push(i); if (trail.length > 24) trail.shift();
       if (i.op === 'call') calls.add(i.to);
@@ -174,7 +179,7 @@ export function small(view, entry, known) {
   const f = discover(view, entry, () => false, null, SMALL);
   if (size) return f;
   const list = f.blocks.flatMap((b) => b.list), calls = list.some((i) => i.op === 'call' || i.op === 'callr');
-  let good = list.length <= (calls ? SMALL / 2 : SMALL) && !list.some((i) => i.leaves || i.op === 'jmpr' || i.op === 'switch' || i.op === 'missing' || i.op === 'ask');
+  let good = list.length <= (calls ? SMALL / 2 : SMALL) && !list.some((i) => i.leaves || i.op === 'jmpr' || i.op === 'switch' || i.op === 'missing' || i.op === 'raise' || i.op === 'ask');
   if (good) good = !frame(shape(f), () => UNKNOWN).open && list.some((i) => i.op === 'ret');
   known.set(entry, good ? list.length : 0);
   return good ? discover(view, entry, () => false, null, SMALL) : null;
@@ -293,7 +298,7 @@ export function frame(f, about) {
   let writes = 0, open = false;
   for (const b of f.blocks) {
     const i = b.list.at(-1);
-    if (i.op === 'jmpr' || i.op === 'missing') open = true;
+    if (i.op === 'jmpr' || i.op === 'missing' || i.op === 'raise') open = true;
     else if (i.op === 'ret' || i.leaves) {
       const g = i.leaves ? about(i) : null;
       if (!i.good || g?.open) open = true; else writes |= ~i.own | (g?.writes ?? 0);
@@ -303,7 +308,7 @@ export function frame(f, about) {
   return open ? UNKNOWN : { reads: 0, writes: (writes & SCRATCH) >>> 0, open: false };
 }
 
-const CALL = new Set(['call', 'callr']), LAST = new Set(['ret', 'jmpr', 'trap', 'missing']);
+const CALL = new Set(['call', 'callr']), LAST = new Set(['ret', 'jmpr', 'trap', 'missing', 'raise']);
 
 // For every instruction: what must be stored to memory before it (saves), which of the four given registers come
 // straight from here (pass), and which registers and flags somebody still looks at after it (live, flags).

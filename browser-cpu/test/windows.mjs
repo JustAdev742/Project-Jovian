@@ -8,8 +8,10 @@ import { fileURLToPath } from 'node:url';
 import { Machine } from '../machine.mjs';
 import { Disk, Windows } from '../windows.mjs';
 
+// Threads need a program that can be paused, which Node 24 has behind a switch.
+if (typeof WebAssembly.Suspending !== 'function') process.exit(spawnSync(process.execPath, ['--experimental-wasm-jspi', ...process.argv.slice(1)], { stdio: 'inherit' }).status);
 const out = fileURLToPath(new URL('../bench/out/', import.meta.url)), sleeper = new Int32Array(new SharedArrayBuffer(4));
-function layer(file, args) {
+async function layer(file, args) {
   let text = ''; const disk = new Disk(), folder = path.dirname(path.resolve(file));
   if (process.argv[2]) for (const name of fs.readdirSync(folder).filter((n) => /\.dll$/i.test(n))) {
     const at = path.join(folder, name);
@@ -17,20 +19,20 @@ function layer(file, args) {
   }
   const m = new Machine({ megabytes: 64 }), w = new Windows(m, { disk, print: (s) => { text += s; }, wait: (ms) => { Atomics.wait(sleeper, 0, 0, ms); } });
   const t = performance.now(); let code, error;
-  try { code = w.run(new Uint8Array(fs.readFileSync(file)), { name: path.basename(file), args: args.join(' ') }); } catch (e) { error = e; }
+  try { code = await w.run(new Uint8Array(fs.readFileSync(file)), { name: path.basename(file), args: args.join(' ') }); } catch (e) { error = e; }
   return { text: text.replace(/\r\n/g, '\n'), code, error, ms: performance.now() - t, m, w };
 }
 const real = (file, args) => { const t = performance.now(), r = spawnSync(file, args, { encoding: 'utf8', cwd: out }); return { text: r.stdout.replace(/\r\n/g, '\n'), code: r.status, ms: performance.now() - t }; };
 const about = (r) => `${r.m.stats.functions} functions, ${r.m.stats.instructions} instructions, translated in ${r.m.stats.ms.toFixed(0)} ms, ${[...r.w.used.values()].filter((u) => u.calls).length} Windows functions used`;
 
 if (process.argv[2]) {
-  const r = layer(process.argv[2], process.argv.slice(3));
+  const r = await layer(process.argv[2], process.argv.slice(3));
   console.log(r.text); console.log(r.error ? `STOPPED: ${r.error.stack.split('\n').slice(0, 6).join('\n')}` : `ended with ${r.code}`, `after ${r.ms.toFixed(0)} ms | ${about(r)}`);
 } else {
   let wrong = 0;
-  const strip = { probe: (s) => s, hills: (s) => s.replace(/[\d.]+ ms|[\d.]+ a second/g, '#') };
-  for (const [name, args] of [['probe', ['one', 'two']], ['hills', ['--bench', '120']]]) {
-    const file = path.join(out, name + '.exe'), a = real(file, args), b = layer(file, args), same = !b.error && a.code === b.code && strip[name](a.text) === strip[name](b.text);
+  const strip = { probe: (s) => s, crowd: (s) => s, faults: (s) => s, hills: (s) => s.replace(/[\d.]+ ms|[\d.]+ a second/g, '#') };
+  for (const [name, args] of [['probe', ['one', 'two']], ['crowd', []], ['faults', []], ['hills', ['--bench', '120']]]) {
+    const file = path.join(out, name + '.exe'), a = real(file, args), b = await layer(file, args), same = !b.error && a.code === b.code && strip[name](a.text) === strip[name](b.text);
     console.log(`${name}: ${same ? 'the same as on Windows' : 'DIFFERENT'} | ${about(b)}`);
     if (name === 'hills') console.log(`  Windows: ${a.text.trim()}\n  layer:   ${b.text.trim()}`);
     if (!same) {

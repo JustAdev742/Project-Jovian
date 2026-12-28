@@ -8,9 +8,9 @@ import { Body, EXACT, I32, I64, F32, F64, V128 } from './wasm.mjs';
 import { arrange, discover, prefer, shape, small, C, P, Z, S, O, ALL, SCRATCH, UNKNOWN, flagsOf } from './flow.mjs';
 
 // Windows never maps the first 64 KB, so the layer keeps its own things there.
-export const REGS = 0x100, ODD = 0x180, SPARE = 0x188, XMMS = 0x200, CACHE = 0x1000; // CACHE: 1024 x { low half of an address, its table slot }
-// Every module begins with the same functions: four from outside, then helpers() below.
-export const IMPORTS = { resolve: 0, stop: 1, divide: 2, ask: 3 }, HELPERS = { find: 4, odd: 5 }, FIRST = 6;
+export const REGS = 0x100, ODD = 0x180, SPARE = 0x188, XMMS = 0x200, LOOK = 0x300, FAULT = 0x3a0, RAISE = 0x7ff000010000, CACHE = 0x1000; // LOOK: only for finding faults, the last instruction and what the registers held. // CACHE: 1024 x { low half of an address, its table slot }
+// Every module begins with the same functions: five from outside, then helpers() below.
+export const IMPORTS = { resolve: 0, stop: 1, divide: 2, ask: 3, spin: 4 }, HELPERS = { find: 5, odd: 6 }, FIRST = 7;
 // Type 0 is every translated function: (stack pointer, rcx, rdx, r8, r9) -> (address it returns to, rax).
 export const TYPES = [[[I64, I64, I64, I64, I64], [I64, I64]], [[I64], [I32]], [[I64, I32], []], [[I64, I32, I32], []], [[I64, I64, I64, I64], []], [[], []]];
 const HANDED = [4, 1, 2, 8, 9];
@@ -26,10 +26,10 @@ const FLAG_NAMES = [[C, 'C'], [P, 'P'], [Z, 'Z'], [S, 'S'], [O, 'O']];
 export function plan(view, entry, link) {
   let room = 600; // instructions to add to this function by putting small ones inside it
   const inside = (a) => { const g = room > 0 && link.known ? small(view, a, link.known) : null; if (g) room -= link.known.get(a); return g; };
-  const f = shape(discover(view, entry, link.isFunction, link.image, undefined, inside));
+  const f = shape(discover(view, entry, link.isFunction, link.image, undefined, inside, link.handled));
   f.address = entry; f.targets = [];
   f.about = (i) => (typeof i.to === 'number' ? link.about(i.to) : UNKNOWN);
-  for (const b of f.blocks) for (const i of b.list) if (i.op === 'call' || i.leaves) f.targets.push(i.to);
+  for (const b of f.blocks) for (const i of b.list) if (i.op === 'call' || (i.leaves && !i.long)) f.targets.push(i.to);
   return f;
 }
 
@@ -132,6 +132,7 @@ class Function_ {
       this.i = i;
       if (this.finish(b, i)) return;
       const name = i.op;
+      if (this.link.look) { c.i32(0).i64(i.pc).mem('i64.store', LOOK); for (let r = 0; r < 16; r++) c.i32(0).get(this.R[r]).mem('i64.store', LOOK + 8 + r * 8); }
       if (!this[name + '_']) { c.i64(i.pc).i32(1).call(IMPORTS.stop).op('unreachable'); return; }
       // An operation that leaves some flags alone must not lose the ones still waiting to be computed.
       if (i.fx.fw && this.pending) { const kept = i.flags & ~i.fx.fw; if (kept) this.settle(kept); }
@@ -178,6 +179,9 @@ class Function_ {
         c.op('return'); return true;
       }
       case 'trap': this.save(i.saves); c.i64(i.pc).i32(0).call(IMPORTS.stop).op('unreachable'); return true;
+      case 'raise': // see raise() in windows.mjs: a handler decides where to go on, and with which registers
+        this.save(i.saves); c.i32(0).i64(i.at).mem('i64.store', FAULT).i32(0).i64(i.on).mem('i64.store', FAULT + 8).i32(0).i64(i.code).mem('i64.store', FAULT + 16);
+        c.i64(RAISE); this.away(this.keep(I64)); return true;
       case 'missing': this.save(i.saves); c.i64(i.pc).i32(1).call(IMPORTS.stop).i64(i.pc); this.away(this.keep(I64)); return true; // comes back if the code is different by now
     }
     return false;
@@ -347,6 +351,7 @@ class Function_ {
   lea_(i) {
     const c = this.c, m = i.b;
     if (i.s < 8) { const off = this.addr(m); if (off) c.i32(off).op('i32.add'); this.setReg(i.a, i.s); return; }
+    if (m.narrow) { const off = this.addr(m); if (off) c.i32(off).op('i32.add'); c.op('i64.extend_i32_u').set(this.R[i.a.r]); return; }
     if (m.b < 0 && m.x < 0) { c.i64(m.d).set(this.R[i.a.r]); return; }
     if (m.b >= 0) c.get(this.R[m.b]);
     if (m.x >= 0) { c.get(this.R[m.x]); if (m.s) c.i64(m.s).op('i64.shl'); if (m.b >= 0) c.op('i64.add'); }
@@ -736,7 +741,7 @@ class Function_ {
     c.get(b); this.push(i.a, s); this.cond(i.cc); c.op('select'); this.setReg(i.a, s);
   }
   nop_() {}
-  pause_() {}
+  pause_() { this.c.call(IMPORTS.spin); } // it waits for another thread, so let that one go on
   repmovs_(i) {
     const c = this.c, s = i.s, step = Math.log2(s), [src, dst, n] = [RSI, RDI, RCX].map((r) => this.R[r]);
     c.get(n).op('i32.wrap_i64').i32(step).op('i32.shl'); const size = this.keep(I32);

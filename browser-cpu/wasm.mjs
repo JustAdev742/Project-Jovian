@@ -104,7 +104,8 @@ export class Body {
 const append = (to, from) => { for (let i = 0; i < from.length; i++) to.push(from[i]); };
 
 // types: [[params], [results]]; imports: {module, name, func | memory | table}; functions: {type, body}; elements: [table slot, function index]
-export function module({ types, imports, functions, elements = [], exports = [] }) {
+// block: [first function, how many], put into the table one after another from the slot that the imported number says.
+export function module({ types, imports, functions, elements = [], exports = [], block = null }) {
   const file = [0, 0x61, 0x73, 0x6d, 1, 0, 0, 0];
   const section = (id, count, write) => { const s = []; unsigned(s, count); write(s); file.push(id); unsigned(file, s.length); append(file, s); };
   const text = (s, t) => { const b = new TextEncoder().encode(t); unsigned(s, b.length); append(s, b); };
@@ -112,11 +113,12 @@ export function module({ types, imports, functions, elements = [], exports = [] 
   section(2, imports.length, (s) => {
     for (const i of imports) {
       text(s, i.module); text(s, i.name);
-      if (i.func !== undefined) { s.push(0); unsigned(s, i.func); } else if (i.memory) { s.push(2, i.memory.max ? 1 : 0); unsigned(s, i.memory.min); if (i.memory.max) unsigned(s, i.memory.max); } else { s.push(1, 0x70, 0); unsigned(s, i.table.min); }
+      if (i.func !== undefined) { s.push(0); unsigned(s, i.func); } else if (i.number) s.push(3, 0x7f, 0); else if (i.memory) { s.push(2, i.memory.max ? 1 : 0); unsigned(s, i.memory.min); if (i.memory.max) unsigned(s, i.memory.max); } else { s.push(1, 0x70, 0); unsigned(s, i.table.min); }
     }
   });
   section(3, functions.length, (s) => { for (const f of functions) unsigned(s, f.type); });
   if (exports.length) section(7, exports.length, (s) => { for (const [name, f] of exports) { text(s, name); s.push(0); unsigned(s, f); } });
+  if (block) section(9, 1, (s) => { s.push(0, 0x23, 0, 0x0b); unsigned(s, block[1]); for (let k = 0; k < block[1]; k++) unsigned(s, block[0] + k); });
   if (elements.length) section(9, elements.length, (s) => { for (const [slot, f] of elements) { s.push(0, 0x41); signed(s, slot); s.push(0x0b, 1); unsigned(s, f); } });
   section(10, functions.length, (s) => {
     for (const { body } of functions) {
