@@ -1,14 +1,16 @@
-// node serve.mjs [port] [folder of a game] [Nova's server] : the page, on this PC only. Shared memory in a browser needs the two
+// node serve.mjs [port] [folder of a game] [Nova's server] [--direct] : the page, on this PC only. Shared memory in a browser needs the two
 // "cross-origin" lines below. A game's folder is read from this PC's disk, piece by piece, and never leaves the PC.
 // With a game, the launcher's own proxy (nova-proxy) runs beside it, and the tab's connections go through that to Nova.
+// --direct tries the way it works from Nova's own server instead: the tab does everything itself, and this only passes on what the game asks.
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import http from 'node:http';
+import https from 'node:https';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { between, direct } from './between.mjs';
 
-const here = path.dirname(fileURLToPath(import.meta.url)), fonts = path.join(here, '../Launcher/node_modules/@fontsource-variable'), port = Number(process.argv[2] ?? 3572), folder = process.argv[3], nova = process.argv[4] ?? 'https://project-nova-4doh.onrender.com';
+const here = path.dirname(fileURLToPath(import.meta.url)), fonts = path.join(here, '../Launcher/node_modules/@fontsource-variable'), args = process.argv.slice(2).filter((a) => a !== '--direct'), alone = process.argv.includes('--direct'), port = Number(args[0] ?? 3572), folder = args[1], nova = args[2] ?? 'https://project-nova-4doh.onrender.com';
 const PROXY = port + 1, CHAT = port + 2, pages = [`http://127.0.0.1:${port}`, `http://localhost:${port}`]; // the proxy's own doors, beside the ones a launcher may be using
 const FILES = {
   '/page/': 'page/index.html', '/page/worker.mjs': 'page/worker.mjs', '/page/ring.mjs': 'page/ring.mjs', '/page/folder.mjs': 'page/folder.mjs', '/programs/hills.exe': 'bench/out/hills.exe',
@@ -28,6 +30,7 @@ function list(d) {
 }
 if (folder) list(folder);
 
+const home = new URL(nova), pass = (q) => (home.protocol === 'https:' ? https : http).request({ protocol: home.protocol, hostname: home.hostname, port: home.port, path: q.url, method: q.method, headers: { ...q.headers, host: home.host } });
 const answer = (r, status, what) => r.writeHead(status, { ...HEAD, 'content-type': 'application/json' }).end(JSON.stringify(what));
 // Signing in, with the same account as in the launcher. The password goes on to Nova's server and is not kept or written down.
 function signIn(q, r) {
@@ -38,10 +41,13 @@ function signIn(q, r) {
 
 const server = http.createServer((q, r) => {
   if (![`127.0.0.1:${port}`, `localhost:${port}`].includes(q.headers.host)) { r.writeHead(403).end('Not here'); return; } // another site's name that points at this PC
-  const at = new URL(q.url, 'http://x').pathname;
+  const at = q.url.split('?')[0]; // the game also asks for "//", which is no address to new URL()
   if (at === '/') { r.writeHead(302, { location: '/page/' }).end(); return; }
   if (folder && at === '/sign-in' && q.method === 'POST') { signIn(q, r); return; }
-  if (at === '/game/') { game.clear(); if (folder) list(folder); /* the launcher may have changed some since */ r.writeHead(200, { ...HEAD, 'content-type': 'application/json' }).end(JSON.stringify({ nova, files: [...game].map(([url, { size }]) => ({ url, size })) })); return; }
+  if (at === '/game/') { game.clear(); if (folder) list(folder); /* the launcher may have changed some since */ r.writeHead(200, { ...HEAD, 'content-type': 'application/json' }).end(JSON.stringify({ nova: !!folder, direct: alone, files: [...game].map(([url, { size }]) => ({ url, size })) })); return; }
+  if (folder && pages.includes(q.headers.origin ?? pages[0]) && (at === '/nova/api/doctor/ingest' || (alone && !Object.hasOwn(FILES, at) && !at.startsWith('/game/')))) { // the tab's reports, and with --direct everything the game asks
+    q.pipe(pass(q).on('response', (a) => { r.writeHead(a.statusCode, a.headers); a.pipe(r); }).on('error', () => (r.headersSent ? r.destroy() : answer(r, 502, {})))); return;
+  }
   const part = game.get(at);
   if (part) {
     const range = /^bytes=(\d+)-(\d+)$/.exec(q.headers.range ?? ''), from = range ? Number(range[1]) : 0, to = Math.min(range ? Number(range[2]) : Infinity, part.size - 1);
@@ -63,7 +69,15 @@ const known = async (address, at) => {
   await asking; return matches.has(key);
 };
 
-if (folder) {
+if (folder && alone) server.on('upgrade', (q, s, first) => {
+  if (!pages.includes(q.headers.origin)) { s.end('HTTP/1.1 403 Forbidden\r\n\r\n'); return; }
+  s.on('error', () => {});
+  pass(q).on('response', (a) => s.end(`HTTP/1.1 ${a.statusCode} ${a.statusMessage}\r\n\r\n`)).on('error', () => s.destroy()).on('upgrade', (a, up, more) => {
+    up.on('error', () => s.destroy()); s.on('close', () => up.destroy()); up.on('close', () => s.destroy()); up.setNoDelay(); s.setNoDelay();
+    s.write(`HTTP/1.1 101 Switching Protocols\r\n${a.rawHeaders.map((h, k) => (k % 2 ? `${h}\r\n` : `${h}: `)).join('')}\r\n`); if (more.length) s.write(more); if (first.length) up.write(first); up.pipe(s); s.pipe(up);
+  }).end();
+});
+if (folder && !alone) {
   // The game asks for the ports it knows from the launcher: 3551 for everything, 3553 for the chat of old versions.
   between(server, { origins: pages, doors: new Map([[3551, { host: '127.0.0.1', port: PROXY }], [3553, { host: '127.0.0.1', port: CHAT }]]), datagrams: direct(known) });
   const env = { ...process.env, NOVA_PROXY_PORT: String(PROXY), NOVA_OLD_CHAT_PORT: String(CHAT), NOVA_COORDINATOR: nova, NOVA_LOCAL_AGENT: 'http://127.0.0.1:1' }; // a tab hosts no matches

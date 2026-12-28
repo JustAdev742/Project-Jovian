@@ -271,9 +271,10 @@ $('play').onclick = async () => {
 $('another').onclick = async () => { trouble(''); try { kept = await folder.choose(); agreed = ''; name(); $('play').focus(); } catch { /* the player changed their mind */ } };
 $('folder').onchange = () => { const files = [...$('folder').files]; $('folder').value = ''; if (files.length) play(files.map((file) => ({ path: file.webkitRelativePath, size: file.size, file }))); };
 try {
-  const l = await (await fetch('../game/')).json(); direct = !!l.direct; server = direct ? location.origin : l.nova ?? '';
+  const l = await (await fetch('../game/')).json(); direct = !!l.direct; server = direct || l.nova ? location.origin : '';
   if (direct || l.files?.length) {
-    if (direct) { kept = await folder.last(); for (const id of ['hills', 'lanterns']) $(id).hidden = true; } else offered = l.files.map(({ url, size }) => ({ url, size, path: decodeURIComponent(url.slice('/game/'.length)) }));
+    if (direct) for (const id of ['hills', 'lanterns']) $(id).hidden = true;
+    if (!l.files?.length) kept = await folder.last(); else offered = l.files.map(({ url, size }) => ({ url, size, path: decodeURIComponent(url.slice('/game/'.length)) }));
     $('enter').textContent = ENTER(); signedIn(null); $('title').textContent = START.title = 'Fortnite 1.10, inside this tab';
     $('say').textContent = START.say = 'Your own copy of the game runs in this tab. It isn’t streamed, and nothing gets installed.';
     $('more').textContent = START.more = `Sign in with the same account as in the Nova launcher. The lobby works. Joining a match is still being tested. If the game stops, the error is sent to Nova.`;

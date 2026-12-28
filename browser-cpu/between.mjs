@@ -56,7 +56,7 @@ export function between(server, { path = '/net', origins, doors, datagrams }) {
   server.on('upgrade', (q, line) => {
     line.on('error', () => line.destroy());
     const key = q.headers['sec-websocket-key'];
-    if (new URL(q.url, 'http://x').pathname !== path || !origins.includes(q.headers.origin) || !key) { line.end('HTTP/1.1 403 Forbidden\r\nconnection: close\r\n\r\n'); return; }
+    if (q.url.split('?')[0] !== path || !origins.includes(q.headers.origin) || !key) { line.end('HTTP/1.1 403 Forbidden\r\nconnection: close\r\n\r\n'); return; }
     line.write(`HTTP/1.1 101 Switching Protocols\r\nupgrade: websocket\r\nconnection: Upgrade\r\nsec-websocket-accept: ${createHash('sha1').update(key + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11').digest('base64')}\r\n\r\n`);
     line.setNoDelay(true);
     const open = new Map(), loose = new Map(), say = (id, kind, data = new Uint8Array(0)) => line.writable && line.write(frame(2, pack(id, kind, data)));
