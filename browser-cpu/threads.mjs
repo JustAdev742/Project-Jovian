@@ -3,10 +3,10 @@
 //
 // Only one thread runs at any moment, so nothing in the layer needs a lock of its own. What a thread has to itself, its
 // registers and the block that gs points at, lies at a fixed place in memory and is exchanged when the turn passes on.
-import { THREAD } from './decode.mjs';
+import { THREAD, OWN, OWNS } from './decode.mjs';
 import { REGS, XMMS } from './translate.mjs';
 
-const SAVED = [[REGS, XMMS + 256 - REGS], [THREAD, 0x100]]; // [where, how many bytes]
+const SAVED = [[REGS, XMMS + 256 - REGS], [THREAD, 0x100], [OWN, OWNS * 8]]; // [where, how many bytes]
 const TURN = 8; // milliseconds after which a thread that only looks at the clock or spins must let others go first
 
 export class Ended extends Error { constructor(code) { super('the thread ended with ' + code); this.code = code; } }
@@ -21,7 +21,7 @@ export class Threads {
 
   // A new thread. body() -> promise of the number it ends with; it is called on the thread itself.
   add(id, body, held = 0) {
-    const t = { id, body, held, code: 259, over: false, resume: null, ready: null, until: Infinity, value: undefined, saved: SAVED.map(([, n]) => new Uint8Array(n)), locals: [], why: '' };
+    const t = { id, body, held, code: 259, over: false, resume: null, ready: null, until: Infinity, value: undefined, saved: SAVED.map(([, n]) => new Uint8Array(n)), why: '' };
     this.all.push(t); return t;
   }
 

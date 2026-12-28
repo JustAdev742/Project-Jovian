@@ -6,6 +6,7 @@
 // Guest addresses are plain numbers: Windows keeps them under 2^47.
 
 export const THREAD = 0x11000; // where the running thread's own block is: what gs points at
+export const OWN = 0x13000, OWNS = 256; // and what it keeps for itself by number (TlsAlloc)
 
 export class Unsupported extends Error {}
 const no = (what) => { throw new Unsupported(what); };
@@ -141,6 +142,10 @@ export function decode(view, pc) {
       const s = b & 1 ? size : 1; modrm = u8();
       const k = (modrm >> 3) & 7, e = E(s, k < 2 ? Math.min(s, 4) : 0);
       return k < 2 ? done('test', { s, a: e, b: imm(s) }) : done(['', '', 'not', 'neg', 'mul', 'imul1', 'div', 'idiv'][k], { s, a: e });
+    }
+    case 0xD9: { // the old floating-point unit: programs only keep and restore its settings (setjmp does), which never change here
+      modrm = u8(); const k = (modrm >> 3) & 7; if (modrm >= 0xC0 || (k !== 7 && k !== 5)) no(`opcode d9 ${modrm.toString(16)}`);
+      const e = E(2); return k === 7 ? done('mov', { s: 2, a: e, b: { i: 0x27f } }) : done('nop');
     }
     case 0xFE: case 0xFF: {
       const s = b & 1 ? size : 1; modrm = u8();

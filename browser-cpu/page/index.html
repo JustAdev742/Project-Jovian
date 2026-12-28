@@ -37,6 +37,7 @@ header button { flex: none; min-height: 2.75rem; padding: .5rem 1rem; font-size:
 #stage { position: relative; min-height: 0; background: #000; user-select: none; -webkit-user-select: none; }
 canvas { display: block; width: 100%; height: 100%; object-fit: contain; touch-action: none; }
 canvas:focus-visible { outline-offset: -3px; }
+#scene { position: absolute; inset: 0; pointer-events: none; } /* 3D pictures: over the window's own ones, which still get the mouse and keys */
 .bare canvas { object-fit: scale-down; } /* a start-up picture has no frame, and is not blown up either */
 #hint { position: absolute; left: 50%; bottom: 1.5rem; translate: -50%; width: max-content; max-width: calc(100% - 2rem); padding: .5rem 1rem; border-radius: .5rem; background: rgb(10 12 16 / .88); pointer-events: none; }
 details { margin-top: 1.5rem; color: var(--text-2); }
@@ -51,7 +52,7 @@ pre { margin-top: .5rem; max-height: 14rem; overflow: auto; padding: .75rem 1rem
   <p id="say">Nova turns a program’s 64-bit Windows code into code your browser runs itself. The program runs in this tab. It isn’t streamed, and nothing gets installed.</p>
   <p id="more">Small programs work. Big games need parts of Windows that aren’t built yet.</p>
   <p id="wrong" class="wrong" role="alert" hidden></p>
-  <div class="row"><button id="play" class="first" type="button">Choose your Fortnite folder…</button><button id="hills" class="other" type="button">Start Nova Hills</button><button id="open" class="other" type="button">Open a program…</button></div>
+  <div class="row"><button id="play" class="first" type="button">Choose your Fortnite folder…</button><button id="hills" class="other" type="button">Start Nova Hills</button><button id="lanterns" class="other" type="button">Start Nova Lanterns</button><button id="open" class="other" type="button">Open a program…</button></div>
   <input id="file" type="file" multiple hidden aria-label="The program and any files it needs">
   <input id="folder" type="file" webkitdirectory hidden aria-label="Your Fortnite folder">
   <details id="report" hidden><summary>Details</summary><pre id="detail" tabindex="0" translate="no"></pre></details>
@@ -68,7 +69,7 @@ pre { margin-top: .5rem; max-height: 14rem; overflow: auto; padding: .75rem 1rem
 import { WRITTEN, SHOWN, FIRST, EACH, PLACES } from './ring.mjs';
 const $ = (id) => document.getElementById(id), canvas = $('screen'), pen = canvas.getContext('2d', { alpha: false });
 const START = Object.fromEntries(['title', 'say', 'more'].map((id) => [id, $(id).textContent]));
-let worker, ring, label = '', game = false, slow = 0, hold = false, drag = false, dragged = false, next = null, arrived = 0, text = '', first = false, opened = false;
+let worker, ring, label = '', game = false, slow = 0, hold = false, drag = false, dragged = false, next = null, arrived = 0, text = '', first = false, opened = false, loading = false;
 
 function end() {
   worker?.terminate(); worker = null; next = null; clearTimeout(slow);
@@ -92,33 +93,39 @@ function halt(say, detail) { // it stopped after it had shown something: that st
 // files: [{ path, size, file } or { path, size, url }]
 function start({ name, program, files, args = '', megabytes = 64, big = false }) {
   const shared = new SharedArrayBuffer((FIRST + EACH * PLACES) * 4);
-  ring = new Int32Array(shared); hold = dragged = first = opened = false; drag = matchMedia('(pointer: coarse)').matches; text = ''; arrived = 0;
+  ring = new Int32Array(shared); hold = dragged = first = opened = loading = false; drag = matchMedia('(pointer: coarse)').matches; text = ''; arrived = 0;
   $('start').hidden = true; $('run').hidden = false; $('log').hidden = true; $('printed').textContent = ''; $('about').textContent = 'What the program printed'; $('stop').textContent = 'Stop'; $('stage').className = '';
   label = name; game = big; $('name').textContent = name; $('hint').textContent = `Starting ${name}…`; $('hint').hidden = false;
   if (big) slow = setTimeout(() => { if (!first) $('hint').textContent = `Still starting ${name}. The first time takes about a minute.`; }, 8000);
   pen.fillRect(0, 0, canvas.width, canvas.height);
   canvas.focus();
+  $('scene')?.remove(); const scene = document.createElement('canvas'); scene.id = 'scene'; scene.hidden = true; scene.setAttribute('aria-hidden', 'true'); canvas.after(scene); // a canvas can only be handed over once
   worker = new Worker('./worker.mjs', { type: 'module' });
   worker.onerror = (e) => back('The program couldn’t start', 'Reload the page and try again.', e.message);
   worker.onmessage = ({ data: m }) => {
-    if (m.frame) { next = m; arrived++; if (!first) { first = true; hint(); } }
-    else if (m.open) { opened = true; $('stage').className = m.open.bare ? 'bare' : ''; $('name').textContent = m.open.bare ? label : m.open.title || label; canvas.width = m.open.width; canvas.height = m.open.height; }
+    if (m.drawn) { window.drawn = m.drawn; if (canvas.width !== m.width || canvas.height !== m.height) { canvas.width = m.width; canvas.height = m.height; } if (scene.hidden) { scene.hidden = false; first = true; loading = false; hint(); } }
+    else if (m.note) console.warn(m.note);
+    else if (m.log) (window.said ??= []).push(m.log);
+    else if (m.threads) (window.threads ??= []).push({ time: new Date().toISOString().slice(11, 19), pictures: window.drawn ?? 0, threads: m.threads });
+    else if (m.frame) { next = m; arrived++; if (!first) { first = true; hint(); } }
+    else if (m.open) { opened = true; $('stage').className = m.open.bare ? 'bare' : ''; $('name').textContent = m.open.bare ? label : m.open.title || label; canvas.width = m.open.width; canvas.height = m.open.height; loading = game && scene.hidden && !m.open.bare; hint(); }
     else if (m.title !== undefined) { if ($('stage').className !== 'bare') $('name').textContent = m.title || label; }
     else if (m.hold !== undefined) { hold = m.hold; hint(); }
     else if (m.print !== undefined) { text = (text + m.print).slice(-200000); if (!game) { $('printed').textContent = text; $('log').hidden = false; } }
     else if (m.ended !== undefined) back('The program has ended', opened ? 'Start it again, or open another one.' : `It ran to the end${m.ended ? ` with code ${m.ended}` : ''}.`, '', text);
     else if (m.stopped) {
       const missing = /does not have yet: (\S+)/.exec(m.stopped), detail = [text, m.where].filter(Boolean).join('\n');
-      if (game && first) { halt(/^(CreateDXGI|D3D)/.test(missing?.[1] ?? '') ? `${label} stopped here. Next it needs its 3D graphics, and those aren’t built yet.` : `${label} stopped here. It needs something that isn’t built yet.`, detail); return; }
+      if (game && first) { halt(`${label} stopped here. It needs something that isn’t built yet.`, detail); return; }
       const [say, wrong] = missing ? ['It needs a part of Windows that isn’t built yet.', `Missing: ${missing[1]}`] : /not a 64-bit/.test(m.stopped) ? ['That file isn’t a 64-bit Windows program, or it’s damaged. Choose another one.', '']
         : /thread/.test(m.stopped) ? ['It does several things at the same time (threads), and this page can’t do that yet.', ''] : ['It did something this page can’t handle yet.', ''];
       back('The program stopped', say, wrong, detail);
     }
   };
-  worker.postMessage({ files, program, args, megabytes, shared });
+  const own = scene.transferControlToOffscreen(); worker.postMessage({ files, program, args, megabytes, shared, canvas: own, watch: location.hash === '#watch' }, [own]);
 }
 function hint() {
   if (!worker) return;
+  if (loading) { $('hint').hidden = false; $('hint').textContent = `${label} is loading. This takes a few minutes.`; return; }
   const ask = hold && first && !dragged && document.pointerLockElement !== canvas;
   $('hint').hidden = first && !ask; if (ask) $('hint').textContent = drag ? 'Drag to look around.' : 'Click to use the mouse. Press Esc to let it go.';
 }
@@ -194,13 +201,13 @@ try {
     offered = l.map(({ url, size }) => ({ url, size, path: decodeURIComponent(url.slice('/game/'.length)) }));
     $('play').textContent = 'Start Fortnite'; $('title').textContent = START.title = 'Fortnite 1.10, inside this tab';
     $('say').textContent = START.say = 'Your own copy of the game runs in this tab. It isn’t streamed, and nothing gets installed.';
-    $('more').textContent = START.more = 'So far it opens and shows its start-up screen. The lobby and matches need 3D graphics that aren’t built yet.';
+    $('more').textContent = START.more = 'So far it opens and draws its first 3D screen. Signing in, the lobby and matches don’t work yet.';
   }
 } catch { /* a server that offers no game */ }
 
-$('hills').onclick = async () => {
+for (const [id, name] of [['hills', 'Nova Hills'], ['lanterns', 'Nova Lanterns']]) $(id).onclick = async () => {
   $('wrong').hidden = true;
-  try { const r = await fetch('/programs/hills.exe'); if (!r.ok) throw new Error(); const file = await r.blob(); start({ name: 'Nova Hills', program: 'hills.exe', files: [{ path: 'hills.exe', size: file.size, file }] }); } catch { $('wrong').textContent = 'Nova Hills didn’t load. Check your connection and try again.'; $('wrong').hidden = false; }
+  try { const r = await fetch(`/programs/${id}.exe`); if (!r.ok) throw new Error(); const file = await r.blob(); start({ name, program: `${id}.exe`, files: [{ path: `${id}.exe`, size: file.size, file }] }); } catch { $('wrong').textContent = `${name} didn’t load. Check your connection and try again.`; $('wrong').hidden = false; }
 };
 $('open').onclick = () => $('file').click();
 $('file').onchange = () => {
@@ -210,7 +217,7 @@ $('file').onchange = () => {
 $('stop').onclick = () => back(START.title, START.say);
 $('full').hidden = !document.fullscreenEnabled;
 $('full').onclick = async () => { try { await $('stage').requestFullscreen(); } catch { $('full').hidden = true; } canvas.focus(); };
-if (!globalThis.crossOriginIsolated) { $('say').textContent = 'This page needs a newer browser, or an address that starts with https.'; $('more').hidden = true; for (const id of ['play', 'hills', 'open']) $(id).disabled = $(id).hidden = true; }
+if (!globalThis.crossOriginIsolated) { $('say').textContent = 'This page needs a newer browser, or an address that starts with https.'; $('more').hidden = true; for (const id of ['play', 'hills', 'lanterns', 'open']) $(id).disabled = $(id).hidden = true; }
 </script>
 </body>
 </html>

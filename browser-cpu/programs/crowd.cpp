@@ -22,6 +22,25 @@ static DWORD WINAPI pingpong(void* p) { const int k = (int)(INT_PTR)p; for (int 
 static INIT_ONCE one = INIT_ONCE_STATIC_INIT; static std::atomic<int> times;
 static BOOL CALLBACK init(INIT_ONCE*, void*, void**) { Sleep(2); times++; return TRUE; }
 
+// Two threads, each with its own window: a message may only reach the thread that made the window it is for.
+#pragma comment(lib, "user32")
+static int heardBy[2]; static DWORD mainId; static HWND second; static HANDLE there;
+static LRESULT CALLBACK listens(HWND w, UINT m, WPARAM a, LPARAM b) {
+    if (m == WM_USER) heardBy[GetCurrentThreadId() != mainId] += (int)a; if (m == WM_DESTROY) { PostQuitMessage(5); return 0; } return DefWindowProcA(w, m, a, b);
+}
+static HWND window(const char* title) { WNDCLASSA c = {}; c.lpfnWndProc = listens; c.hInstance = GetModuleHandleA(nullptr); c.lpszClassName = "crowd"; RegisterClassA(&c); return CreateWindowA("crowd", title, WS_OVERLAPPEDWINDOW, 0, 0, 200, 100, nullptr, nullptr, c.hInstance, nullptr); }
+static DWORD WINAPI other(void*) { // like a start-up picture: looks for messages and sleeps until it is told to go
+    second = window("second"); SetEvent(there); MSG m; int extra = 0;
+    for (;;) { if (PeekMessageA(&m, nullptr, 0, 0, PM_REMOVE)) { TranslateMessage(&m); DispatchMessageA(&m); if (m.message == WM_QUIT) return 100 * (DWORD)m.wParam + extra; if (m.message == WM_APP) extra += (int)m.wParam; } else Sleep(1); }
+}
+static void messages() {
+    mainId = GetCurrentThreadId(); there = CreateEventA(nullptr, FALSE, FALSE, nullptr); HWND first = window("first"); DWORD id, code; HANDLE t = CreateThread(nullptr, 0, other, nullptr, 0, &id); WaitForSingleObject(there, INFINITE); MSG m; int mine = 0;
+    for (int k = 0; k < 5; k++) { PostMessageA(second, WM_USER, 1, 0); PostMessageA(first, WM_USER, 10, 0); } PostThreadMessageA(id, WM_APP, 7, 0); PostMessageA(second, WM_DESTROY, 0, 0); // it is taken from the main thread's sight on purpose: this one looks for messages first
+    for (int k = 0; k < 20; k++) { while (PeekMessageA(&m, nullptr, 0, 0, PM_REMOVE)) { mine += m.message == WM_USER; if (m.message == WM_QUIT) printf("wrong thread told to quit\n"); DispatchMessageA(&m); } Sleep(1); }
+    printf("other window: ends %lu, ", WaitForSingleObject(t, 5000)); GetExitCodeThread(t, &code); printf("with %lu, heard %d and %d, took %d, owners %d %d", code, heardBy[0], heardBy[1], mine, GetWindowThreadProcessId(first, nullptr) == mainId, IsWindow(second));
+    printf(", gone %d %lu", PostMessageA(second, WM_USER, 0, 0), GetLastError()); printf(", none %d %lu\n", PostThreadMessageA(0x7ffffff0, WM_APP, 0, 0), GetLastError()); DestroyWindow(first); while (PeekMessageA(&m, nullptr, 0, 0, PM_REMOVE)) if (m.message == WM_QUIT) printf("main quits with %d\n", (int)m.wParam);
+}
+
 int main() {
     HANDLE h[8]; DWORD code; long long sum = 0;
     for (int k = 0; k < 8; k++) h[k] = CreateThread(nullptr, 0, number, (void*)(INT_PTR)k, 0, nullptr);
@@ -54,6 +73,7 @@ int main() {
     auto later = std::async(std::launch::async, [](int n) { std::string r; for (int k = 0; k < n; k++) r += (char)('a' + k); return r; }, 12);
     std::promise<int> gift; auto got = gift.get_future(); std::thread giver([&] { Sleep(2); gift.set_value(1234); });
     printf("later: %s %d\n", later.get().c_str(), got.get()); giver.join();
+    messages();
     std::timed_mutex tm; tm.lock(); std::thread([&] { printf("tried: %d\n", (int)tm.try_lock_for(std::chrono::milliseconds(4))); }).join();
     return 3;
 }

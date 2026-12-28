@@ -6,9 +6,14 @@ const NONE = 0x80004002, UNKNOWN = '00000000-0000-0000-c000-000000000046';
 export const guid = (w, p) => { const h = (n, s) => n.toString(16).padStart(s, '0'), b = [...w.m.bytes.subarray(p + 8, p + 16)].map((n) => h(n, 2)).join(''); return `${h(w.u32(p), 8)}-${h(w.u16(p + 4), 4)}-${h(w.u16(p + 6), 4)}-${b.slice(0, 4)}-${b.slice(4)}`; };
 
 const BASE = {
-  QueryInterface(p, id, out) { const o = this.objects.get(p), g = guid(this, id); if (g !== UNKNOWN && !o.kind.ids.includes(g)) { this.set64(out, 0); return NONE; } o.count++; this.set64(out, p); return 0; },
+  QueryInterface(p, id, out) {
+    const o = this.objects.get(p), g = guid(this, id), other = o.kind.ids.includes(g) ? null : this.kin?.(o, g);
+    if (other) { other.count++; this.set64(out, other.p); return 0; }
+    if (g !== UNKNOWN && !o.kind.ids.includes(g)) { this.set64(out, 0); return NONE; }
+    o.count++; this.set64(out, p); return 0;
+  },
   AddRef(p) { return ++this.objects.get(p).count; },
-  Release(p) { const o = this.objects.get(p); if (!o) return 0; if (!--o.count) { this.objects.delete(p); this.release(p); } return o.count; },
+  Release(p) { const o = this.objects.get(p); if (!o) return 0; if (!--o.count) { o.gone?.(); this.objects.delete(p); this.release(p); } return o.count; },
 };
 // ids: which interfaces it answers to. list: its functions in order, after the three every object has.
 export const kind = (name, ids, list, functions) => ({ name, ids, list: ['QueryInterface', 'AddRef', 'Release', ...list.split(' ')], functions: { ...BASE, ...functions } });

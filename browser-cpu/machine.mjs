@@ -53,7 +53,7 @@ export class Machine {
     this.slots = new Map(); // address -> table slot
     this.facts = new Map(); // address -> what a caller must know about that function
     this.known = new Map(); // address -> how many instructions, for functions small enough to put inside their callers
-    this.called = new Set(); this.cells = new Map(); this.hosts = []; this.waits = new Set(); this.leaps = new Set();
+    this.called = new Set(); this.cells = new Map(); this.hosts = []; this.waits = new Set(); this.leaps = new Set(); this.quick = new Map();
     this.spans = new Map(); this.wary = []; this.images = []; // address -> [first, last] byte of its code; places whose code changes while the program runs
     this.image = this.map = null; this.top = 0x100000; // the first megabyte: the layer's own things, then a stack
     this.stack = 0x0f0000;
@@ -200,20 +200,24 @@ export class Machine {
     const word = (s) => [...s].reduce((n, c, k) => n | (c.charCodeAt(0) << (k * 8)), 0), leaf = Number(given & 0xffffffffn);
     if (leaf === 0) put(1, word('Nova'), word('ayer'), word('64-l'));
     else if (leaf === 1) put(0x600f10, 0x10800, (1 << 23) | (1 << 20) | (1 << 19) | (1 << 13) | (1 << 9) | 1, (1 << 0) | (1 << 4) | (1 << 8) | (1 << 15) | (1 << 24) | (1 << 25) | (1 << 26)); // popcnt, SSE4.2 and 4.1, cmpxchg16b, SSSE3, SSE3 | sse, sse2, cmov
-    else if (leaf === 0x80000000) put(0x80000000, 0, 0, 0);
+    else if (leaf === 0x80000000) put(0x80000006, 0, 0, 0);
+    else if (leaf === 0x80000001) put(0x600f10, 0, 1, 1 << 29); // 64-bit
+    else if (leaf >= 0x80000002 && leaf <= 0x80000004) { const name = 'Nova 64-bit layer'.padEnd(48, '\0').slice((leaf - 0x80000002) * 16); put(...[0, 4, 8, 12].map((k) => word(name.slice(k, k + 4)))); }
+    else if (leaf === 0x80000006) put(0, 0, (512 << 16) | (6 << 12) | 64, 0); // memory is fetched 64 bytes at a time: programs divide by this
     else put(0, 0, 0, 0);
   }
 
   // A function of the host that the program can call: gets (machine, rcx, rdx, r8, r9) and returns rax. One that `waits`
   // may return a promise of it: the program is paused until then.
   // One that `leaps` does not return but says in memory, registers and all, where the program goes on.
-  host(call, waits = false, leaps = false) { this.hosts.push(call); if (waits) this.waits.add(call); if (leaps) this.leaps.add(call); return HOST + (this.hosts.length - 1) * 16; }
+  // quick(body): writes the usual case as WebAssembly, which returns; what it lets through goes to `call`.
+  host(call, waits = false, leaps = false, quick = null) { this.hosts.push(call); if (waits) this.waits.add(call); if (leaps) this.leaps.add(call); if (quick) this.quick.set(call, quick); return HOST + (this.hosts.length - 1) * 16; }
   wrap(a) {
     const call = this.hosts[(a - HOST) / 16];
     if (!call) throw new Error('call to unknown address 0x' + a.toString(16));
     const leaps = this.leaps.has(call), put = (value) => { if (value !== undefined && !leaps) this.regs[RAX] = BigInt.asIntN(64, BigInt(value)); }, plain = () => put(call(this, ...GIVEN.map((r) => this.regs[r])));
     const run = PAUSES && this.waits.has(call) ? new WebAssembly.Suspending(() => { const value = call(this, ...GIVEN.map((r) => this.regs[r])); if (value instanceof Promise) return value.then(put); put(value); }) : plain;
-    const c = new Body(5), s = this.slot();
+    const c = new Body(5), s = this.slot(); this.quick.get(call)?.(c);
     [RSP, ...GIVEN].forEach((r, k) => c.i32(0).get(k).mem('i64.store', REGS + r * 8));
     c.call(0); if (leaps) c.i64(-1).i64(0); else c.get(0).op('i32.wrap_i64').mem('i64.load').i32(0).mem('i64.load', REGS + RAX * 8);
     const code = module({ types: TYPES, imports: [{ module: 'nova', name: 'run', func: 5 }, MEMORY, TABLE], functions: [{ type: 0, body: c }], elements: [[s, 1]] });

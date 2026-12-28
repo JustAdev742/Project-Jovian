@@ -5,8 +5,8 @@ first time each function is called. The browser's own compiler then turns that i
 that sits the part of Windows a program sees: memory, files, DLLs, a window, keyboard and mouse. It is written from
 scratch in plain JavaScript and uses nothing from other projects.
 
-**You cannot play Fortnite in it yet.** The real 1.10 starts inside a browser tab and shows its own start-up screen. It stops
-where it asks for the graphics card. See [How far 1.10 gets](#how-far-110-gets).
+**You cannot play Fortnite in it yet.** The real 1.10 starts inside a browser tab, draws its loading picture and its first 3D
+screen, and keeps running there. It gets no further because a tab has no network yet, so it can't sign in. See [How far 1.10 gets](#how-far-110-gets).
 
 ## Where it stands (28 December 2026)
 
@@ -18,6 +18,16 @@ Windows: `probe` (the C++ library, files, maths), `crowd` (threads, locks and ev
 |---|---|
 | On Windows | 154 to 172 |
 | Through the layer | 73 to 132, the lower ones while the PC was busy |
+
+**3D graphics work.** A program's Direct3D 11 calls become WebGPU calls, and its compiled shaders are translated to the
+browser's own shader language. Nova Lanterns is a test program for that: shadows, fog, glass, several kinds of texture, compute
+and geometry shaders. It reads its pictures and buffers back and prints them as numbers. In the tab, all 159 lines of those
+match what the same program prints on Windows with Microsoft's own Direct3D.
+
+| Nova Lanterns, pictures a second | |
+|---|---|
+| On Windows | 3,660 to 3,994 |
+| In the tab | 1,917 |
 
 **It gives the same answers as the real processor.** More than 100,000 random pieces of machine code since the last large
 change, with one difference that is not a mistake (see "not a number" under the limits).
@@ -48,21 +58,26 @@ needs, and no file of the game is in this repository. Without that, the page ask
 2. started Unreal Engine 4.19, with 24 threads,
 3. opened its .pak files and loaded its settings and languages,
 4. loaded its own DLLs (PhysX and others),
-5. **opened its window and drawn its start-up screen**,
-6. asked for the graphics card (`CreateDXGIFactory1`), where the layer stops.
+5. opened its window and drawn its start-up screen,
+6. started Direct3D 11 through the layer, with no complaint from the browser's graphics,
+7. finished starting the engine and loaded its lobby map,
+8. **shown its loading picture, then its first 3D screen ("Patching…")**, at 47 pictures a second while the PC was 94 % busy
+   with something else,
+9. asked Epic's account server to sign in, again and again. The layer has no network, so it stays on that screen.
 
-That takes 37 seconds the first time and 20 after that. The translated code, about 58 MB, stays in the browser, and is only used
-while both the layer and the game's code are unchanged.
+Getting there took about five minutes on that busy PC, and about three on a quieter one. The translated code stays in the browser,
+and is only used while both the layer and the game's code are unchanged.
 
 Still to build, roughly in this order:
 
-- **Direct3D 11**, turned into WebGPU, with every shader translated. Nothing after the start-up screen shows without it.
+- **The network**, so that the game can sign in to Nova's server and reach its lobby. A tab can't open ordinary connections, so
+  this needs a small go-between.
 - **C++ exceptions** (`catch` and `__try`). Handlers that a program registers itself already work.
-- **Sound, controllers and the network.** The game is told there are none.
+- **Sound and controllers.** The game is told there are none.
 - **More than one processor core.** Threads take turns on one for now.
 - **Memory.** A tab gives a program 4 GB at most, and nobody knows yet whether a match fits.
 
-Nobody knows yet how fast it would be. A game spends much of its time on the two slowest rows of the table above.
+Nobody knows yet how fast a match would be. A game spends much of its time on the two slowest rows of the table above.
 
 ## Trying it
 
@@ -83,6 +98,16 @@ choose the files it needs at the same time. The browser must be able to pause We
 `prove.mjs` makes random machine code, runs it on the real processor and through the layer, and compares every register,
 defined flag and byte of memory. When something differs it names the instruction. Run it before believing any speed.
 
+Node has no WebGPU, so the graphics test runs in the browser. Open the page and enter this in its console:
+
+```
+const w = new Worker('../test/graphics.mjs', { type: 'module' }); w.onmessage = (e) => e.data.done && console.log(e.data); w.postMessage({})
+```
+
+It compares Nova Lanterns with `bench/out/lanterns-windows.txt`, which `lanterns.exe --check` writes on Windows. For a report of
+what each thread is doing while a program runs, open the page with `#watch` at the end of its address and look at `threads` and
+`said` in the console.
+
 ## The files
 
 | File | Job |
@@ -95,6 +120,11 @@ defined flag and byte of memory. When something differs it names the instruction
 | `threads.mjs` | whose turn it is, and what each thread waits for |
 | `windows.mjs`, `system.mjs` | Windows' own functions, as far as they exist here |
 | `objects.mjs` | objects that Windows hands out (COM), such as its image reader |
+| `modules.mjs` | the list of loaded programs and DLLs, laid out in memory as Windows does, for programs that read it themselves |
+| `direct3d.mjs` | Direct3D 11 and DXGI, as the program sees them |
+| `interfaces.mjs`, `formats.mjs` | the order of Direct3D's functions, and its picture formats |
+| `shaders.mjs` | turns a compiled shader (DXBC) into WebGPU's language (WGSL) |
+| `gpu.mjs` | the WebGPU side: pictures, buffers, pipelines, drawing, reading back |
 | `drawing.mjs` | drawing without a graphics card (GDI), for start-up windows |
 | `saved.mjs` | remembers translated code for the next start |
 | `page/`, `serve.mjs` | the web page, and a small server to try it |
@@ -104,7 +134,9 @@ defined flag and byte of memory. When something differs it names the instruction
 
 - An instruction or Windows function it does not know stops the program and names it. It never guesses. Missing so far: AVX
   and a few rare packed instructions.
-- One processor core, and 4 GB of memory.
+- Threads take turns on one processor core, though programs are told there are two. Memory stops at 4 GB.
+- Direct3D: no tessellation, and geometry shaders only when all they do is choose a layer. 16-bit normalised pictures are read
+  without smoothing where the browser can't smooth them.
 - "Not a number" results have many bit patterns, and WebAssembly does not promise which one comes out. A program that looks
   at those bits can see a difference.
 - `rcpps` and `rsqrtps` give exact answers, where real processors give about 12 correct bits.

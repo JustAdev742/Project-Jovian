@@ -1,0 +1,28 @@
+// A worker that runs lanterns.exe --check in the browser and compares its pictures and numbers with what Windows printed.
+// Open the page, then: new Worker('../test/graphics.mjs', { type: 'module' }) and post it {}. It says what it prints on the
+// way, and at the end (done) what differs.
+import { Machine } from '../machine.mjs';
+import { Disk, Windows } from '../windows.mjs';
+import { Card } from '../gpu.mjs';
+
+const get = async (f) => { const r = await fetch(f); if (!r.ok) throw new Error('not found: ' + f); return r; };
+self.onmessage = async ({ data: { program = 'lanterns', args = '--check', near = 3, watch = 0 } }) => {
+  const complaints = [], idle = new Int32Array(new SharedArrayBuffer(4)); let text = '', error, card;
+  try {
+    const [bytes, wanted] = await Promise.all([get(`../programs/${program}.exe`).then((r) => r.arrayBuffer()), get(`../programs/${program}-windows.txt`).then((r) => r.text())]);
+    card = await Card.open(null, { log: (s) => { complaints.push(s.slice(0, 1500)); postMessage({ complaint: s.slice(0, 1500) }); } }); const checks = [];
+    card.check = (m, code, o) => checks.push(m.getCompilationInfo().then((i) => { const bad = i.messages.filter((x) => x.type === 'error'); if (bad.length) complaints.push(`${o.stage}: ${bad.slice(0, 3).map((x) => `${x.message} | ${code.split('\n')[x.lineNum - 1]?.slice(0, 300)}`).join('\n')}`); }));
+    if (watch) for (const k of ['begin_', 'buffer', 'texture', 'shader', 'write', 'written', 'fill', 'read', 'clear', 'clearDepth', 'smaller', 'copyAll', 'copy', 'draw', 'compute', 'begin', 'end', 'answer', 'flush']) { // for finding faults: which calls came last
+      const f = card[k]; let n = 0; card[k] = function (...a) { if (n++ < watch) postMessage({ call: k }); const r = f.apply(this, a); if (r instanceof Promise) { postMessage({ call: k + ' waits' }); r.then(() => postMessage({ call: k + ' has it' }), (e) => postMessage({ call: k + ' failed: ' + e.message })); } return r; };
+    }
+    const w = new Windows(new Machine({ megabytes: 64 }), { disk: new Disk(), gpu: card, print: (s) => { text += s; postMessage({ said: s }); }, wait: (ms) => { Atomics.wait(idle, 0, 0, ms); } }), t = performance.now();
+    let code; try { code = await w.run(new Uint8Array(bytes), { name: program + '.exe', args }); } catch (e) { error = String(e.stack).slice(0, 1500); } await Promise.all(checks);
+    const a = wanted.replace(/\r/g, '').split('\n'), b = text.replace(/\r/g, '').split('\n'), parts = {}; let part = 'start', worst = 0, colors = false;
+    a.forEach((line, k) => {
+      if (/^(picture|numbers|seen)/.test(line)) { part = line; colors = line.startsWith('picture'); } const p = (parts[part] ??= { lines: 0, wrong: 0, worst: 0, first: null }), other = b[k] ?? ''; p.lines++; if (line === other) return; let bad = true;
+      if (colors && line.length === other.length && /^[ 0-9a-f]+$/.test(other)) { const n = (s) => s.replace(/ /g, '').match(/../g).map((x) => parseInt(x, 16)), x = n(line), y = n(other), d = Math.max(...x.map((q, i) => Math.abs(q - y[i]))); p.worst = Math.max(p.worst, d); bad = d > near; }
+      if (bad) { p.wrong++; p.first ??= { windows: line.slice(0, 120), here: other.slice(0, 120) }; }
+    });
+    postMessage({ done: true, code, error, ms: Math.round(performance.now() - t), wrong: Object.values(parts).reduce((n, p) => n + p.wrong, 0), parts, complaints, stats: card.stats });
+  } catch (e) { postMessage({ done: true, error: String(e.stack), complaints }); }
+};
