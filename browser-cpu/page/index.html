@@ -27,7 +27,16 @@ button { min-height: 3rem; padding: .7rem 1.35rem; border: 1px solid transparent
 .first:hover { background: var(--accent-hi); }
 .other { background: transparent; border-color: var(--edge); color: var(--text); }
 .other:hover { background: var(--surface-3); }
-button:focus-visible, summary:focus-visible, canvas:focus-visible, pre:focus-visible { outline: 3px solid var(--text); outline-offset: 3px; }
+button[aria-disabled="true"] { cursor: progress; opacity: .7; }
+#account { margin-top: 2rem; max-width: 24rem; }
+#account .field { margin-bottom: 1.25rem; }
+label { display: block; margin-bottom: .4rem; font-weight: 600; }
+#account input { width: 100%; min-height: 3rem; padding: .7rem .9rem; border: 1px solid var(--edge); border-radius: .5rem; background: var(--surface); color: var(--text); font: inherit; }
+#account input[aria-invalid="true"] { border-color: var(--danger); }
+#account .field p { margin-top: .4rem; }
+#account + .row { margin-top: 1rem; }
+#who button { min-height: 2.75rem; padding: .4rem .5rem; border: 0; background: none; color: var(--accent); font: inherit; text-decoration: underline; text-underline-offset: .2em; }
+button:focus-visible, #account input:focus-visible, summary:focus-visible, canvas:focus-visible, pre:focus-visible { outline: 3px solid var(--text); outline-offset: 3px; }
 
 /* While a program runs: its name and the buttons in one bar, and the rest of the tab is its window. */
 #run { position: fixed; inset: 0; display: grid; grid-template: auto minmax(0, 1fr) auto / minmax(0, 1fr); background: var(--bg); }
@@ -52,6 +61,13 @@ pre { margin-top: .5rem; max-height: 14rem; overflow: auto; padding: .75rem 1rem
   <p id="say">Nova turns a program’s 64-bit Windows code into code your browser runs itself. The program runs in this tab. It isn’t streamed, and nothing gets installed.</p>
   <p id="more">Small programs work. Big games need parts of Windows that aren’t built yet.</p>
   <p id="wrong" class="wrong" role="alert" hidden></p>
+  <p id="who" hidden><span id="whose"></span> <button id="leave" type="button">Sign out</button></p>
+  <form id="account" novalidate hidden>
+    <div class="field"><label for="login">Username or email</label><input id="login" name="username" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" aria-describedby="login-wrong"><p id="login-wrong" class="wrong"></p></div>
+    <div class="field"><label for="password">Password</label><input id="password" name="password" type="password" autocomplete="current-password" aria-describedby="password-wrong"><p id="password-wrong" class="wrong"></p></div>
+    <button id="enter" class="first" type="submit">Sign in and start Fortnite</button>
+    <p id="waiting" role="status"></p>
+  </form>
   <div class="row"><button id="play" class="first" type="button">Choose your Fortnite folder…</button><button id="hills" class="other" type="button">Start Nova Hills</button><button id="lanterns" class="other" type="button">Start Nova Lanterns</button><button id="open" class="other" type="button">Open a program…</button></div>
   <input id="file" type="file" multiple hidden aria-label="The program and any files it needs">
   <input id="folder" type="file" webkitdirectory hidden aria-label="Your Fortnite folder">
@@ -66,32 +82,34 @@ pre { margin-top: .5rem; max-height: 14rem; overflow: auto; padding: .75rem 1rem
 </section>
 
 <script type="module">
-import { WRITTEN, SHOWN, FIRST, EACH, PLACES } from './ring.mjs';
+import { WRITTEN, SHOWN, BELL, FIRST, EACH, PLACES } from './ring.mjs';
+import { Ring } from '../wire.mjs';
 const $ = (id) => document.getElementById(id), canvas = $('screen'), pen = canvas.getContext('2d', { alpha: false });
 const START = Object.fromEntries(['title', 'say', 'more'].map((id) => [id, $(id).textContent]));
-let worker, ring, label = '', game = false, slow = 0, hold = false, drag = false, dragged = false, next = null, arrived = 0, text = '', first = false, opened = false, loading = false;
+let worker, carrier, ring, label = '', game = false, slow = 0, hold = false, drag = false, dragged = false, next = null, arrived = 0, text = '', first = false, opened = false, loading = false;
 
 function end() {
-  worker?.terminate(); worker = null; next = null; clearTimeout(slow);
+  worker?.terminate(); carrier?.terminate(); worker = carrier = null; next = null; clearTimeout(slow);
   if (document.pointerLockElement) document.exitPointerLock();
   if (document.fullscreenElement) document.exitFullscreen();
 }
+const quiet = (s) => s?.replace(/(AUTH_PASSWORD=|AuthTicket=|ASID=|fltoken=)[^\s"&,}\]]+/g, '$1(hidden)').replace(/eg1~[\w.-]+/g, '(hidden)'); // what lets somebody in stays out of the page
 function back(title, say, wrong, detail) {
   end();
   $('run').hidden = true; $('start').hidden = false;
   $('title').textContent = title; $('say').textContent = say; $('more').hidden = title !== START.title;
   $('wrong').hidden = !wrong; $('wrong').textContent = wrong ?? '';
-  $('report').hidden = !detail; $('detail').textContent = detail ?? '';
+  $('report').hidden = !detail; $('detail').textContent = quiet(detail) ?? '';
   $('title').focus();
 }
 
 function halt(say, detail) { // it stopped after it had shown something: that stays on the screen, with the reason under it
   end(); $('name').textContent = `${label} stopped`; $('hint').textContent = say; $('hint').hidden = false; $('stop').textContent = 'Close';
-  $('about').textContent = 'Details'; $('printed').textContent = detail; $('log').hidden = false; $('stop').focus();
+  $('about').textContent = 'Details'; $('printed').textContent = quiet(detail); $('log').hidden = false; $('stop').focus();
 }
 
 // files: [{ path, size, file } or { path, size, url }]
-function start({ name, program, files, args = '', megabytes = 64, big = false }) {
+function start({ name, program, files, args = '', megabytes = 64, big = false, nova }) {
   const shared = new SharedArrayBuffer((FIRST + EACH * PLACES) * 4);
   ring = new Int32Array(shared); hold = dragged = first = opened = loading = false; drag = matchMedia('(pointer: coarse)').matches; text = ''; arrived = 0;
   $('start').hidden = true; $('run').hidden = false; $('log').hidden = true; $('printed').textContent = ''; $('about').textContent = 'What the program printed'; $('stop').textContent = 'Stop'; $('stage').className = '';
@@ -121,7 +139,12 @@ function start({ name, program, files, args = '', megabytes = 64, big = false })
       back('The program stopped', say, wrong, detail);
     }
   };
-  const own = scene.transferControlToOffscreen(); worker.postMessage({ files, program, args, megabytes, shared, canvas: own, watch: location.hash === '#watch' }, [own]);
+  let wire;
+  if (nova) { // its connections, in a worker of their own (carrier.mjs)
+    wire = { out: Ring.make().buffer, back: Ring.make().buffer }; carrier = new Worker('../carrier.mjs', { type: 'module' });
+    carrier.postMessage({ ...wire, bell: shared, at: BELL, url: `${location.origin.replace('http', 'ws')}/net` });
+  }
+  const own = scene.transferControlToOffscreen(); worker.postMessage({ files, program, args, megabytes, shared, canvas: own, watch: location.hash === '#watch', wire, nova }, [own]);
 }
 function hint() {
   if (!worker) return;
@@ -144,7 +167,7 @@ function tell(kind, ...values) {
   const at = Atomics.load(ring, WRITTEN), p = FIRST + ((at >>> 0) % PLACES) * EACH;
   if (((at - Atomics.load(ring, 1)) | 0) >= PLACES) return; // the program has stopped listening
   ring[p] = kind; values.forEach((v, k) => { ring[p + 1 + k] = v; });
-  Atomics.store(ring, WRITTEN, (at + 1) | 0); Atomics.notify(ring, WRITTEN);
+  Atomics.store(ring, WRITTEN, (at + 1) | 0); Atomics.add(ring, BELL, 1); Atomics.notify(ring, BELL);
 }
 const SCAN = {}, from = (n, names) => names.split(' ').forEach((k, i) => { SCAN[k] = n + i; }), letters = (n, s) => from(n, [...s].map((c) => 'Key' + c).join(' '));
 from(1, 'Escape Digit1 Digit2 Digit3 Digit4 Digit5 Digit6 Digit7 Digit8 Digit9 Digit0 Minus Equal Backspace Tab'); letters(0x10, 'QWERTYUIOP');
@@ -186,22 +209,37 @@ document.addEventListener('pointerlockchange', hint);
 
 /* Fortnite: the player's own copy, from a folder they choose. A server on the player's own PC can offer it as well. */
 const GAME = { name: 'Fortnite', program: 'FortniteGame/Binaries/Win64/FortniteClient-Win64-Shipping.exe', megabytes: 512, big: true, args: '-epicapp=Fortnite -epicenv=Prod -epiclocale=en-us -epicportal -skippatchcheck -nobe -fromfl=eac -fltoken=3db3ba5dcbd2e16703f3978d' };
-let offered = null;
+let offered = null, account = null; // the account is only kept until the page is closed
 function play(all) {
   const at = all.find((f) => f.path.endsWith(GAME.program)); $('wrong').hidden = !!at;
   if (!at) { $('wrong').textContent = 'That folder has no Fortnite in it. Choose the one that contains “FortniteGame” and “Engine”.'; return; }
   const root = at.path.slice(0, -GAME.program.length); // anti-cheat needs a driver in Windows itself, which a tab doesn't have
-  start({ ...GAME, files: all.filter((f) => f.path.startsWith(root) && !/\/(EasyAntiCheat|BattlEye)\//i.test(f.path)).map((f) => ({ ...f, path: f.path.slice(root.length) })) });
+  start({ ...GAME, ...(account && { nova: 'http://127.0.0.1:3551', args: `-AUTH_TYPE=epic -AUTH_LOGIN=${account.accountId} -AUTH_PASSWORD=${account.token} ${GAME.args}` }), files: all.filter((f) => f.path.startsWith(root) && !/\/(EasyAntiCheat|BattlEye)\//i.test(f.path)).map((f) => ({ ...f, path: f.path.slice(root.length) })) });
 }
+function signedIn(a) { // the form, or who is signed in and the button to start
+  account = a; $('account').hidden = !!a; $('who').hidden = !a; $('play').hidden = !a; $('whose').textContent = a ? `Signed in as ${a.displayName}.` : '';
+}
+function wrongIn(fields) { for (const id of ['login', 'password']) { const say = fields[id] ?? ''; $(`${id}-wrong`).textContent = say; if (say) $(id).setAttribute('aria-invalid', 'true'); else $(id).removeAttribute('aria-invalid'); } (['login', 'password'].map($).find((e) => e.hasAttribute('aria-invalid')))?.focus(); }
+$('account').onsubmit = async (e) => {
+  e.preventDefault(); if ($('enter').getAttribute('aria-disabled')) return;
+  const login = $('login').value.trim(), password = $('password').value; $('waiting').textContent = '';
+  wrongIn({ ...(!login && { login: 'Enter your username or email.' }), ...(!password && { password: 'Enter your password.' }) }); if (!login || !password) return;
+  $('enter').setAttribute('aria-disabled', 'true'); $('enter').textContent = 'Signing in…';
+  const waking = setTimeout(() => { $('waiting').textContent = 'Nova’s server is waking up. This can take a minute.'; }, 4000);
+  let r; try { r = await (await fetch('/sign-in', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ login, password }) })).json(); } catch { r = {}; }
+  clearTimeout(waking); $('enter').removeAttribute('aria-disabled'); $('enter').textContent = 'Sign in and start Fortnite'; $('waiting').textContent = '';
+  if (r.ok) { $('password').value = ''; signedIn(r); play(offered); } else if (r.field) wrongIn({ [r.field === 'login' ? 'login' : 'password']: r.message }); else $('waiting').textContent = 'Nova’s server didn’t answer. Check your connection and try again.';
+};
+$('leave').onclick = () => { signedIn(null); $('login').focus(); };
 $('play').onclick = () => (offered ? play(offered) : $('folder').click());
 $('folder').onchange = () => { const files = [...$('folder').files]; $('folder').value = ''; if (files.length) play(files.map((file) => ({ path: file.webkitRelativePath, size: file.size, file }))); };
 try {
   const l = await (await fetch('/game/')).json();
   if (l.length) {
     offered = l.map(({ url, size }) => ({ url, size, path: decodeURIComponent(url.slice('/game/'.length)) }));
-    $('play').textContent = 'Start Fortnite'; $('title').textContent = START.title = 'Fortnite 1.10, inside this tab';
+    $('play').textContent = 'Start Fortnite'; signedIn(null); $('title').textContent = START.title = 'Fortnite 1.10, inside this tab';
     $('say').textContent = START.say = 'Your own copy of the game runs in this tab. It isn’t streamed, and nothing gets installed.';
-    $('more').textContent = START.more = 'So far it opens and draws its first 3D screen. Signing in, the lobby and matches don’t work yet.';
+    $('more').textContent = START.more = 'Sign in with the same account as in the Nova launcher. The lobby opens, but matches don’t work yet.';
   }
 } catch { /* a server that offers no game */ }
 
@@ -217,7 +255,7 @@ $('file').onchange = () => {
 $('stop').onclick = () => back(START.title, START.say);
 $('full').hidden = !document.fullscreenEnabled;
 $('full').onclick = async () => { try { await $('stage').requestFullscreen(); } catch { $('full').hidden = true; } canvas.focus(); };
-if (!globalThis.crossOriginIsolated) { $('say').textContent = 'This page needs a newer browser, or an address that starts with https.'; $('more').hidden = true; for (const id of ['play', 'hills', 'lanterns', 'open']) $(id).disabled = $(id).hidden = true; }
+if (!globalThis.crossOriginIsolated) { $('say').textContent = 'This page needs a newer browser, or an address that starts with https.'; $('more').hidden = $('account').hidden = true; for (const id of ['play', 'hills', 'lanterns', 'open']) $(id).disabled = $(id).hidden = true; }
 </script>
 </body>
 </html>

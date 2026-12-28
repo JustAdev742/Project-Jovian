@@ -5,8 +5,8 @@ first time each function is called. The browser's own compiler then turns that i
 that sits the part of Windows a program sees: memory, files, DLLs, a window, keyboard and mouse. It is written from
 scratch in plain JavaScript and uses nothing from other projects.
 
-**You cannot play Fortnite in it yet.** The real 1.10 starts inside a browser tab, draws its loading picture and its first 3D
-screen, and keeps running there. It gets no further because a tab has no network yet, so it can't sign in. See [How far 1.10 gets](#how-far-110-gets).
+**You cannot play a match in it yet.** The real 1.10 starts inside a browser tab, signs in to a Nova server and shows the first
+window of its lobby. See [How far 1.10 gets](#how-far-110-gets).
 
 ## Where it stands (28 December 2026)
 
@@ -28,6 +28,10 @@ match what the same program prints on Windows with Microsoft's own Direct3D.
 |---|---|
 | On Windows | 3,660 to 3,994 |
 | In the tab | 1,917 |
+
+**Connections work.** A tab can't open ordinary connections, so a second worker carries them to a small go-between on the player's own
+PC, which only passes on what is meant for Nova. A test program that opens, refuses, waits for and closes connections prints the
+same 43 lines as on Windows.
 
 **It gives the same answers as the real processor.** More than 100,000 random pieces of machine code since the last large
 change, with one difference that is not a mistake (see "not a number" under the limits).
@@ -52,7 +56,8 @@ Microsoft's. The first call of a function is slower, because it is translated th
 ## How far 1.10 gets
 
 `node serve.mjs 3572 <your 1.10 folder>` offers the player's own copy on the page. It stays on their PC: the tab reads the pieces it
-needs, and no file of the game is in this repository. Without that, the page asks for the folder. In the tab, 1.10 has:
+needs, and no file of the game is in this repository. Without that, the page asks for the folder, and the game has no network. The page asks for a
+Nova account first, the same one as in the launcher. The password goes to Nova's server and is not kept. In the tab, 1.10 has:
 
 1. unpacked its own code and passed its own checks,
 2. started Unreal Engine 4.19, with 24 threads,
@@ -61,17 +66,18 @@ needs, and no file of the game is in this repository. Without that, the page ask
 5. opened its window and drawn its start-up screen,
 6. started Direct3D 11 through the layer, with no complaint from the browser's graphics,
 7. finished starting the engine and loaded its lobby map,
-8. **shown its loading picture, then its first 3D screen ("Patching…")**, at 15 to 47 pictures a second while the PC was
-   busy with something else. It hasn't been measured on a quiet one,
-9. asked Epic's account server to sign in, again and again. The layer has no network, so it stays on that screen.
+8. shown its loading picture, then its first 3D screen ("Patching…"),
+9. **signed in to a Nova server**, with its profile, friends, chat and party. This was tried with a test server on the same PC,
+10. shown the first window of its lobby, a welcome message from Nova, at about 48 pictures a second.
 
-Getting there took about five minutes on that busy PC, and about three on a quieter one. The translated code stays in the browser,
+Getting there took about three and a half minutes. The translated code stays in the browser,
 and is only used while both the layer and the game's code are unchanged.
 
 Still to build, roughly in this order:
 
-- **The network**, so that the game can sign in to Nova's server and reach its lobby. A tab can't open ordinary connections, so
-  this needs a small go-between.
+- **The mouse in the lobby.** The game didn't react to clicks. Two causes are fixed (which window is under the mouse, and which one
+  has captured it), but that hasn't been seen working in the game yet.
+- **Joining a match.** A match sends datagrams (UDP), which the go-between doesn't carry yet.
 - **C++ exceptions** (`catch` and `__try`). Handlers that a program registers itself already work.
 - **Sound and controllers.** The game is told there are none.
 - **More than one processor core.** Threads take turns on one for now.
@@ -88,6 +94,7 @@ bench\build.cmd
 programs\build.cmd
 node test/prove.mjs
 node test/windows.mjs
+node test/network.mjs
 node bench/run.mjs
 node serve.mjs
 ```
@@ -97,6 +104,8 @@ choose the files it needs at the same time. The browser must be able to pause We
 
 `prove.mjs` makes random machine code, runs it on the real processor and through the layer, and compares every register,
 defined flag and byte of memory. When something differs it names the instruction. Run it before believing any speed.
+
+`network.mjs` runs a small program that opens connections, on Windows and through the layer, against the same small server on this PC.
 
 Node has no WebGPU, so the graphics test runs in the browser. Open the page and enter this in its console:
 
@@ -126,6 +135,9 @@ what each thread is doing while a program runs, open the page with `#watch` at t
 | `shaders.mjs` | turns a compiled shader (DXBC) into WebGPU's language (WGSL) |
 | `gpu.mjs` | the WebGPU side: pictures, buffers, pipelines, drawing, reading back |
 | `drawing.mjs` | drawing without a graphics card (GDI), for start-up windows |
+| `network.mjs` | Windows' network functions (Winsock) |
+| `wire.mjs`, `carrier.mjs`, `between.mjs` | how a connection leaves the tab: shared memory, a worker with a WebSocket, and the go-between on the PC |
+| `redirect.mjs` | sends the game's requests to Nova, as the launcher does on a PC |
 | `saved.mjs` | remembers translated code for the next start |
 | `page/`, `serve.mjs` | the web page, and a small server to try it |
 | `programs/` | the example programs |
@@ -143,4 +155,6 @@ what each thread is doing while a program runs, open the page with `#watch` at t
 - It notices changed code when a program asks Windows to make it writable, or runs code that could not be read before. A
   program that rewrites its code without either keeps running the old version.
 - It trusts a program not to overwrite its own saved registers or return addresses through a stray pointer.
+- The network: ordinary connections (TCP), and only to the addresses the go-between allows. What a program sends as datagrams
+  (UDP) to another computer is lost, and a match needs those.
 - Where a browser won't give a program the mouse, dragging looks around instead.

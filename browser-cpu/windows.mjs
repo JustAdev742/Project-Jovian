@@ -6,6 +6,7 @@ import { PAUSES } from './machine.mjs';
 import { FAULT, ODD, XMMS } from './translate.mjs';
 import { Ended, Threads, after } from './threads.mjs';
 import { MORE, ORDINALS, SYSTEM_WAITS, frame } from './system.mjs';
+import { NETWORK, NETWORK_WAITS } from './network.mjs';
 import { DRAWING } from './drawing.mjs';
 import { OBJECTS } from './objects.mjs';
 import { DIRECT3D, GRAPHICS_WAITS, bridge } from './direct3d.mjs';
@@ -47,11 +48,12 @@ export class Windows {
     this.began = performance.now();
     this.threads = new Threads(machine, { idle: (ms) => this.idle(ms), due: () => { let soon = Infinity; for (const t of this.timers.values()) soon = Math.min(soon, t.next); return soon; } });
     this.handlers = []; machine.raise = () => { const v = machine.view, [at, on, code] = [0, 8, 16].map((n) => Number(v.getBigUint64(FAULT + n, true))); return this.raise(code, at, on, Number(machine.regs[4]), 0, code !== 0x80000003 ? [] : [at === on ? 0 : machine.regs[0]]); };
-    machine.spin = () => { this.clock(); return this.threads.yield(true); }; this.threads.turn = () => this.clock();
+    machine.spin = () => { this.clock(); return this.threads.yield(true); }; this.threads.turn = () => { this.clock(); this.net?.pull(); };
   }
   get locals() { return new BigUint64Array(this.m.bytes.buffer, OWN, OWNS); } // what the running thread keeps for itself by number
   get me() { return this.threads.now; }
-  idle(ms) { // every thread waits: until the player does something, or until that time has passed
+  idle(ms) { // every thread waits: until the player does something, the network brings something, or that time has passed
+    if (this.net) { if (this.net.pull()) return true; if (this.net.open.size) ms = Math.min(ms, 1000); }
     if (this.host.screen && this.windows.size) { const e = this.host.screen.next(Math.min(ms, 1000)); if (e) this.happened(e); return true; }
     if (ms === Infinity) return false;
     this.host.wait(Math.min(ms, 1000)); return true;
@@ -640,10 +642,10 @@ const FUNCTIONS = {
   AdjustWindowRect(p, style) { const { side, top } = frame(style); this.rect(p, this.i32(p) - side, this.i32(p + 4) - top, this.i32(p + 8) + side, this.i32(p + 12) + side); return TRUE; }, AdjustWindowRectEx(p, style) { return FUNCTIONS.AdjustWindowRect.call(this, p, style); },
   ...both('SetWindowText', function (text, id, p) { const w = this.windows.get(id); if (!w) return this.fail(1400); w.title = text(p); if (w === this.front) this.host.screen?.title(w.title); return TRUE; }), ...both('MessageBox', function (text, id, body, title) { this.host.print(`[${text(title)}] ${text(body)}\n`); return 1; }),
   SetWindowLongPtrW(id, n) { const d = this.windows.get(id)?.data, old = d?.get(n) ?? 0n; d?.set(n, this.raw(2)); return old; }, GetWindowLongPtrW(id, n) { return this.windows.get(id)?.data.get(n) ?? 0; },
-  LoadCursorW: () => 0x20, LoadCursorA: () => 0x20, LoadIconW: () => 0x24, LoadIconA: () => 0x24, SetCursor: () => 0x20, SetCapture: nothing, ReleaseCapture: yes, ShowCursor(on) { this.cursor = (this.cursor ?? 0) + (on ? 1 : -1); this.host.screen?.hold(this.cursor < 0); return this.cursor; }, ClipCursor: yes, SetCursorPos: yes, GetCursorPos(p) { this.set32(p, this.pointer[0]); this.set32(p + 4, this.pointer[1]); return TRUE; }, ScreenToClient: yes, ClientToScreen: yes,
+  LoadCursorW: () => 0x20, LoadCursorA: () => 0x20, LoadIconW: () => 0x24, LoadIconA: () => 0x24, SetCursor: () => 0x20, SetCapture(id) { const old = this.captured ?? 0; this.captured = id; return old; }, GetCapture() { return this.captured ?? 0; }, ReleaseCapture() { this.captured = 0; return TRUE; }, ShowCursor(on) { this.cursor = (this.cursor ?? 0) + (on ? 1 : -1); this.host.screen?.hold(this.cursor < 0); return this.cursor; }, ClipCursor: yes, SetCursorPos: yes, GetCursorPos(p) { this.set32(p, this.pointer[0]); this.set32(p + 4, this.pointer[1]); return TRUE; }, ScreenToClient: yes, ClientToScreen: yes,
   GetSystemMetrics: (n) => ({ 0: 1920, 1: 1080, 5: 1, 6: 1, 7: 8, 8: 8, 4: 23 })[n] ?? 0, GetForegroundWindow() { return this.focus?.id ?? 0; }, GetFocus() { return this.focus?.id ?? 0; }, async SetFocus(id) { const old = this.focus?.id ?? 0, w = this.windows.get(id); if (w && w.id !== old) await front.call(this, w); return old; }, GetActiveWindow() { return this.focus?.id ?? 0; }, async SetForegroundWindow(id) { const w = this.windows.get(id); if (!w) return this.fail(1400); if (w !== this.focus) await front.call(this, w); return TRUE; },
   GetKeyState(n) { const k = this.keys[n & 255]; return (k & 0x80 ? 0xff80 : 0) | (k & 1); }, GetAsyncKeyState(n) { for (let e; (e = this.host.screen?.next(0));) this.happened(e); return this.keys[n & 255] & 0x80 ? 0x8000 : 0; },
-  RegisterRawInputDevices(p, n) { for (let k = 0; k < n; k++) this.moves.set(this.u16(p + k * 16 + 2), true); return TRUE; },
+  RegisterRawInputDevices(p, n) { for (let k = 0; k < n; k++) { const at = p + k * 16, what = this.u16(at + 2); if (this.u32(at + 4) & 1) this.moves.delete(what); else this.moves.set(what, true); } return TRUE; },
   GetRawInputData(h, what, to, size) {
     const d = this.handles.get(h)?.data; if (!d) return this.fail(BAD_HANDLE, -1); const mouse = d.key === undefined, n = what === 0x10000005 ? 24 : mouse ? 48 : 40;
     if (!to) { this.set32(size, n); return 0; } if (this.u32(size) < n) return this.fail(TOO_SMALL, -1);
@@ -659,6 +661,7 @@ const FUNCTIONS = {
     this.picture(this.windows.get(dc), across, down, this.ptr(9), this.ptr(10), this.arg(5), this.arg(6)); return height; // the page stretches it to the window
   },
 };
-Object.assign(FUNCTIONS, MORE, DRAWING, OBJECTS, DIRECT3D);
-for (const name of [...SYSTEM_WAITS, ...GRAPHICS_WAITS]) WAITS.add(name);
+Object.assign(FUNCTIONS, MORE, NETWORK, DRAWING, OBJECTS, DIRECT3D);
+FUNCTIONS.WSAWaitForMultipleEvents = function (n, list, all, ms) { this.net?.pull(); return waitMany.call(this, n, list, all, ms); };
+for (const name of [...SYSTEM_WAITS, ...NETWORK_WAITS, ...GRAPHICS_WAITS]) WAITS.add(name);
 WAITS.add('RaiseException');

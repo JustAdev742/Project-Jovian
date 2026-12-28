@@ -4,14 +4,14 @@ import { Machine } from '../machine.mjs';
 import { Saved } from '../saved.mjs';
 import { Disk, Windows } from '../windows.mjs';
 import { Card } from '../gpu.mjs';
-import { WRITTEN, READ, SHOWN, FIRST, EACH, PLACES } from './ring.mjs';
+import { WRITTEN, READ, SHOWN, BELL, FIRST, EACH, PLACES } from './ring.mjs';
 
 const KINDS = ['key', 'move', 'button', 'wheel', 'focus', 'size', 'close'];
 
-function events(ring) {
+function events(ring, heard) {
   return (wait) => {
-    let at = Atomics.load(ring, READ);
-    if (at === Atomics.load(ring, WRITTEN)) { if (!(wait > 0)) return null; Atomics.wait(ring, WRITTEN, at, wait); if (at === Atomics.load(ring, WRITTEN)) return null; }
+    const bell = heard(); let at = Atomics.load(ring, READ);
+    if (at === Atomics.load(ring, WRITTEN)) { if (!(wait > 0)) return null; Atomics.wait(ring, BELL, bell, wait); if (at === Atomics.load(ring, WRITTEN)) return null; }
     const p = FIRST + ((at >>> 0) % PLACES) * EACH, [kind, a, b, c, d] = ring.subarray(p, p + EACH);
     Atomics.store(ring, READ, (at + 1) | 0);
     switch (KINDS[kind]) {
@@ -93,11 +93,11 @@ function watchThreads(windows, machine) {
     postMessage({ threads: threads.all.filter((t) => !t.over).map((t) => ({ id: t.id, turns: turns.get(t.id) ?? 0, why: t.held > 0 ? 'not started' : t.why, at: where(t) })) }); turns.clear();
   };
 }
-self.onmessage = async ({ data: { files, program, args = '', megabytes = 64, shared, canvas, watch } }) => {
-  const ring = new Int32Array(shared), idle = new Int32Array(new SharedArrayBuffer(4)), disk = new Disk();
+self.onmessage = async ({ data: { files, program, args = '', megabytes = 64, shared, canvas, watch, wire, nova } }) => {
+  const ring = new Int32Array(shared), heard = () => windows?.net?.heard ?? Atomics.load(ring, BELL), disk = new Disk();
   files.forEach((f, id) => disk.add('C:\\nova\\' + f.path.replaceAll('/', '\\'), f.size, f.url ? served(f, id) : chosen(f.file, id)));
   const own = files.find((f) => f.path === program), name = program.split('/').pop(), folder = program.split('/').slice(0, -1);
-  let sent = 0, machine, saved, known = 0, box = null;
+  let windows, sent = 0, machine, saved, known = 0, box = null;
   if (watch) { const keep = disk.keep, words = new TextDecoder(); disk.keep = (path, data) => { const f = keep.call(disk, path, data), write = f.write; if (/\.log$/i.test(path)) f.write = (from, bytes) => { write(from, bytes); postMessage({ log: words.decode(bytes.slice()) }); }; return f; }; } // for finding faults: what the program writes to its log
   const remember = () => { if (box && saved && saved.fresh - known > 200) { known = saved.fresh; put(box, saved.write()); } };
   try {
@@ -106,9 +106,10 @@ self.onmessage = async ({ data: { files, program, args = '', megabytes = 64, sha
     // 3D pictures go from the card straight to their own canvas. Without WebGPU, a program is told that there is no card.
     const card = canvas && await Card.open(canvas, { log: (s) => postMessage({ note: s }), shown: (width, height) => { sent = (sent + 1) | 0; if (sent % 600 === 1) remember(); if (width) postMessage({ drawn: sent, width, height }); } }).catch((e) => { postMessage({ note: e.message }); return null; });
     const host = {
-      disk, letters, gpu: card ?? null, print: (text) => postMessage({ print: text }), wait: (ms) => { Atomics.wait(idle, 0, 0, ms); },
+      disk, letters, gpu: card ?? null, print: (text) => postMessage({ print: text }), wait: (ms) => { Atomics.wait(ring, BELL, heard(), ms); },
+      wire: wire && { ...wire, bell: { cells: ring, at: BELL } }, nova, note: (s) => postMessage({ note: s }),
       screen: {
-        open: (title, width, height, bare) => postMessage({ open: { title, width, height, bare } }), title: (title) => postMessage({ title }), hold: (on) => postMessage({ hold: on }), next: events(ring),
+        open: (title, width, height, bare) => postMessage({ open: { title, width, height, bare } }), title: (title) => postMessage({ title }), hold: (on) => postMessage({ hold: on }), next: events(ring, heard),
         frame(pixels, width, height) {
           postMessage({ frame: pixels.buffer, width, height }, [pixels.buffer]);
           sent = (sent + 1) | 0; if (sent === 1) remember();
@@ -117,7 +118,7 @@ self.onmessage = async ({ data: { files, program, args = '', megabytes = 64, sha
         },
       },
     };
-    const windows = new Windows(machine, host); windows.home = ['C:', 'nova', ...folder].join('\\');
+    windows = new Windows(machine, host); windows.home = ['C:', 'nova', ...folder].join('\\');
     if (watch) watchThreads(windows, machine);
     const bytes = new Uint8Array(own.size); disk.files.get(`${windows.home}\\${name}`.toLowerCase()).read(0, bytes);
     const code = await windows.run(bytes, { name, args });
