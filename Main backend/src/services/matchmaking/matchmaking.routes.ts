@@ -262,6 +262,20 @@ const modeName = (key: string): string => modeOf(bareMode(key))?.name ?? SOLO;
 const modeAgents = new Map<string, number>();
 const MODE_AGENT_TTL_MS = 90_000;
 
+/** PCs whose launcher asked "should I serve?" lately: what version they have, and whether players in a browser tab can reach them. */
+const agentsSeen = new Map<string, { at: number; build: string; relay: boolean }>();
+const AGENT_SEEN_MS = 20_000; // they ask every 3 seconds
+
+/** For somebody who cannot host themselves, such as a player on a phone: can a match start right now, and is one open? */
+export function hostsFor(build: string, relay: boolean): { ready: number; open: number } {
+  const now = Date.now();
+  for (const [id, a] of agentsSeen) if (now - a.at > AGENT_SEEN_MS) agentsSeen.delete(id);
+  return {
+    ready: [...agentsSeen.values()].filter((a) => a.build === build && (a.relay || !relay)).length,
+    open: [...gameServers.values()].filter((e) => isLive(e) && buildOf(e.playlist) === build && (!!e.relayKey || !relay)).length,
+  };
+}
+
 /** What this player will really get. A mode nobody can run right now becomes Solo instead of a queue
  *  that can only time out: a menu can be a minute old, and older launchers cannot host other modes. */
 function playableMode(playlist: string, now = Date.now()): string {
@@ -1406,6 +1420,7 @@ export async function matchmakingRoutes(fastify: FastifyInstance): Promise<void>
     // Which mode this answer is about: the one being served, else the one waited for longest.
     // It can only run the version it has, which it names in `playlist`.
     const build = buildOf(q.playlist);
+    if (accountId !== 'anon') agentsSeen.set(accountId, { at: Date.now(), build, relay });
     const targets = unservedModes(region, relay).filter((m) => buildOf(m) === build && (build || anyMode || m === SOLO_KEY));
     const last = lastMode.get(accountId);
     const warm = build ? forBuild(SOLO_KEY, build) : anyMode ? modeKey(playableMode(last && !buildOf(last) ? last : SOLO)) : SOLO_KEY;

@@ -28,6 +28,7 @@ import { startXmppServer, attachXmppWebSocket } from './services/xmpp/xmpp.serve
 import { restoreAgent } from './middleware/tab';
 import { playRoutes } from './services/play/play.routes';
 import { guestRoutes } from './services/play/guest.routes';
+import { pairRoutes } from './services/play/pair.routes';
 import { novaRoutes } from './services/nova/nova.routes';
 import { diagnosticsRoutes } from './services/nova/diagnostics.routes';
 import { doctorRoutes } from './services/doctor/doctor.routes';
@@ -179,6 +180,7 @@ async function main() {
     await app.register(diagnosticsRoutes);
     await app.register(playRoutes);
     await app.register(guestRoutes);
+    await app.register(pairRoutes);
     await app.register(doctorRoutes);
     await app.register(communityRoutes);
     await app.register(anticheatRoutes);

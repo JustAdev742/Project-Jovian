@@ -4,14 +4,16 @@
 // With several processor cores there is one of these workers for each (core.mjs): the first has the program's main thread,
 // its files and windows, the second draws, and the others do what the program gives to threads of its own.
 import { PROBLEM } from '../report.mjs';
+import { Brush, HEAD } from '../brush.mjs';
 import { doze } from '../common.mjs';
 import { CORE, COUNT, MANY } from '../core.mjs';
 import { Machine } from '../machine.mjs';
 import { Saved } from '../saved.mjs';
 import { Disk, Windows } from '../windows.mjs';
-import { Card } from '../gpu.mjs';
+import { frugal, open } from './easel.mjs';
 import { Pack } from '../pack.mjs';
-import { WRITTEN, READ, SHOWN, BELL, FIRST, EACH, PLACES } from './ring.mjs';
+import { WRITTEN, READ, SHOWN, BELL, PULSE, FIRST, EACH, PLACES } from './ring.mjs';
+import { box, shelf } from './shelf.mjs';
 
 // Lets the browser do its own work for a moment: finish a picture, bring an answer of the graphics card.
 const door = new MessageChannel(), through = []; door.port1.onmessage = () => through.shift()(); const breathe = () => new Promise((r) => { through.push(r); door.port2.postMessage(0); });
@@ -39,6 +41,8 @@ function events(ring, heard) {
 // ---- files: the copy that is saved in this browser (pack.mjs), the ones the player chose, or a folder that the server on this PC reads. Only the pieces a program asks for.
 const PIECE = 1 << 18; let most = 256; // pieces of 256 KB, and how many stay in memory
 const nears = [], reads = { times: 0, mb: 0, ms: 0 }; // how much was read from the player's files, and how long that took
+let trace = null; // for finding out which pieces of its files a game really uses: a set of 'path|piece' and 'path@where it began'
+const used = (f, from, to) => { for (let n = Math.floor(from / PIECE); n * PIECE < to; n++) trace.add(`${f.path}|${n}`); trace.add(`${f.path}@${from}`); };
 // fetch(file, from, to) -> bytes, now; and bring(file, from, to) -> a promise of them. What a thread asks for with ReadFile is
 // brought while the others go on, and when a file is read from front to back, the next piece is on its way already.
 function reader(fetch, bring) {
@@ -53,7 +57,7 @@ function reader(fetch, bring) {
     };
     return {
       read(from, out) {
-        const end = Math.min(f.size, from + out.length); let at = from;
+        const end = Math.min(f.size, from + out.length); let at = from; if (trace) used(f, from, end);
         if (out.length >= PIECE * 4) { if (end > from) out.set(get(f, from, end)); return Math.max(0, end - from); }
         while (at < end) {
           const n = Math.floor(at / PIECE), key = id * 1e7 + n, b = near.get(key) ?? get(f, n * PIECE, Math.min(f.size, (n + 1) * PIECE)); put(key, b);
@@ -62,7 +66,7 @@ function reader(fetch, bring) {
         return Math.max(0, end - from);
       },
       soon(from, size) {
-        if (size >= PIECE * 4) return later(f, from, Math.min(f.size, from + size));
+        if (size >= PIECE * 4) { if (trace) used(f, from, Math.min(f.size, from + size)); return later(f, from, Math.min(f.size, from + size)); }
         const first = Math.floor(from / PIECE), end = Math.floor((from + size - 1) / PIECE), all = []; for (let n = first; n <= end; n++) { const p = piece(n); if (p) all.push(p); }
         if (first === last || first === last + 1) piece(end + 1); last = end;
         return all.length ? Promise.allSettled(all).then(() => null) : null;
@@ -82,27 +86,14 @@ const served = reader((f, from, to) => {
 let pack = null, helper = null; const asked = new Map();
 async function unpack() {
   pack = await Pack.open(); const w = new Worker('./unpack.mjs', { type: 'module' }), off = () => { helper = null; for (const { no } of asked.values()) no(new Error('the helper that unpacks has ended')); asked.clear(); };
-  w.onerror = off; w.onmessage = ({ data: { ready, id, bytes, wrong } }) => { if (ready !== undefined) { if (ready) helper = w; else w.terminate(); return; } const q = asked.get(id); asked.delete(id); if (bytes) q?.yes(bytes); else q?.no(new Error(wrong)); };
+  w.onerror = off; w.onmessage = ({ data: { ready, id, bytes, wrong, gaps } }) => { if (gaps?.length) missed(gaps); if (ready !== undefined) { if (ready) helper = w; else w.terminate(); return; } const q = asked.get(id); asked.delete(id); if (bytes) q?.yes(bytes); else q?.no(new Error(wrong)); };
 }
+// A small copy leaves out what no match needs (see pack.mjs). If the game asks for some of it anyway, it gets empty pictures
+// instead of an end, and the report says which pieces, so that the list can be put right.
+let absent = 0; const missed = (all) => { if ((absent += all.length) - all.length < 200) postMessage({ note: `the small copy lacks ${all.length} piece${all.length === 1 ? '' : 's'} the game asked for: ${all.slice(0, 20).join(' ')}` }); };
+const local = (f, from, to) => { const b = pack.read(f, from, to); if (pack.gaps.length) missed(pack.gaps.splice(0)); return b; };
 let question = 0;
-const packed = reader((f, from, to) => pack.read(f, from, to), (f, from, to) => (helper ? new Promise((yes, no) => { const id = ++question; asked.set(id, { yes, no }); helper.postMessage({ id, file: { first: f.first, size: f.size }, from, to }); }) : Promise.resolve(pack.read(f, from, to))));
-
-// ---- translated code stays in this browser, so that a program starts faster the next time. It is only used by the same
-// version of this layer, and only where the program's own code is still the same (see saved.mjs).
-async function shelf(program, size, kind = 'code', files = ['core', 'decode', 'rare', 'flow', 'translate', 'wasm', 'machine', 'windows', 'saved']) {
-  try {
-    const parts = await Promise.all(files.map(async (n) => (await fetch(`../${n}.mjs`)).text()));
-    const sum = [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(parts.join('\n'))))].slice(0, 8).map((n) => n.toString(16).padStart(2, '0')).join('');
-    const folder = await (await navigator.storage.getDirectory()).getDirectoryHandle(kind, { create: true }), start = `${program.toLowerCase()}-${size}-${MANY ? `${CORE}of${COUNT}-` : ''}`, name = start + sum;
-    for await (const old of folder.keys()) if (old.startsWith(start) && old !== name && (MANY || !/\dof\d-/.test(old))) await folder.removeEntry(old).catch(() => {});
-    return await (await folder.getFileHandle(name, { create: true })).createSyncAccessHandle();
-  } catch { return null; } // private windows, a full disk, or the same program in another tab: it works without
-}
-const box = (file) => ({
-  size: () => file.getSize(), cut: (n) => { file.truncate(n); file.flush(); },
-  read(at, n) { const b = new Uint8Array(n); if (file.read(b, { at }) !== n) throw new Error('the saved code ends too early'); return b; },
-  write(at, b) { if (file.write(b, { at }) !== b.length) throw new Error('no room to save code'); },
-});
+const packed = reader(local, (f, from, to) => (helper ? new Promise((yes, no) => { const id = ++question; asked.set(id, { yes, no }); helper.postMessage({ id, file: { first: f.first, size: f.size }, from, to }); }) : Promise.resolve(local(f, from, to))));
 
 // ---- letters for programs that draw text themselves: how much of each dot they cover
 const pen = new OffscreenCanvas(1, 1).getContext('2d', { willReadFrequently: true });
@@ -116,20 +107,21 @@ function letters(text, { size, weight, name = '' }) {
 // For finding waste: where the memory of the tab goes, in MB.
 function weigh(windows, machine) {
   const mb = (n) => Math.round(n / 2 ** 20), { gpu } = windows, { space, pools } = windows.common, small = [...pools].reduce((n, [size, l]) => n + size * l.length, 0);
+  const frames = gpu?.stats.frames ?? 0, passes = gpu?.tally ? [...gpu.tally].map(([k, v]) => [k, ...v]).sort((x, y) => y[2] - x[2]) : []; if (gpu) { gpu.tally = new Map(); gpu.now_ = [0, 0, 0]; } const over = frames - (weigh.was ?? 0); weigh.was = frames; // per picture: [what is drawn on, passes, draws, draws that only ask whether something can be seen]
   const cards = {}; for (const [k, v] of Object.entries(gpu?.weight ?? {})) cards[k] = k === 'count' ? v : mb(v);
-  return { core: CORE, all: mb(machine.memory.buffer.byteLength), blocks: mb(space.held), most: mb(space.most), free: mb(space.free), places: space.starts.size, smallFree: mb(small), files: nears.reduce((n, m) => n + m.size, 0) / 4, modules: machine.stats.modules, functions: machine.stats.functions, code: mb(machine.stats.bytes), loose: machine.many, kept: mb(machine.saved?.end ?? 0), card: cards, reads: { times: reads.times, mb: Math.round(reads.mb), ms: Math.round(reads.ms) }, idle: Math.round(windows.threads.idled), translated: Math.round(machine.stats.ms), now: Math.round(performance.now()) };
+  return { passes: over ? passes.slice(0, 40).map(([k, ...v]) => [k, ...v.map((x) => +(x / over).toFixed(1))]) : [], core: CORE, all: mb(machine.memory.buffer.byteLength), blocks: mb(space.held), most: mb(space.most), free: mb(space.free), places: space.starts.size, smallFree: mb(small), files: nears.reduce((n, m) => n + m.size, 0) / 4, modules: machine.stats.modules, functions: machine.stats.functions, code: mb(machine.stats.bytes), loose: machine.many, kept: mb(machine.saved?.end ?? 0), card: cards, forms: gpu ? Object.fromEntries([...gpu.forms].filter((x) => x[1][0]).map(([k, [n, b]]) => [k, [n, mb(b)]])) : null, packed: gpu?.repack?.blocks, reads: { times: reads.times, mb: Math.round(reads.mb), ms: Math.round(reads.ms) }, idle: Math.round(windows.threads.idled), translated: Math.round(machine.stats.ms), now: Math.round(performance.now()) };
 }
 // files: [{ path, size, file } or { path, size, url }] ; program: the path of the one to run
 // For finding faults: every few seconds, how often each thread had its turn, what it waits for, and where in the program it is.
 function watchThreads(windows, machine) {
-  const threads = windows.threads, before = threads.turn, turns = new Map(), ran = new Map(); let next = performance.now() + 5000, who = null, since = performance.now(), idled = 0, was = {}, stuck = 0;
+  const threads = windows.threads, before = threads.turn, turns = new Map(), ran = new Map(), told = new Set(); let next = performance.now() + 5000, who = null, since = performance.now(), idled = 0, was = {}, stuck = 0;
   // Where the time of the last five seconds went, in milliseconds: calls of Windows functions by name, the card, new code.
   const spent = () => {
     const { gpu } = windows;
     const now = { idle: threads.idled, code: machine.stats.ms, pipes: gpu?.stats.ms ?? 0, pipelines: gpu?.stats.pipelines ?? 0, draws: gpu?.stats.draws ?? 0, passes: gpu?.stats.passes ?? 0, frames: gpu?.stats.frames ?? 0, sets: gpu?.stats.sets ?? 0, fresh: gpu?.stats.fresh ?? 0, functions: machine.stats.functions, sent: gpu?.stats.sent ?? 0, ...Object.fromEntries([...threads.waited].map(([k, v]) => [k, v])) }, calls = {}, out = { of: Math.round(performance.now() - (was.at ?? 0)) };
     for (const [n, c] of windows.used) calls[n] = [c.calls, c.ms ?? 0]; for (const k in now) out[k] = Math.round(now[k] - (was.now?.[k] ?? 0));
     const l = Object.entries(calls).map(([n, [a, b]]) => [n, a - (was.calls?.[n]?.[0] ?? 0), Math.round((b - (was.calls?.[n]?.[1] ?? 0)) * 10) / 10]); out.windows = Math.round(l.reduce((n, x) => n + x[2], 0)); out.calls = l.reduce((n, x) => n + x[1], 0);
-    if (gpu) { out.sizes = [...(gpu.sizes ?? [])].sort((a, b) => b[1] - a[1]).slice(0, 8).map(([k, v]) => `${k} ${Math.round(v / 1024)} kB`); gpu.sizes = new Map(); }
+    if (gpu) { out.sizes = [...(gpu.sizes ?? [])].sort((a, b) => b[1] - a[1]).slice(0, 8).map(([k, v]) => `${k} ${Math.round(v / 1024)} kB`); gpu.sizes = new Map(); if (gpu.late) { out.late = gpu.late; gpu.late = {}; } }
     out.top = l.sort((a, b) => b[2] - a[2]).slice(0, 24).map((x) => x.join(' ')); out.often = l.sort((a, b) => b[1] - a[1]).slice(0, 16).map((x) => x.join(' ')); was = { at: performance.now(), now, calls }; return out;
   };
   setInterval(() => { const n = threads.turns; if (n === stuck && !CORE) postMessage({ note: `nothing has run for a while: thread ${threads.now?.id} ${threads.now?.why || 'waits for something of the browser'}` }); stuck = n; }, 5000);
@@ -143,7 +135,7 @@ function watchThreads(windows, machine) {
   };
   threads.turn = () => {
     before?.call(threads); const id = threads.now.id, now = performance.now(); turns.set(id, (turns.get(id) ?? 0) + 1); if (who !== null) ran.set(who, (ran.get(who) ?? 0) + now - since - (threads.idled - idled)); who = id; since = now; idled = threads.idled;
-    if (now < next) return; next = now + 5000; postMessage({ memory: { ...weigh(windows, machine), spent: spent(), ran: [...ran].map(([k, v]) => [k, Math.round(v)]).filter((x) => x[1]).sort((a, b) => b[1] - a[1]).slice(0, 12) } }); ran.clear();
+    if (now < next) return; next = now + 5000; if (trace?.size) { postMessage({ touched: [...trace].filter((x) => !told.has(x) && told.add(x)) }); trace.clear(); } postMessage({ memory: { ...weigh(windows, machine), spent: spent(), ran: [...ran].map(([k, v]) => [k, Math.round(v)]).filter((x) => x[1]).sort((a, b) => b[1] - a[1]).slice(0, 12) } }); ran.clear();
     postMessage({ core: CORE, threads: threads.all.filter((t) => !t.over).map((t) => ({ id: t.id, turns: turns.get(t.id) ?? 0, why: t.held() > 0 ? 'not started' : t.why, at: where(t) })) }); turns.clear();
   };
 }
@@ -159,30 +151,35 @@ const words = (e) => { const s = e.message; if (!(e instanceof WebAssembly.Runti
 const failed = (e, machine) => postMessage({ stopped: words(e), where: `core ${CORE}: ${e.message}\n${e.stack}`, stats: machine?.stats });
 
 const small = (memory) => memory < 4 || navigator.hardwareConcurrency <= 4; // an old laptop or a phone
-// Saves what there is to remember, now and then while the program runs.
-function keep(windows, remember) { const { threads } = windows, before = threads.turn; let last = performance.now(); threads.turn = () => { before?.call(threads); const now = performance.now(); if (now - last > 15000) { last = now; remember(); } }; }
-// 3D pictures go from the card straight to their own canvas. Without WebGPU, a program is told that there is no card.
-async function graphics(canvas, name, size) {
-  let sent = 0; const card = canvas && await Card.open(canvas, { log: (s) => postMessage({ note: s }), shown: (width, height) => { sent = (sent + 1) | 0; if (width) postMessage({ drawn: sent, width, height }); }, lost: (why) => postMessage({ stopped: why, where: '' }) }).catch((e) => { postMessage({ note: e.message }); return null; });
-  const file = card && await shelf(name, size, 'pictures', ['shaders', 'gpu', 'formats']); if (file) card.remember(box(file)); // the graphics programs of earlier visits
-  return { card: card ?? null, drawn: file };
+// The screen a program is told about. shape: how much wider than high a phone's is; the game then fills it, without bars.
+const screen = (memory, shape) => (shape ? [1280, Math.round(1280 / Math.max(1.6, Math.min(2.3, shape)) / 8) * 8] : small(memory) ? [1280, 720] : null);
+// Saves what there is to remember, now and then while the program runs, and lets the page see that it runs.
+function keep(windows, shared, remember) { const { threads } = windows, before = threads.turn, ring = new Int32Array(shared); let last = performance.now(); threads.turn = () => { before?.call(threads); ring[PULSE + CORE]++; const now = performance.now(); if (now - last > 15000) { last = now; remember(); } }; }
+// Drawing has a worker of its own (painter.mjs), which is told what to do through the memory `brush`; or this core does it
+// itself. Without WebGPU, a program is told that there is no card.
+async function graphics({ canvas, brush, name, size, memory, phone }) {
+  if (!brush) return open({ canvas, name, size, memory, phone, say: postMessage.bind(self) });
+  const I = new Int32Array(brush), r = Atomics.waitAsync(I, HEAD.STATE, 0); if (r.async) await r.value;
+  return { card: Atomics.load(I, HEAD.STATE) === 1 ? new Brush(brush, frugal(memory, phone)) : null, drawn: null };
 }
+const fit = (width, height) => postMessage({ fit: [width, height] }); // the window's new size comes back as if the player had changed it
+const bells = (shared, brush) => [[new Int32Array(shared), BELL], brush && [new Int32Array(brush), HEAD.BELL]];
 const named = (machine, windows) => { machine.naming = (a) => { const l = [windows.exe, ...windows.libraries.values()].find((x) => x && a >= x.base && a < x.base + x.size); return l ? `${l === windows.exe ? 'exe' : l.path.split('\\').pop()}+${(a - l.base).toString(16)}` : a.toString(16); }; }; // for profiles: functions by their place in the program
 
 // A core that helps: it has no program of its own to start, only the threads that it is given.
-async function help({ memory: given, shared, canvas, name, size, watch, device }) {
+async function help({ memory: given, shared, canvas, brush, name, size, watch, device, phone, shape }) {
   let file = null, drawn = null, machine;
   try {
     file = await shelf(name, size); machine = new Machine({ memory: given }); new Saved(machine, file && box(file));
-    const g = await graphics(canvas, name, size); drawn = g.drawn;
-    const windows = new Windows(machine, { memory: device, size: small(device) ? [1280, 720] : null, gpu: g.card, breathe, missing, short, note: (s) => postMessage({ note: s }), bells: [[new Int32Array(shared), BELL]] }); windows.meter = !!watch;
-    keep(windows, () => { if (file) { if (machine.many >= 64) machine.gather(); file.flush(); } drawn?.flush(); });
+    const g = CORE === 1 ? await graphics({ canvas, brush, name, size, memory: device, phone }) : { card: null, drawn: null }; drawn = g.drawn;
+    const windows = new Windows(machine, { memory: device, size: screen(device, shape), gpu: g.card, breathe, missing, short, note: (s) => postMessage({ note: s }), fit, bells: bells(shared, brush) }); windows.meter = !!watch && watch !== 'quiet';
+    keep(windows, shared, () => { if (file) { if (machine.many >= 64) machine.gather(); file.flush(); } drawn?.flush(); });
     if (watch) watchThreads(windows, machine); if (watch === 'names') named(machine, windows);
     postMessage({ ready: CORE }); await windows.help();
   } catch (e) { failed(e, machine); }
 }
 
-async function run({ files, program, args = '', megabytes = 64, shared, canvas, watch, reports, wire, nova, settings, memory = navigator.deviceMemory ?? 4 }) {
+async function run({ files, program, args = '', megabytes = 64, shared, canvas, brush, watch, reports, wire, nova, settings, phone = false, shape = 0, memory = navigator.deviceMemory ?? 4 }) {
   if (memory < 4) most = 64;
   const ring = new Int32Array(shared), heard = () => windows?.net?.heard ?? Atomics.load(ring, BELL), disk = new Disk();
   if (files.some((f) => f.first !== undefined)) try { await unpack(); } catch (e) { postMessage({ stopped: /access|lock|modif/i.test(`${e.name} ${e.message}`) ? 'the saved game is open in another tab' : e.message, where: e.stack }); return; }
@@ -204,10 +201,10 @@ async function run({ files, program, args = '', megabytes = 64, shared, canvas, 
   try {
     file = await shelf(name, own.size);
     machine = new Machine({ megabytes }); new Saved(machine, file && box(file));
-    if (MANY) { const all = together(); postMessage({ team: { memory: machine.memory, shared, name, size: own.size, watch, device: memory }, canvas }, canvas ? [canvas] : []); await all; canvas = null; }
-    const g = await graphics(canvas, name, own.size), { card } = g; drawn = g.drawn;
+    if (MANY) { const all = together(); postMessage({ team: { memory: machine.memory, shared, name, size: own.size, brush, watch, device: memory, phone, shape }, canvas }, canvas ? [canvas] : []); await all; canvas = null; }
+    const g = MANY ? { card: null, drawn: null } : await graphics({ canvas, brush, name, size: own.size, memory, phone }), { card } = g; drawn = g.drawn;
     const host = {
-      disk, letters, memory, size: small(memory) ? [1280, 720] : null, gpu: card, bells: [[ring, BELL]], print: (text) => postMessage({ print: text }), wait: (ms, bell) => { doze(ring, BELL, bell ?? heard(), ms); }, breathe,
+      disk, letters, memory, size: screen(memory, shape), gpu: card, fit, bells: bells(shared, brush), heard: brush && heard, print: (text) => postMessage({ print: text }), wait: (ms, bell) => { doze(ring, BELL, bell ?? heard(), ms); }, breathe,
       rest: (ms, bell) => { const r = Atomics.waitAsync(ring, BELL, bell ?? heard(), ms); return r.async ? r.value : null; },
       missing, short, wire: wire && { ...wire, bell: { cells: ring, at: BELL } }, nova, note: (s) => postMessage({ note: s }),
       screen: {
@@ -220,11 +217,11 @@ async function run({ files, program, args = '', megabytes = 64, shared, canvas, 
         },
       },
     };
-    windows = new Windows(machine, host); windows.home = ['C:', 'nova', ...folder].join('\\'); windows.meter = !!watch;
-    keep(windows, remember);
-    if (watch) watchThreads(windows, machine); if (watch === 'names') named(machine, windows);
-    const bytes = new Uint8Array(own.size); disk.files.get(`${windows.home}\\${name}`.toLowerCase()).read(0, bytes);
-    const code = await windows.run(bytes, { name, args });
+    windows = new Windows(machine, host); windows.home = ['C:', 'nova', ...folder].join('\\'); windows.meter = !!watch && watch !== 'quiet';
+    keep(windows, shared, remember);
+    if (watch) { trace = new Set(); watchThreads(windows, machine); } if (watch === 'names') named(machine, windows);
+    const whole = () => { const b = new Uint8Array(own.size); disk.files.get(`${windows.home}\\${name}`.toLowerCase()).read(0, b); return b; }; // read when it is loaded, and not held after that: 1.10's program is 79 MB
+    const code = await windows.run(whole, { name, args });
     remember(true); postMessage({ ended: code, stats: machine.stats });
   } catch (e) { try { remember(true); } catch { /* what stopped it matters more */ } failed(e, machine); }
   file?.close(); drawn?.close();

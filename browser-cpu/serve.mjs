@@ -13,12 +13,12 @@ import { between, direct } from './between.mjs';
 const here = path.dirname(fileURLToPath(import.meta.url)), fonts = path.join(here, '../Launcher/node_modules/@fontsource-variable'), args = process.argv.slice(2).filter((a) => a !== '--direct'), alone = process.argv.includes('--direct'), port = Number(args[0] ?? 3572), folder = args[1], nova = args[2] ?? 'https://project-nova-4doh.onrender.com';
 const PROXY = port + 1, CHAT = port + 2, pages = [`http://127.0.0.1:${port}`, `http://localhost:${port}`]; // the proxy's own doors, beside the ones a launcher may be using
 const FILES = {
-  '/page/': 'page/index.html', '/page/worker.mjs': 'page/worker.mjs', '/page/ring.mjs': 'page/ring.mjs', '/page/folder.mjs': 'page/folder.mjs', '/page/keeper.mjs': 'page/keeper.mjs', '/page/unpack.mjs': 'page/unpack.mjs', '/programs/hills.exe': 'bench/out/hills.exe',
-  '/programs/lanterns.exe': 'bench/out/lanterns.exe', '/programs/lanterns-windows.txt': 'bench/out/lanterns-windows.txt', '/test/graphics.mjs': 'test/graphics.mjs',
+  '/page/': 'page/index.html', ...Object.fromEntries(fs.readdirSync(path.join(here, 'page')).filter((f) => /\.(mjs|json)$/.test(f)).map((f) => [`/page/${f}`, `page/${f}`])), '/programs/hills.exe': 'bench/out/hills.exe',
+  '/programs/lanterns.exe': 'bench/out/lanterns.exe', '/programs/lanterns-windows.txt': 'bench/out/lanterns-windows.txt', '/test/graphics.mjs': 'test/graphics.mjs', '/test/repack.mjs': 'test/repack.mjs', '/test/carry.mjs': 'test/carry.mjs',
   ...Object.fromEntries(fs.readdirSync(here).filter((f) => f.endsWith('.mjs') && f !== 'serve.mjs').map((f) => ['/' + f, f])),
   '/fonts/archivo.woff2': path.join(fonts, 'archivo/files/archivo-latin-wdth-normal.woff2'), '/fonts/plex.woff2': path.join(fonts, 'ibm-plex-sans/files/ibm-plex-sans-latin-wght-normal.woff2'),
 };
-const TYPES = { '.html': 'text/html; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.woff2': 'font/woff2' };
+const TYPES = { '.html': 'text/html; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.woff2': 'font/woff2', '.json': 'application/json' };
 const HEAD = { 'cache-control': 'no-store', 'cross-origin-opener-policy': 'same-origin', 'cross-origin-embedder-policy': 'require-corp', 'cross-origin-resource-policy': 'same-origin' };
 
 const game = new Map(); // address -> file, size. Only what is listed here can be asked for.

@@ -23,7 +23,7 @@ export class Net {
   // Something happened that the program may have asked to be told of.
   tell(s, bit, code = 0) {
     if (!(s.mask & bit)) return;
-    s.news |= bit; s.codes[Math.log2(bit)] = code; const e = this.w.handles.get(s.event); if (e) e.set = true;
+    s.news |= bit; s.codes[Math.log2(bit)] = code; this.w.common.set(s.event);
   }
   came(s, data, from) { if (s.kind === DGRAM) s.parts.push({ data, from }); else if (data.length) s.parts.push(data); s.size += data.length; this.tell(s, READ); }
   end(s, code = 0) { if (s.over) return; s.over = true; if (code) s.error = code; this.tell(s, OVER, code); }
@@ -185,7 +185,7 @@ export const NETWORK = {
     s.event = event; s.mask = mask; s.news = 0; if (mask) s.block = false;
     if (s.parts.length) n.tell(s, READ); if (s.queue?.length) n.tell(s, ACCEPT); if (s.state === 'open') n.tell(s, WRITE); if (s.over) n.tell(s, OVER, s.error); return 0;
   }),
-  WSAEnumNetworkEvents: about(function (n, s, event, p) { if (event) { const e = this.handles.get(event); if (e) e.set = false; } this.zero(p, 44); this.set32(p, s.news); s.codes.forEach((c, k) => { if (s.news & (1 << k)) this.set32(p + 4 + k * 4, c); }); s.news = 0; s.codes.fill(0); return 0; }),
+  WSAEnumNetworkEvents: about(function (n, s, event, p) { if (event) this.common.set(event, 0); this.zero(p, 44); this.set32(p, s.news); s.codes.forEach((c, k) => { if (s.news & (1 << k)) this.set32(p + 4 + k * 4, c); }); s.news = 0; s.codes.fill(0); return 0; }),
 
   getaddrinfo(name, service, hints, to) {
     const n = net(this); if (!n) return E.HOST; const host = name ? this.narrow(name) : '', door = service ? this.narrow(service) : '0';

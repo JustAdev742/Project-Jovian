@@ -27,7 +27,7 @@ export function withModeMenu(ini: string, now = Date.now()): string {
   return ini.replace(BR_SECTION, () => [BR_SECTION, '!FrontEndPlaylistData=ClearArray', ...offered.map(line)].join(eol));
 }
 
-const WELCOME = { title: 'Welcome to Project Nova', body: 'Chapter 1 Season 7. Drop in with friends!' };
+const WELCOME = { title: 'Welcome to Project Nova', body: 'Drop in with friends!' };
 
 /** The news shown in the lobby: announcements first, then what is on, then the welcome. */
 export function newsItems(now = Date.now()): { id: string; title: string; body: string; adspace: string }[] {

@@ -32,7 +32,7 @@ describe('with nothing set up', () => {
   test('the hotfix is the file on disk, and the news is the welcome', async () => {
     assert.equal(await ini(), shipped);
     const p = await page();
-    assert.deepEqual(p.battleroyalenews.news.messages, [{ image: '', hidden: false, _type: 'CommonUI Simple Message Base', adspace: 'NOVA', title: 'Welcome to Project Nova', body: 'Chapter 1 Season 7. Drop in with friends!', spotlight: false }]);
+    assert.deepEqual(p.battleroyalenews.news.messages, [{ image: '', hidden: false, _type: 'CommonUI Simple Message Base', adspace: 'NOVA', title: 'Welcome to Project Nova', body: 'Drop in with friends!', spotlight: false }]);
     assert.deepEqual(p.emergencynotice.news.messages, []);
     assert.equal(p.playlistinformation.frontend_matchmaking_header_style, 'None');
     assert.equal(p.playlistinformation.playlist_info.playlists.length, 5);

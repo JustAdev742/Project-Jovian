@@ -24,7 +24,7 @@ export const ORDINALS = {
   oleaut32: { 2: 'SysAllocString', 6: 'SysFreeString', 8: 'VariantInit', 9: 'VariantClear', 10: 'VariantCopy' },
   xinput1_3: { 2: 'XInputGetState', 3: 'XInputSetState' }, dsound: { 8: 'DirectSoundCaptureEnumerateW', 11: 'DirectSoundCreate8', 12: 'DirectSoundCaptureCreate8' },
 };
-export const SYSTEM_WAITS = ['EnumDisplayMonitors', 'GetOverlappedResult', 'select', 'WSAWaitForMultipleEvents'];
+export const SYSTEM_WAITS = ['SetWindowPos', 'EnumDisplayMonitors', 'GetOverlappedResult', 'select', 'WSAWaitForMultipleEvents'];
 
 function local(ms) { return new Date(ms); }
 function words(line) { // how Windows splits a command line
@@ -126,7 +126,8 @@ export const MORE = {
   DwmIsCompositionEnabled(p) { this.set32(p, 1); return 0; }, DwmSetWindowAttribute: nothing, DwmFlush: nothing, DwmGetCompositionTimingInfo: () => 0x80070057,
 
   // ---- windows, as far as they differ from "there is one, and it is in front"
-  SetWindowPos(id, after, x, y) { const w = this.windows.get(id); if (!w) return this.fail(1400); const flags = this.arg(6), a = this.arg(4), b = this.arg(5); if (!(flags & 1) && a > 0 && b > 0) { const { side, top } = frame(w.style); w.width = Math.max(1, a - 2 * side); w.height = Math.max(1, b - top - side); w.surface = null; if (w === this.front) { this.front = undefined; this.appear(w); } } if (flags & 0x40) { w.shown = true; this.appear(w); } if (flags & 0x80) w.shown = false; return TRUE; },
+  // A new size is told to the window before this returns, as on Windows: a game that sets its own size again would otherwise draw for one size and lay out its menus for the other.
+  async SetWindowPos(id, after, x, y) { const w = this.windows.get(id); if (!w) return this.fail(1400); const flags = this.arg(6), a = this.arg(4), b = this.arg(5), was = [w.width, w.height]; if (!(flags & 1) && a > 0 && b > 0) { const { side, top } = frame(w.style); w.width = Math.max(1, a - 2 * side); w.height = Math.max(1, b - top - side); w.surface = null; this.common.window(w.id, w.width, w.height); if (w === this.front) { this.front = undefined; this.appear(w); } } if (flags & 0x40) { w.shown = true; this.appear(w); } if (flags & 0x80) w.shown = false; if (w.width !== was[0] || w.height !== was[1]) await this.send(w, 5, 0, this.spot(w.width, w.height)); return TRUE; },
   SetWindowLongW(id, n, v) { const w = this.windows.get(id); if (!w) return this.fail(1400); const old = n === -16 ? w.style : Number(w.data.get(n) ?? 0n); if ((n | 0) === -16) w.style = v; else w.data.set(n | 0, BigInt(v)); return old; }, GetWindowLongW(id, n) { const w = this.windows.get(id); return !w ? this.fail(1400) : (n | 0) === -16 ? w.style : Number(BigInt.asIntN(32, w.data.get(n | 0) ?? 0n)); },
   IsWindow(id) { return this.windows.has(id) ? 1 : 0; }, IsWindowVisible(id) { return this.windows.get(id)?.shown ? 1 : 0; }, IsWindowEnabled: yes, EnableWindow: nothing, ...all('IsIconic IsZoomed IsChild GetParent GetTopWindow SetParent GetDlgItem', nothing), 
   // Every window starts at the corner of the screen here, so the one in front gets the point if it is that large. Unreal ignores the mouse without this.

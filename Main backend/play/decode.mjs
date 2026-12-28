@@ -1,12 +1,14 @@
 // Reads one x86-64 instruction from memory. Written from the instruction set reference, for the parts that
-// 64-bit Windows programs built by Microsoft's compiler use. Anything else throws Unsupported, never a guess.
+// 64-bit Windows programs built by Microsoft's compiler use, and for what older or hand-written code still has: that becomes
+// a `rare` one, see rare.mjs. Anything else throws Unsupported, never a guess.
 //
 // Operands: {r} register, {h} old high byte (ah ch dh bh), {x} xmm register, {i} constant,
 //           {m, b, x, s, d} memory at b + (x << s) + d, with b or x -1 when absent.
 // Guest addresses are plain numbers: Windows keeps them under 2^47.
 
-export const THREAD = 0x11000; // where the running thread's own block is: what gs points at
-export const OWN = 0x13000, OWNS = 256; // and what it keeps for itself by number (TlsAlloc)
+import { BASE } from './core.mjs';
+export const THREAD = BASE + 0x11000; // where the running thread's own block is: what gs points at
+export const OWN = BASE + 0x13000, OWNS = 256; // and what it keeps for itself by number (TlsAlloc)
 
 export class Unsupported extends Error {}
 const no = (what) => { throw new Unsupported(what); };
@@ -32,9 +34,17 @@ const MORE = {
   0x10: ['blendv', 8], 0x14: ['blendv', 32], 0x15: ['blendv', 64], 0x17: ['ptest', 64], 0x1C: ['pabs', 8], 0x1D: ['pabs', 16], 0x1E: ['pabs', 32], 0x28: ['pmuldq', 64], 0x29: ['peq', 64], 0x2B: ['packus', 32], 0x37: ['pgt', 64],
   0x38: ['pmins', 8], 0x39: ['pmins', 32], 0x3A: ['pminu', 16], 0x3B: ['pminu', 32], 0x3C: ['pmaxs', 8], 0x3D: ['pmaxs', 32], 0x3E: ['pmaxu', 16], 0x3F: ['pmaxu', 32], 0x40: ['pmull', 32],
 };
+// The same operations on the old 8-byte registers (MMX): those without 66 in front.
+const OLD = new Set([...Object.keys(PACKED).map(Number).filter((b) => b !== 0x6C && b !== 0x6D), 0x6E, 0x6F, 0x70, 0x71, 0x72, 0x73, 0x77, 0x7E, 0x7F, 0xC4, 0xC5, 0xD7, 0xE7, 0xF6, 0xF7]);
+const SATURATE = { 0x03: ['phaddss', 16], 0x07: ['phsubss', 16] };
+const SEGMENTS = [0x2b, 0x33, 0x2b, 0x2b, 0x53, 0x2b]; // es cs ss ds fs gs, always the same in a 64-bit program
+const RAX = 1, RCX = 2, RBX = 8, RSP = 16, RBP = 32, RSI = 64, RDI = 128, XMMS = 0xffff0000, bit = (o) => (o.r !== undefined ? 1 << o.r : o.x !== undefined && !o.m ? (1 << (o.x + 16)) >>> 0 : 0);
+const FLAGS = 31, COMPARED = 7; // all flags; carry, parity and zero
+const FORBIDDEN = 0xc0000096, ILLEGAL = 0xc000001d; // what Windows tells a program that tries what only Windows may do, or what does not exist
 const WIDEN = [[8, 16, 8], [8, 32, 4], [8, 64, 2], [16, 32, 8], [16, 64, 4], [32, 64, 8]]; // from, to, bytes read
 
-export function decode(view, pc) {
+// down: whether strings run backwards here (std).
+export function decode(view, pc, down = false) {
   let p = pc;
   const u8 = () => view.getUint8(p++ >>> 0), s8 = () => view.getInt8(p++ >>> 0);
   const s32 = () => { p += 4; return view.getInt32((p - 4) >>> 0, true); };
@@ -82,6 +92,15 @@ export function decode(view, pc) {
     return { pc, next: p, op, ...f };
   };
 
+  // Instructions that rare.mjs does. reads, writes: registers as in flow.mjs; fr, fw: flags.
+  const rare = (what, { op: how, ...f }) => done('rare', { what, how, reads: 0, writes: 0, fr: 0, fw: 0, ...f });
+  const mm = (after = 0) => (modrm >> 6 === 3 ? { mm: modrm & 7 } : E(8, after)), own = () => ({ mm: (modrm >> 3) & 7 }), old = (op, lane, f) => rare('mmx', { op, lane, ...f });
+  const text = (kind, s) => {
+    const all = (kind === 'movs' || kind === 'cmps' ? RSI | RDI : kind === 'lods' ? RSI : RDI) | (rep ? RCX : 0), looks = kind === 'cmps' || kind === 'scas';
+    return rare('string', { kind, s, rep, down, reads: all | (kind === 'movs' || kind === 'cmps' ? 0 : RAX), writes: all | (kind === 'lods' ? RAX : 0), fr: looks && rep ? FLAGS : 0, fw: looks ? FLAGS : 0 });
+  };
+  const forbidden = () => done('raise', { code: FORBIDDEN, at: pc, on: pc });
+
   if (b < 0x40 && (b & 7) < 6) {
     const op = ALU[b >> 3], s = b & 1 ? size : 1;
     if ((b & 7) > 3) return done(op, { s, a: { r: 0 }, b: imm(s) });
@@ -114,17 +133,32 @@ export function decode(view, pc) {
     case 0x88: case 0x89: { const s = b & 1 ? size : 1; modrm = u8(); const e = E(s); return done('mov', { s, a: e, b: reg(G(), s) }); }
     case 0x8A: case 0x8B: { const s = b & 1 ? size : 1; modrm = u8(); const e = E(s); return done('mov', { s, a: reg(G(), s), b: e }); }
     case 0x8D: { modrm = u8(); const e = E(size); if (!e.m) no('lea of a register'); return done('lea', { s: size, a: { r: G() }, b: e }); }
+    case 0x8C: { modrm = u8(); const e = E(2); return done('mov', { s: e.m ? 2 : size, a: e, b: { i: SEGMENTS[(modrm >> 3) & 7] ?? no('segment register') } }); }
+    case 0x8E: modrm = u8(); E(2); rip = null; return done('nop');
+    case 0x8F: { modrm = u8(); const e = E(8); return done(e.m ? 'popm' : 'pop', { s: 8, a: e }); }
     case 0x90: return done(rep === 0xF3 ? 'pause' : 'nop');
     case 0x98: return done('movsx', { s: size, a: { r: 0 }, b: { r: 0 }, from: size / 2 });
     case 0x99: return done('cdq', { s: size });
     case 0x9C: return done('pushf', { s: 8 });
     case 0x9D: return done('popf', { s: 8 });
-    case 0xA4: case 0xA5: return done(rep ? 'repmovs' : 'movs', { s: b & 1 ? size : 1 });
-    case 0xAA: case 0xAB: return done(rep ? 'repstos' : 'stos', { s: b & 1 ? size : 1 });
-    case 0xA6: case 0xA7: case 0xAE: case 0xAF: return done('scan', { s: b & 1 ? size : 1, two: b < 0xA8, rep }); // cmps, scas
-    case 0xAC: case 0xAD: if (rep) no('repeated lods'); return done('lods', { s: b & 1 ? size : 1 });
-    case 0xCD: { const n = u8(); if (n === 0x2d || n === 3) return done('raise', { code: 0x80000003, at: n === 3 ? p - 1 : p + 1, on: n === 3 ? p - 1 : p }); if (n !== 0x29 && n !== 0x2c) no('interrupt ' + n); return done('trap'); } // the program gives up
-    case 0xFC: return done('nop'); // cld: strings always go up here
+    case 0x9B: return done('nop'); // fwait
+    case 0x9E: return done('sahf'); case 0x9F: return done('lahf');
+    case 0xF5: return done('cmc'); case 0xF8: return done('clc'); case 0xF9: return done('stc');
+    case 0xA0: case 0xA1: case 0xA2: case 0xA3: { // the whole address is part of the instruction
+      const s = b & 1 ? size : 1, low = view.getUint32(p >>> 0, true), high = view.getUint32((p + 4) >>> 0, true), m = { m: 1, b: -1, x: -1, s: 0, d: high * 4294967296 + low + (seg ? THREAD : 0) }; p += 8;
+      return done('mov', b < 0xA2 ? { s, a: { r: 0 }, b: m } : { s, a: m, b: { r: 0 } });
+    }
+    case 0xA4: case 0xA5: if (down) return text('movs', b & 1 ? size : 1); return done(rep ? 'repmovs' : 'movs', { s: b & 1 ? size : 1 });
+    case 0xAA: case 0xAB: if (down) return text('stos', b & 1 ? size : 1); return done(rep ? 'repstos' : 'stos', { s: b & 1 ? size : 1 });
+    case 0xA6: case 0xA7: case 0xAE: case 0xAF: if (down) return text(b < 0xA8 ? 'cmps' : 'scas', b & 1 ? size : 1); return done('scan', { s: b & 1 ? size : 1, two: b < 0xA8, rep }); // cmps, scas
+    case 0xAC: case 0xAD: if (rep || down) return text('lods', b & 1 ? size : 1); return done('lods', { s: b & 1 ? size : 1 });
+    case 0xCD: { const n = u8(); if (n === 0x2d || n === 3) return done('raise', { code: 0x80000003, at: n === 3 ? p - 1 : p + 1, on: n === 3 ? p - 1 : p }); if (n !== 0x29 && n !== 0x2c) return done('raise', { code: 0xc0000005, at: pc, on: pc }); return done('trap'); } // the program gives up
+    case 0xFC: return done('nop', { way: 'up' }); case 0xFD: return done('nop', { way: 'down' }); // cld and std: discover() in flow.mjs keeps track
+    case 0xF1: return done('raise', { code: 0x80000004, at: p, on: p });
+    case 0xF4: case 0xFA: case 0xFB: case 0xE4: case 0xE5: case 0xE6: case 0xE7: case 0xEC: case 0xED: case 0xEE: case 0xEF: case 0x6C: case 0x6D: case 0x6E: case 0x6F: return forbidden(); // stopping the processor, talking to devices
+    case 0xE0: case 0xE1: case 0xE2: case 0xE3: { const d = s8(); return done('jcc', { cc: [18, 19, 17, 16][b & 3], to: p + d }); } // loopne, loope, loop and jrcxz: see cond() in translate.mjs
+    case 0xC8: { const n = u16(); if (u8() & 31) no('enter with more than one level'); return rare('enter', { n, reads: RSP | RBP, writes: RSP | RBP }); }
+    case 0xD7: return rare('translate_', { reads: RAX | RBX, writes: RAX });
     case 0xA8: return done('test', { s: 1, a: { r: 0 }, b: imm(1) });
     case 0xA9: return done('test', { s: size, a: { r: 0 }, b: imm(size) });
     case 0xC0: case 0xC1: { const s = b & 1 ? size : 1; modrm = u8(); const e = E(s, 1); return done(SHIFT[(modrm >> 3) & 7], { s, a: e, b: { i: u8() } }); }
@@ -143,9 +177,11 @@ export function decode(view, pc) {
       const k = (modrm >> 3) & 7, e = E(s, k < 2 ? Math.min(s, 4) : 0);
       return k < 2 ? done('test', { s, a: e, b: imm(s) }) : done(['', '', 'not', 'neg', 'mul', 'imul1', 'div', 'idiv'][k], { s, a: e });
     }
-    case 0xD9: { // the old floating-point unit: programs only keep and restore its settings (setjmp does), which never change here
-      modrm = u8(); const k = (modrm >> 3) & 7; if (modrm >= 0xC0 || (k !== 7 && k !== 5)) no(`opcode d9 ${modrm.toString(16)}`);
-      const e = E(2); return k === 7 ? done('mov', { s: 2, a: e, b: { i: 0x27f } }) : done('nop');
+    case 0xD8: case 0xD9: case 0xDA: case 0xDB: case 0xDC: case 0xDD: case 0xDE: case 0xDF: { // the old floating-point unit
+      modrm = u8(); const k = (modrm >> 3) & 7, group = b - 0xD8, rm = modrm & 7;
+      if (modrm < 0xC0) return rare('x87', { a: E(8), k, group, w: k !== 6 ? 16 : group === 5 ? 108 : 28 });
+      const status = group === 7 && k === 4, moves = (group === 2 || group === 3) && k < 4, flags = (group === 3 || group === 7) && (k === 5 || k === 6);
+      return rare('x87', { k, group, rm, reads: status ? RAX : 0, writes: status ? RAX : 0, fr: moves ? COMPARED : 0, fw: flags ? FLAGS : 0 });
     }
     case 0xFE: case 0xFF: {
       const s = b & 1 ? size : 1; modrm = u8();
@@ -162,6 +198,24 @@ export function decode(view, pc) {
 
   b = u8();
   const t = rep === 0xF3 ? 'ss' : rep === 0xF2 ? 'sd' : o16 ? 'pd' : 'ps', width = t === 'ss' ? 4 : t === 'sd' ? 8 : 16;
+  if (OLD.has(b) && !o16 && !rep) {
+    if (b === 0x77) return old('emms');
+    modrm = u8(); const s = W ? 8 : 4;
+    switch (b) {
+      case 0x6E: { const e = E(s); return old('in', 0, { a: own(), b: e, s, reads: bit(e) }); }
+      case 0x7E: { const e = E(s); return old('out', 0, { a: e, b: own(), s, w: 8, writes: bit(e) }); }
+      case 0x6F: return old('load', 0, { b: mm(), a: own() });
+      case 0x7F: case 0xE7: { const e = mm(); return old(e.m ? 'store' : 'load', 0, { a: e, b: own(), w: 8 }); }
+      case 0xF7: return old('some', 0, { a: own(), b: mm(), reads: RDI });
+      case 0xD7: { const a = { r: G() }; return old('mask', 0, { a, b: mm(), writes: bit(a) }); }
+      case 0xC5: { const a = { r: G() }, e = mm(1); return old('pick', 0, { a, b: e, k: u8(), writes: bit(a) }); }
+      case 0xC4: { const e = E(2, 1); return old('plant', 0, { a: own(), b: e, k: u8(), reads: bit(e) }); }
+      case 0x70: { const e = mm(1); return old('pshufw', 16, { a: own(), b: e, k: u8() }); }
+      case 0x71: case 0x72: case 0x73: return old({ 2: 'psrlv', 4: 'psrav', 6: 'psllv' }[(modrm >> 3) & 7] ?? no('vector shift'), 16 << (b - 0x71), { a: { mm: modrm & 7 }, k: u8() });
+      case 0xF6: return old('psad', 64, { b: mm(), a: own() });
+      default: return old(...PACKED[b], { b: mm(), a: own() });
+    }
+  }
   if (b >= 0x40 && b < 0x50) { modrm = u8(); const e = E(size); return done('cmov', { s: size, cc: b & 15, a: { r: G() }, b: e }); }
   if (b >= 0x80 && b < 0x90) { const d = s32(); return done('jcc', { cc: b & 15, to: p + d }); }
   if (b >= 0x90 && b < 0xA0) { modrm = u8(); return done('set', { s: 1, cc: b & 15, a: E(1) }); }
@@ -177,15 +231,20 @@ export function decode(view, pc) {
   if (b === 0x38) {
     b = u8();
     if (rep === 0xF2 && b >> 1 === 0x78) { const from = b & 1 ? size : 1; modrm = u8(); const e = E(from); return done('crc32', { s: W ? 8 : 4, from, a: { r: G() }, b: e }); }
+    if (!o16 && !rep && (SATURATE[b] || (MORE[b] && (b < 0x0C || (b >= 0x1C && b < 0x1F))))) { modrm = u8(); return old(...(SATURATE[b] ?? MORE[b]), { b: mm(), a: own() }); }
     if (!o16 || rep) no('opcode 0f 38 ' + b.toString(16));
+    if (SATURATE[b] || b === 0x41) { modrm = u8(); const e = E('x'), a = X(); return rare(b === 0x41 ? 'least' : 'packed', { op: SATURATE[b]?.[0], lane: 16, a, b: e, reads: (bit(a) | bit(e)) >>> 0, writes: bit(a) }); }
     if (b === 0x2A) { modrm = u8(); return done('vmov', { w: 16, a: X(), b: E('x') }); }
     if ((b & 0xEF) >= 0x20 && (b & 0xEF) < 0x26) { const [from, lane, w] = WIDEN[b & 7]; modrm = u8(); const e = E('x'); return done('pmovx', { from, lane, w, signed: b < 0x30, a: X(), b: e }); }
     if (!MORE[b]) no('opcode 66 0f 38 ' + b.toString(16));
     modrm = u8(); const e = E('x'), [op, lane] = MORE[b]; return done(op, { lane, w: 16, a: X(), b: e });
   }
   if (b === 0x3A) {
-    b = u8(); if (!o16) no('opcode 0f 3a ' + b.toString(16));
+    b = u8(); if (!o16 && !rep && b === 0x0F) { modrm = u8(); const e = mm(1); return old('palignr', 8, { a: own(), b: e, k: u8() }); }
+    if (!o16) no('opcode 0f 3a ' + b.toString(16));
     modrm = u8();
+    if (b === 0x42) { const e = E('x', 1), a = X(); return rare('apart', { a, b: e, k: u8(), reads: (bit(a) | bit(e)) >>> 0, writes: bit(a) }); }
+    if (b === 0x60 || b === 0x62) { const e = E('x', 1), a = X(); return rare('find', { a, b: e, k: u8(), s: W ? 8 : 4, counted: b === 0x60, reads: (bit(a) | bit(e) | (b === 0x60 ? 5 : 0)) >>> 0, writes: bit({ x: 0 }), fw: FLAGS }); }
     if (b >= 0x08 && b < 0x0C) { const e = E('x', 1), t = ['ps', 'pd', 'ss', 'sd'][b & 3]; return done('fround', { t, w: t === 'ss' ? 4 : t === 'sd' ? 8 : 16, a: X(), b: e, k: u8() }); }
     if (b >= 0x0C && b < 0x0F) { const e = E('x', 1); return done('blend', { lane: [32, 64, 16][b & 3], w: 16, a: X(), b: e, k: u8() }); }
     if (b === 0x0F) { const e = E('x', 1); return done('palignr', { w: 16, a: X(), b: e, k: u8() }); }
@@ -198,14 +257,18 @@ export function decode(view, pc) {
   }
   switch (b) {
     case 0x0B: return done('trap', { code: 0xc000001d, at: pc, on: pc });
-    case 0x01: modrm = u8(); if (modrm === 0xD0) return done('ask', { what: 2 }); no('0f 01'); // xgetbv
+    case 0x01: modrm = u8(); if (modrm === 0xD0) return done('ask', { what: 2 }); if (modrm === 0xF9) return done('ask', { what: 5 }); return forbidden(); // xgetbv, rdtscp
     case 0x31: return done('ask', { what: 1 }); // rdtsc
     case 0xA2: return done('ask', { what: 0 }); // cpuid
     case 0xC3: { modrm = u8(); const e = E(size); return done('mov', { s: size, a: e, b: { r: G() } }); } // movnti
     case 0xC4: { if (!o16) no('mmx'); modrm = u8(); const e = E(2, 1); return done('pinsrw', { s: 2, w: 16, a: X(), b: e, k: u8() & 7 }); }
     case 0xC5: { if (!o16) no('mmx'); modrm = u8(); const e = E('x', 1); return done('pextrw', { a: { r: G() }, b: e, s: 4, k: u8() & 7 }); }
     case 0xC7: { modrm = u8(); const e = E(W ? 16 : 8); if (((modrm >> 3) & 7) !== 1 || !e.m) no('0f c7'); return done('cmpxchg16', { s: W ? 8 : 4, a: e }); }
-    case 0x0D: case 0x18: case 0x1F: modrm = u8(); E(size); rip = null; return done('nop'); // hints
+    case 0x06: case 0x08: case 0x09: case 0x20: case 0x21: case 0x22: case 0x23: case 0x30: case 0x32: case 0x33: return forbidden();
+    case 0xA0: case 0xA8: return done('push', { s: 8, a: { i: b === 0xA0 ? 0x53 : 0x2b } }); case 0xA1: case 0xA9: return done('lea', { s: 8, a: { r: 4 }, b: { m: 1, b: 4, x: -1, s: 0, d: 8 } }); // push and pop of fs and gs
+    case 0xB9: case 0xFF: return done('trap', { code: ILLEGAL, at: pc, on: pc });
+    case 0xF7: { modrm = u8(); const a = X(), e = E('x'); return rare('store', { a, b: e, reads: (bit(a) | bit(e) | RDI) >>> 0 }); }
+    case 0x0D: case 0x18: case 0x19: case 0x1A: case 0x1B: case 0x1C: case 0x1D: case 0x1E: case 0x1F: modrm = u8(); E(size); rip = null; return done('nop'); // hints
     case 0x10: case 0x11: case 0x28: case 0x29: {
       modrm = u8(); const e = E('x'), g = X();
       return done('vmov', { w: b > 0x20 ? 16 : width, ...(b & 1 ? { a: e, b: g } : { a: g, b: e }) });
@@ -219,8 +282,8 @@ export function decode(view, pc) {
       return b & 1 ? done('storehalf', { hi: b > 0x15, a: e, b: g }) : done('loadhalf', { hi: b > 0x15, a: g, b: e });
     }
     case 0x14: case 0x15: { modrm = u8(); const e = E('x'); return done(b & 1 ? 'unpckh' : 'unpckl', { lane: o16 ? 64 : 32, w: 16, a: X(), b: e }); }
-    case 0x2A: { if (!rep) no('mmx'); modrm = u8(); const s = W ? 8 : 4, e = E(s); return done('cvtsi', { t, s, a: X(), b: e }); }
-    case 0x2C: case 0x2D: { if (!rep) no('mmx'); modrm = u8(); const e = E('x'); return done('cvt2si', { t, s: W ? 8 : 4, cut: b === 0x2C, w: width, a: { r: G() }, b: e }); }
+    case 0x2A: { modrm = u8(); if (!rep) { const a = X(); return old('fromInts', o16 ? 64 : 32, { b: mm(), a, reads: o16 ? 0 : bit(a), writes: bit(a) }); } const s = W ? 8 : 4, e = E(s); return done('cvtsi', { t, s, a: X(), b: e }); }
+    case 0x2C: case 0x2D: { modrm = u8(); if (!rep) { const e = E('x'); return old('toInts', o16 ? 64 : 32, { a: own(), b: e, k: b === 0x2C ? 1 : 0, reads: bit(e) }); } const e = E('x'); return done('cvt2si', { t, s: W ? 8 : 4, cut: b === 0x2C, w: width, a: { r: G() }, b: e }); }
     case 0x2E: case 0x2F: { modrm = u8(); const e = E('x'); return done('fcmp', { t: o16 ? 'sd' : 'ss', w: o16 ? 8 : 4, a: X(), b: e }); }
     case 0x50: modrm = u8(); return done('movmsk', { lane: o16 ? 64 : 32, a: { r: G() }, b: E('x') });
     case 0xD7: modrm = u8(); return done('movmsk', { lane: 8, a: { r: G() }, b: E('x') });
@@ -235,7 +298,7 @@ export function decode(view, pc) {
       if (!o16) no('mmx');
       const s = W ? 8 : 4; return done('movd', { s, a: E(s), b: X() });
     }
-    case 0xD6: if (!o16) no('mmx'); modrm = u8(); return done('movq', { a: E('x'), b: X() });
+    case 0xD6: modrm = u8(); if (rep === 0xF3) { const a = X(); return old('toX', 0, { a, b: mm(), writes: bit(a) }); } if (rep === 0xF2) { const e = E('x'); return old('load', 0, { a: own(), b: e, reads: bit(e) }); } return done('movq', { a: E('x'), b: X() });
     case 0x70: { if (rep) { modrm = u8(); const e = E('x', 1); return done('pshufw', { hi: rep === 0xF3, w: 16, a: X(), b: e, k: u8() }); } if (!o16) no('mmx'); modrm = u8(); const e = E('x', 1); return done('pshufd', { w: 16, a: X(), b: e, k: u8() }); }
     case 0x71: case 0x72: case 0x73: {
       if (!o16) no('mmx'); modrm = u8(); const e = E('x', 1), k = (modrm >> 3) & 7, lane = b === 0x71 ? 16 : b === 0x72 ? 32 : 64;
@@ -249,13 +312,15 @@ export function decode(view, pc) {
     case 0xF6: { if (!o16) no('mmx'); modrm = u8(); const e = E('x'); return done('psad', { w: 16, a: X(), b: e }); }
     case 0xA3: case 0xAB: case 0xB3: case 0xBB: { modrm = u8(); const e = E(size); return done(['bt', 'bts', 'btr', 'btc'][(b >> 3) & 3], { s: size, a: e, b: { r: G() } }); }
     case 0xBA: { modrm = u8(); const e = E(size, 1); return done(['bt', 'bts', 'btr', 'btc'][(modrm >> 3) & 3], { s: size, a: e, b: { i: u8() } }); }
-    case 0xA5: case 0xAD: { modrm = u8(); const e = E(size); return done(b === 0xA5 ? 'shld' : 'shrd', { s: size, a: e, b: { r: G() } }); } // by cl
-    case 0xA4: case 0xAC: { modrm = u8(); const e = E(size, 1); return done(b === 0xA4 ? 'shld' : 'shrd', { s: size, a: e, b: { r: G() }, k: u8() }); }
-    case 0xAE: { // fences mean nothing with one thread; how to round is always "to nearest" here
-      modrm = u8(); if (modrm >> 6 === 3) return done('nop');
+    case 0xA5: case 0xAD: { modrm = u8(); const e = E(size); if (size < 4) return rare('double', { a: e, b: { r: G() }, left: b === 0xA5, reads: bit(e) | (1 << G()) | RCX, writes: bit(e), fr: FLAGS, fw: FLAGS }); return done(b === 0xA5 ? 'shld' : 'shrd', { s: size, a: e, b: { r: G() } }); } // by cl
+    case 0xA4: case 0xAC: { modrm = u8(); const e = E(size, 1); if (size < 4) return rare('double', { a: e, b: { r: G() }, k: u8(), left: b === 0xA4, reads: bit(e) | (1 << G()), writes: bit(e), fr: FLAGS, fw: FLAGS }); return done(b === 0xA4 ? 'shld' : 'shrd', { s: size, a: e, b: { r: G() }, k: u8() }); }
+    case 0xAE: { // of the fences only the one for everything means something, and only with several cores; how to round is always "to nearest" here
+      modrm = u8(); if (modrm >> 6 === 3) return done((modrm >> 3 & 7) === 6 ? 'fence' : 'nop');
       const k = (modrm >> 3) & 7, e = E(4);
       if (k === 3) return done('mov', { s: 4, a: e, b: { i: 0x1f80 } });
       if (k === 2) { rip = null; return done('nop'); }
+      if (k === 0) return rare('keepAll', { a: e, w: 512, reads: XMMS }); if (k === 1) return rare('bringAll', { a: e, writes: XMMS });
+      if (k === 7 || (k === 6 && o16)) { rip = null; return done('nop'); } // clflush, clwb
       no('cache or float control');
     }
     case 0xAF: { modrm = u8(); const e = E(size); return done('imul', { s: size, a: { r: G() }, b: { r: G() }, c: e }); }

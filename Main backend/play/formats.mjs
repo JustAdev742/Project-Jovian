@@ -33,6 +33,9 @@ export const VERTEX = { 2: ['float32x4', 16], 3: ['uint32x4', 16], 4: ['sint32x4
   16: ['float32x2', 8], 17: ['uint32x2', 8], 18: ['sint32x2', 8], 24: ['unorm10-10-10-2', 4], 28: ['unorm8x4', 4], 30: ['uint8x4', 4], 31: ['snorm8x4', 4], 32: ['sint8x4', 4], 34: ['float16x2', 4], 35: ['unorm16x2', 4], 36: ['uint16x2', 4], 37: ['snorm16x2', 4], 38: ['sint16x2', 4],
   41: ['float32', 4], 42: ['uint32', 4], 43: ['sint32', 4], 49: ['unorm8x2', 2], 50: ['uint8x2', 2], 51: ['snorm8x2', 2], 52: ['sint8x2', 2], 54: ['float16', 2], 56: ['unorm16', 2], 57: ['uint16', 2], 58: ['snorm16', 2], 59: ['sint16', 2], 61: ['unorm8', 1], 62: ['uint8', 1], 63: ['snorm8', 1], 64: ['sint8', 1], 87: ['unorm8x4-bgra', 4] };
 
+// How many of its largest sizes a picture of the world leaves out on a device that keeps none larger than `finest`.
+export function skipped(r, finest) { let n = 0; if (r.format.block > 1 && r.dimension !== '3d') while (n < r.mips - 1 && Math.max(r.width, r.height) >> n > finest) n++; return n; }
+
 // Rows and layers of one level of a picture, as Direct3D lays them out without gaps.
 export function level(t, mip) {
   const width = Math.max(1, t.width >> mip), height = Math.max(1, t.height >> mip), depth = Math.max(1, (t.depth ?? 1) >> mip), { block, bytes } = t.format;

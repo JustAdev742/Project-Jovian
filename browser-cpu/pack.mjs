@@ -3,11 +3,12 @@
 //
 // A program jumps around in files of gigabytes, so every 256 KB is compressed by itself and can be read alone. Three files:
 //   list   what there is, as JSON: { version, piece, name, build, program, files: [{ path, size, first }], pieces, bytes }
-//   sizes  for each piece how many bytes it takes up, 32 bits each. The highest bit says: not compressed, it would not get smaller
+//   sizes  for each piece how many bytes it takes up, 32 bits each. The highest bit says: not compressed, it would not get smaller.
+//          0: left out, because no match needs it
 //   data   the pieces, one after another
 // A piece counts from the moment its size is written, so saving can stop at any point and go on from there later.
 export const PIECE = 1 << 18, RAW = 0x80000000, WORTH = 0.94; // WORTH: compressed only if it gets at least this small
-const PLACE = 'game', VERSION = 1;
+export const VERSION = 1; const PLACE = 'game';
 
 export const able = () => !!globalThis.navigator?.storage?.getDirectory && 'CompressionStream' in globalThis;
 export const place = async (create = false) => (await navigator.storage.getDirectory()).getDirectoryHandle(PLACE, { create });
@@ -16,10 +17,27 @@ export const count = (size) => Math.ceil(size / PIECE);
 // What a tab cannot use anyway: anti-cheat drivers, films (there is no player for them here), crash files and installers.
 export const NOT_NEEDED = /(^|\/)(EasyAntiCheat|BattlEye|NVaftermath|\.egstore|_?CommonRedist|Redist|Content\/Movies)\/|\.(dmp|pdb|tmp)$/i;
 
-export function plan(files, about) { // files: [{ path, size }] in any order
-  let first = 0, bytes = 0; const list = files.filter((f) => !NOT_NEEDED.test(f.path)).map(({ path, size }) => ({ path, size })).sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
-  for (const f of list) { f.first = first; first += count(f.size); bytes += f.size; }
-  return { version: VERSION, piece: PIECE, ...about, files: list, pieces: first, bytes };
+// Which pieces a match can need is the same for everyone who has this version of the game, so it is a list that comes with
+// the layer (page/pieces-1.10.json, made by tools/pick-pieces.mjs): per pak its size and runs of [level, how many pieces].
+// level: how much a device keeps. 1: pictures of the world up to 512 dots wide, 2: up to 1024, 3: all that a match can use.
+export const SIDES = [0, 512, 1024, Infinity];
+export function wanted({ runs, size }, level) { // -> per piece whether it is kept, or null: all of them
+  if (!runs || !level) return null; const all = new Uint8Array(count(size)); let n = 0; for (let k = 0; k < runs.length; k += 2) { all.fill(runs[k] && runs[k] <= level ? 1 : 0, n, n + runs[k + 1]); n += runs[k + 1]; }
+  return n === all.length ? all : null;
+}
+export function plan(files, about, pieces = null, level = 0) { // files: [{ path, size }] in any order. pieces: that list
+  let first = 0, bytes = 0, all = 0, known = false; const part = (f) => (level && pieces?.piece === PIECE ? pieces.paks[f.path.split('/').pop().replace(/\.sig$/i, '.pak')] : null);
+  const nothing = (f) => { const p = part(f); return !!p && !p.runs.some((v, k) => !(k & 1) && v && v <= level); }; // a pak that is only other languages, and its .sig
+  const list = files.filter((f) => !NOT_NEEDED.test(f.path) && !nothing(f)).map(({ path, size }) => ({ path, size })).sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+  for (const f of list) {
+    const p = /\.pak$/i.test(f.path) ? part(f) : null; if (p?.size === f.size) { f.runs = p.runs; if (!wanted(f, level)) delete f.runs; else known = true; }
+    f.first = first; first += count(f.size); all += f.size; bytes += weight(f, level);
+  }
+  return { version: VERSION, piece: PIECE, ...about, ...(known && { level }), files: list, pieces: first, bytes, all };
+}
+// How many bytes of a file's first `most` pieces are kept.
+export function weight(f, level, most = Infinity) {
+  const w = wanted(f, level); if (!w) return Math.min(f.size, most * PIECE); let sum = 0; for (let n = 0; n < w.length && n < most; n++) if (w[n]) sum += Math.min(PIECE, f.size - n * PIECE); return sum;
 }
 
 // For the page: what is saved here, or null. done: how many pieces of it.
@@ -39,11 +57,12 @@ export class Pack {
     const sizes = await get('sizes'), data = await get('data').catch((e) => { sizes.close(); throw e; }); try { return new Pack(data, sizes); } finally { sizes.close(); }
   }
   constructor(data, sizes) {
-    const n = Math.floor(sizes.getSize() / 4), b = new Uint8Array(n * 4); sizes.read(b, { at: 0 }); this.data = data; this.sizes = new Uint32Array(b.buffer); this.starts = new Float64Array(n + 1);
+    const n = Math.floor(sizes.getSize() / 4), b = new Uint8Array(n * 4); sizes.read(b, { at: 0 }); this.data = data; this.sizes = new Uint32Array(b.buffer); this.starts = new Float64Array(n + 1); this.gaps = []; // pieces that were asked for although they were left out
     for (let k = 0; k < n; k++) this.starts[k + 1] = this.starts[k] + this.sizes[k] % RAW; this.packed = new Uint8Array(PIECE);
   }
   piece(n, size, out = new Uint8Array(size)) { // -> its `size` bytes
     if (!(n < this.sizes.length)) throw new Error('the saved copy of the game is not complete');
+    if (!this.sizes[n]) { this.gaps.push(n); return out.fill(0, 0, size); }
     const s = this.sizes[n], raw = s >= RAW, length = s % RAW, to = raw ? out.subarray(0, size) : this.packed.subarray(0, length);
     if ((raw && length !== size) || this.data.read(to, { at: this.starts[n] }) !== length || (!raw && inflate(to, out) !== size)) throw new Error('the saved copy of the game is damaged');
     return out;

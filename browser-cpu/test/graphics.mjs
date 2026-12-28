@@ -4,19 +4,22 @@
 import { Machine } from '../machine.mjs';
 import { Disk, Windows } from '../windows.mjs';
 import { Card } from '../gpu.mjs';
+import { Brush, HEAD } from '../brush.mjs';
+import { doze } from '../common.mjs';
+import { BELL } from '../page/ring.mjs';
 
 const get = async (f) => { const r = await fetch(f); if (!r.ok) throw new Error('not found: ' + f); return r; };
-self.onmessage = async ({ data: { program = 'lanterns', args = '--check', near = 3, watch = 0, wide } }) => {
+self.onmessage = async ({ data: { program = 'lanterns', args = '--check', near = 3, watch = 0, wide, phone = false, beside } }) => { // beside: { brush, shared } of a painter that the page has started (page/painter.mjs)
   const complaints = [], idle = new Int32Array(new SharedArrayBuffer(4)); let text = '', error, card;
   try {
     const [bytes, wanted] = await Promise.all([get(`../programs/${program}.exe`).then((r) => r.arrayBuffer()), get(`../programs/${program}-windows.txt`).then((r) => r.text())]);
-    card = await Card.open(null, { log: (s) => { complaints.push(s.slice(0, 1500)); postMessage({ complaint: s.slice(0, 1500) }); } }); const checks = []; if (wide !== undefined) card.wideFrom = wide; // sizes from which only the used part of a buffer is sent: 1 tests that with every buffer
+    if (beside) { const I = new Int32Array(beside.brush), r = Atomics.waitAsync(I, HEAD.STATE, 0); if (r.async) await r.value; card = new Brush(beside.brush); } else card = await Card.open(null, { log: (s) => { complaints.push(s.slice(0, 1500)); postMessage({ complaint: s.slice(0, 1500) }); }, phone, light: phone }); const checks = []; if (wide !== undefined) card.wideFrom = wide; // sizes from which only the used part of a buffer is sent: 1 tests that with every buffer
    
     card.check = (m, code, o) => checks.push(m.getCompilationInfo().then((i) => { const bad = i.messages.filter((x) => x.type === 'error'); if (bad.length) complaints.push(`${o.stage}: ${bad.slice(0, 3).map((x) => `${x.message} | ${code.split('\n')[x.lineNum - 1]?.slice(0, 300)}`).join('\n')}`); }));
     if (watch) for (const k of ['begin_', 'buffer', 'texture', 'shader', 'write', 'written', 'fill', 'read', 'clear', 'clearDepth', 'smaller', 'copyAll', 'copy', 'draw', 'compute', 'begin', 'end', 'answer', 'flush']) { // for finding faults: which calls came last
       const f = card[k]; let n = 0; card[k] = function (...a) { if (n++ < watch) postMessage({ call: k }); const r = f.apply(this, a); if (r instanceof Promise) { postMessage({ call: k + ' waits' }); r.then(() => postMessage({ call: k + ' has it' }), (e) => postMessage({ call: k + ' failed: ' + e.message })); } return r; };
     }
-    const w = new Windows(new Machine({ megabytes: 64 }), { disk: new Disk(), gpu: card, print: (s) => { text += s; postMessage({ said: s }); }, wait: (ms) => { Atomics.wait(idle, 0, 0, ms); } }), t = performance.now();
+    const ring = beside && new Int32Array(beside.shared), w = new Windows(new Machine({ megabytes: 64 }), { disk: new Disk(), gpu: card, print: (s) => { text += s; postMessage({ said: s }); }, ...(beside ? { heard: () => Atomics.load(ring, BELL), wait: (ms, bell) => doze(ring, BELL, bell ?? Atomics.load(ring, BELL), ms) } : { wait: (ms) => { Atomics.wait(idle, 0, 0, ms); } }) }), t = performance.now();
     let code; try { code = await w.run(new Uint8Array(bytes), { name: program + '.exe', args }); } catch (e) { error = String(e.stack).slice(0, 1500); } await Promise.all(checks);
     const a = wanted.replace(/\r/g, '').split('\n'), b = text.replace(/\r/g, '').split('\n'), parts = {}; let part = 'start', worst = 0, colors = false;
     a.forEach((line, k) => {

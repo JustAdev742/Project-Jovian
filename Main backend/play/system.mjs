@@ -1,6 +1,8 @@
 // The rest of Windows that a big program asks about when it starts: the screen, devices, the registry, the network. Most
 // answers are short, because in a browser there is one screen, no direct network, no gamepad driver and an empty registry.
 // Each function is called with `this` as the Windows object of windows.mjs.
+import { PROCESS } from './core.mjs';
+import { KIND, THING } from './common.mjs';
 import { THREAD } from './decode.mjs';
 import { guid } from './objects.mjs';
 
@@ -22,7 +24,7 @@ export const ORDINALS = {
   oleaut32: { 2: 'SysAllocString', 6: 'SysFreeString', 8: 'VariantInit', 9: 'VariantClear', 10: 'VariantCopy' },
   xinput1_3: { 2: 'XInputGetState', 3: 'XInputSetState' }, dsound: { 8: 'DirectSoundCaptureEnumerateW', 11: 'DirectSoundCreate8', 12: 'DirectSoundCaptureCreate8' },
 };
-export const SYSTEM_WAITS = ['EnumDisplayMonitors', 'GetOverlappedResult', 'select', 'WSAWaitForMultipleEvents'];
+export const SYSTEM_WAITS = ['SetWindowPos', 'EnumDisplayMonitors', 'GetOverlappedResult', 'select', 'WSAWaitForMultipleEvents'];
 
 function local(ms) { return new Date(ms); }
 function words(line) { // how Windows splits a command line
@@ -65,7 +67,8 @@ export const MORE = {
   CreateProcessW() { return this.fail(5); }, OpenProcess() { return this.fail(87); }, CreateToolhelp32Snapshot() { return this.handle({ none: true }); }, Process32FirstW() { return this.fail(18); }, Process32NextW() { return this.fail(18); },
   K32EnumProcesses(p, n, used) { this.set32(p, 4); this.set32(used, 4); return TRUE; }, K32GetProcessImageFileNameW(h, to, room) { const s = this.file.slice(0, room - 1); this.putWide(to, s); return s.length; },
   QueryFullProcessImageNameA(h, flags, to, size) { this.putNarrow(to, this.file); this.set32(size, this.file.length); return TRUE; }, ShellExecuteW: () => 5, ShellExecuteExW() { return this.fail(5); },
-  TerminateThread(h, code) { const t = this.handles.get(h)?.thread; if (!t || t === this.me) return this.fail(6); t.over = true; t.code = code; return TRUE; }, GetThreadContext(h, p) { const t = this.handles.get(h)?.thread; if (h !== -2 && t !== this.me) return this.fail(5); const sp = Number(this.m.regs[4]), flags = this.u32(p + 0x30); this.context(p, this.u64(sp), sp + 8); this.set32(p + 0x30, flags); return TRUE; }, DisableProcessWindowsGhosting: nothing,
+  TerminateThread(h, code) { const { common } = this, c = this.m.cells, t = common.at(h); if (!t || c[t] !== KIND.THREAD || common.number(t) === this.me.id) return this.fail(6); c[t + THING.CODE] = code; Atomics.store(c, t + THING.TOP, 0x40000000); Atomics.store(c, t + THING.VALUE, 1); common.stir(); return TRUE; }, // it never gets another turn
+  GetThreadContext(h, p) { const t = this.common.at(h); if (h !== -2 && (!t || this.common.number(t) !== this.me.id)) return this.fail(5); const sp = Number(this.m.regs[4]), flags = this.u32(p + 0x30); this.context(p, this.u64(sp), sp + 8); this.set32(p + 0x30, flags); return TRUE; }, DisableProcessWindowsGhosting: nothing,
   ...all('StackWalk64 SymFunctionTableAccess64 SymGetLineFromAddr64 SymGetModuleBase64 SymGetModuleInfo64 SymGetOptions SymGetSymFromAddr64 SymRefreshModuleList SymSetOptions RtlCaptureStackBackTrace RtlLookupFunctionEntry RtlVirtualUnwind MiniDumpWriteDump', nothing), SymInitializeW: yes,
   VirtualQueryEx(h, p, to, n) { return this.query(p, to, n); },
   FindResourceW(h, name, kind) { return resource(this, h || this.exe.base, named(this, name), named(this, kind)) || this.fail(1814); }, SizeofResource(h, r) { return this.u32(r + 4); }, LoadResource(h, r) { return (h || this.exe.base) + this.u32(r); }, LockResource(p) { return p; },
@@ -75,9 +78,9 @@ export const MORE = {
   // What ntdll tells about this program: there is no debugger, and nothing else to know.
   NtQueryInformationProcess(h, what, to, n) {
     const size = { 0: 48, 7: 8, 0x1a: 8, 0x1e: 8, 0x1f: 4 }[what], used = this.ptr(4); if (!size) return 0xc0000003; if (used) this.set32(used, size); if (n !== size) return 0xc0000004;
-    this.zero(to, size); if (what === 0) { this.set64(to + 8, THREAD + 0x1000); this.set64(to + 16, 1); this.set64(to + 24, 8); this.set64(to + 32, 4); } if (what === 0x1f) this.set32(to, 1); return what === 0x1e ? 0xc0000353 : 0;
+    this.zero(to, size); if (what === 0) { this.set64(to + 8, PROCESS); this.set64(to + 16, 1); this.set64(to + 24, 8); this.set64(to + 32, 4); } if (what === 0x1f) this.set32(to, 1); return what === 0x1e ? 0xc0000353 : 0;
   },
-  NtQuerySystemInformation(what, to, n) { if (what !== 0x23) return 0xc0000003; if (n < 2) return 0xc0000004; this.set16(to, 0x100); return 0; }, NtSetInformationThread: nothing, NtClose(h) { this.handles.delete(h); return 0; },
+  NtQuerySystemInformation(what, to, n) { if (what !== 0x23) return 0xc0000003; if (n < 2) return 0xc0000004; this.set16(to, 0x100); return 0; }, NtSetInformationThread: nothing, NtClose(h) { if (!this.common.close(h)) this.handles.delete(h); return 0; },
   RtlGetVersion(p) { this.set32(p + 4, 10); this.set32(p + 8, 0); this.set32(p + 12, 19045); this.set32(p + 16, 2); this.set16(p + 20, 0); return 0; },
 
   ...all('EventRegister EventUnregister EventWrite EventSetInformation EventWriteTransfer', nothing), ...all('OpenProcessToken AdjustTokenPrivileges LookupPrivilegeValueW SetThreadContext Thread32First Thread32Next CreateTimerQueue CreateTimerQueueTimer DeleteTimerQueueTimer ChangeTimerQueueTimer RegisterWaitForSingleObject UnregisterWait UnregisterWaitEx DeviceIoControl', function () { return this.fail(5); }), IsBadReadPtr: nothing, IsBadWritePtr: nothing, IsBadCodePtr: nothing,
@@ -100,7 +103,7 @@ export const MORE = {
   RemoveDirectoryW: yes, SetFileInformationByHandle: yes, GetLongPathNameW(from, to, room) { const s = this.wide(from); if (s.length >= room) return s.length + 1; this.putWide(to, s); return s.length; },
   GetFinalPathNameByHandleW(h, to, room) { const s = '\\\\?\\' + (this.handles.get(h)?.file?.path ?? ''); if (s.length >= room) return s.length + 1; this.putWide(to, s); return s.length; },
   ...both('CreateFileMapping', function (wide, h, security, kind) { const f = this.handles.get(h), name = this.ptr(5); this.fail(0); return this.handle({ map: f?.file ?? null, size: this.arg(4) >>> 0 || f?.file?.size || 0, shared: name ? read(this, wide, name) : '' }); }),
-  MapViewOfFile(h, access, high, low) { const o = this.handles.get(h); if (!o || o.map === undefined) return this.fail(6); const from = high * 4294967296 + (low >>> 0), n = this.ptr(4) || o.size - from, p = this.region(n); if (o.map) o.map.read(from, this.m.bytes.subarray(p, p + n)); return p; }, UnmapViewOfFile(p) { this.space.give(p); return TRUE; },
+  MapViewOfFile(h, access, high, low) { const o = this.handles.get(h); if (!o || o.map === undefined) return this.fail(6); const from = high * 4294967296 + (low >>> 0), n = this.ptr(4) || o.size - from, p = this.region(n); if (o.map) o.map.read(from, this.m.bytes.subarray(p, p + n)); return p; }, UnmapViewOfFile(p) { this.release(p); return TRUE; },
   GetVolumeInformationW(name, label, room, serial) { if (label) this.putWide(label, ''); if (serial) this.set32(serial, 0x4e4f5641); const [most, flags, system] = [4, 5, 6].map((k) => this.ptr(k)); if (most) this.set32(most, 255); if (flags) this.set32(flags, 0); if (system) this.putWide(system, 'NTFS'); return TRUE; }, QueryDosDeviceW() { return this.fail(2); },
   GetFileVersionInfoSizeW() { return this.fail(1813); }, GetFileVersionInfoW() { return this.fail(1813); }, VerQueryValueW: nothing,
   GetWindowsDirectoryA(to, room) { if (room > 10) this.putNarrow(to, 'C:\\Windows'); return 10; }, ExpandEnvironmentStringsA(from, to, room) { const s = this.narrow(from).replace(/%([^%]+)%/g, (t, n) => this.variables.get(n) ?? t); if (room > s.length) this.putNarrow(to, s); return s.length + 1; },
@@ -123,7 +126,8 @@ export const MORE = {
   DwmIsCompositionEnabled(p) { this.set32(p, 1); return 0; }, DwmSetWindowAttribute: nothing, DwmFlush: nothing, DwmGetCompositionTimingInfo: () => 0x80070057,
 
   // ---- windows, as far as they differ from "there is one, and it is in front"
-  SetWindowPos(id, after, x, y) { const w = this.windows.get(id); if (!w) return this.fail(1400); const flags = this.arg(6), a = this.arg(4), b = this.arg(5); if (!(flags & 1) && a > 0 && b > 0) { const { side, top } = frame(w.style); w.width = Math.max(1, a - 2 * side); w.height = Math.max(1, b - top - side); w.surface = null; if (w === this.front) { this.front = undefined; this.appear(w); } } if (flags & 0x40) { w.shown = true; this.appear(w); } if (flags & 0x80) w.shown = false; return TRUE; },
+  // A new size is told to the window before this returns, as on Windows: a game that sets its own size again would otherwise draw for one size and lay out its menus for the other.
+  async SetWindowPos(id, after, x, y) { const w = this.windows.get(id); if (!w) return this.fail(1400); const flags = this.arg(6), a = this.arg(4), b = this.arg(5), was = [w.width, w.height]; if (!(flags & 1) && a > 0 && b > 0) { const { side, top } = frame(w.style); w.width = Math.max(1, a - 2 * side); w.height = Math.max(1, b - top - side); w.surface = null; this.common.window(w.id, w.width, w.height); if (w === this.front) { this.front = undefined; this.appear(w); } } if (flags & 0x40) { w.shown = true; this.appear(w); } if (flags & 0x80) w.shown = false; if (w.width !== was[0] || w.height !== was[1]) await this.send(w, 5, 0, this.spot(w.width, w.height)); return TRUE; },
   SetWindowLongW(id, n, v) { const w = this.windows.get(id); if (!w) return this.fail(1400); const old = n === -16 ? w.style : Number(w.data.get(n) ?? 0n); if ((n | 0) === -16) w.style = v; else w.data.set(n | 0, BigInt(v)); return old; }, GetWindowLongW(id, n) { const w = this.windows.get(id); return !w ? this.fail(1400) : (n | 0) === -16 ? w.style : Number(BigInt.asIntN(32, w.data.get(n | 0) ?? 0n)); },
   IsWindow(id) { return this.windows.has(id) ? 1 : 0; }, IsWindowVisible(id) { return this.windows.get(id)?.shown ? 1 : 0; }, IsWindowEnabled: yes, EnableWindow: nothing, ...all('IsIconic IsZoomed IsChild GetParent GetTopWindow SetParent GetDlgItem', nothing), 
   // Every window starts at the corner of the screen here, so the one in front gets the point if it is that large. Unreal ignores the mouse without this.
@@ -138,7 +142,7 @@ export const MORE = {
     const a = o.across / 2, b = o.down / 2, u = Math.max(o.left + a - x - 0.5, x + 0.5 - (o.right - a), 0), v = Math.max(o.top + b - y - 0.5, y + 0.5 - (o.bottom - b), 0);
     return !u || !v || (u / a) ** 2 + (v / b) ** 2 <= 1 ? 1 : 0;
   },
-  DialogBoxParamW() { throw new Error('the program wants to show a dialog box, which is not here yet'); }, EndDialog: yes, SetDlgItemTextW: yes, RegisterHotKey: yes, UnregisterHotKey: yes, LoadCursorFromFileW: () => 0x20, CreateIconIndirect: () => 0x24, DestroyCursor: yes, DestroyIcon: yes,
+  DialogBoxParamW() { if (!this.host.missing) throw new Error('the program wants to show a dialog box, which is not here yet'); this.notice('function', 'the program wants to show a dialog box, which is not here yet'); return -1; }, EndDialog: yes, SetDlgItemTextW: yes, RegisterHotKey: yes, UnregisterHotKey: yes, LoadCursorFromFileW: () => 0x20, CreateIconIndirect: () => 0x24, DestroyCursor: yes, DestroyIcon: yes,
   ...all('OpenClipboard CloseClipboard EmptyClipboard GetClipboardData SetClipboardData', nothing), ...all('RegisterDragDrop RevokeDragDrop ReleaseStgMedium PropVariantClear', nothing), GlobalLock(p) { return p; }, GlobalUnlock: yes,
   MapVirtualKeyW(code, how) { if (how === 2) return (code >= 48 && code <= 57) || (code >= 65 && code <= 90) || code === 32 ? code : 0; return 0; }, SendInput: (n) => n,
   RegisterTouchWindow: yes, GetTouchInputInfo: nothing, CloseTouchInputHandle: yes, GetRawInputDeviceList(p, n) { this.set32(n, 0); return 0; }, GetRawInputDeviceInfoA: () => 0xffffffff,
@@ -156,7 +160,7 @@ export const MORE = {
   inet_addr(p) { const s = this.narrow(p).split('.').map(Number); return s.length === 4 && s.every((n) => n >= 0 && n < 256) ? (s[0] | (s[1] << 8) | (s[2] << 16) | (s[3] << 24)) >>> 0 : 0xffffffff; }, inet_ntoa(n) { const p = (this.address ??= this.allocate(16)); this.putNarrow(p, [n & 255, (n >>> 8) & 255, (n >>> 16) & 255, n >>> 24].join('.')); return p; },
   inet_pton(kind, p, to) { if (kind !== 2) return 0; const n = MORE.inet_addr.call(this, p); if (n === 0xffffffff) return 0; this.set32(to, n); return 1; }, gethostname(p, n) { this.putNarrow(p, 'NOVA'); return 0; }, gethostbyname() { return this.fail(11001); }, gethostbyaddr() { return this.fail(11001); }, WSASendDisconnect() { return this.fail(DOWN, 0xffffffff); }, getprotobyname() { return this.fail(11004); }, getaddrinfo: () => 11001, freeaddrinfo: nothing,
   ...all('socket WSASocketW accept', function () { return this.fail(DOWN, -1); }), ...all('bind connect getpeername getsockname getsockopt ioctlsocket listen recv recvfrom select send sendto setsockopt shutdown WSAIoctl WSAEventSelect WSAEnumNetworkEvents WSCEnumProtocols', function () { return this.fail(DOWN, 0xffffffff); }), closesocket: nothing, __WSAFDIsSet: nothing,
-  WSACreateEvent() { return this.handle({ set: false, auto: false }); }, WSACloseEvent(h) { this.handles.delete(h); return TRUE; }, WSASetEvent(h) { this.handles.get(h).set = true; return TRUE; }, WSAResetEvent(h) { this.handles.get(h).set = false; return TRUE; }, GetAdaptersInfo: () => 232, GetAdaptersAddresses: () => 232,
+  WSACreateEvent() { return this.common.make(KIND.EVENT); }, WSACloseEvent(h) { this.common.close(h); return TRUE; }, WSASetEvent(h) { this.common.set(h); return TRUE; }, WSAResetEvent(h) { this.common.set(h, 0); return TRUE; }, GetAdaptersInfo: () => 232, GetAdaptersAddresses: () => 232,
   InternetGetConnectedState: nothing, InternetAttemptConnect: () => 12163, 
   // WinINet as on a PC that is offline: everything can be prepared, and only sending a request says that there is nobody. Programs count on that.
   ...all('InternetOpenW InternetOpenA InternetConnectW InternetConnectA HttpOpenRequestW HttpOpenRequestA', function () { return this.handle({ internet: true }); }), InternetCloseHandle(h) { return this.handles.delete(h) ? TRUE : this.fail(6); },

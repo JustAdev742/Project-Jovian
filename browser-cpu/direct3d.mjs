@@ -10,6 +10,15 @@ const BAD = 0x80070057, NOT_FOUND = 0x887a0002, BUSY = 0x887a000a, NO = 0x800040
 const DEFAULT = 0, IMMUTABLE = 1, DYNAMIC = 2, STAGING = 3, BIND = { VERTEX: 1, INDEX: 2, CONSTANT: 4, SHADER: 8, TARGET: 0x20, DEPTH: 0x40, ANY: 0x80 };
 const BUFFER = 1, T1 = 2, T2 = 3, T3 = 4; // what a resource says it is
 const NAME = 'WebGPU';
+// Unreal asks the card which objects were hidden, and with one card it waits for that until the last picture is finished: the
+// program, the painter and the card then work one after the other. With two cards in the PC it takes the answers from the
+// picture before that and never waits. Here the card is always a picture behind, as if there were two, so that is what it is
+// told. Where a program keeps the number of cards, by the time it was built and its size.
+const CARDS = { '5a2714e6 65b9c00': 0x44264e0 }; // 1.10
+export function cards(w) {
+  const { exe, m } = w; if (!exe) return; const base = exe.base % 4294967296, v = m.view, pe = base + v.getUint32(base + 0x3c, true), at = CARDS[`${v.getUint32(pe + 8, true).toString(16)} ${v.getUint32(pe + 80, true).toString(16)}`];
+  if (at && v.getUint32(base + at, true) === 1) v.setUint32(base + at, 2, true);
+}
 
 const it = (w, p) => (p ? w.objects.get(p) : null);
 const words = (w, p, n) => Array.from({ length: n }, (_, k) => w.u32(p + k * 4));
@@ -32,8 +41,8 @@ const VIEW = { ...DESC, GetResource(p, out) { this.set64(out, hold(this, it(this
 for (const n of ['ShaderResourceView', 'RenderTargetView', 'DepthStencilView', 'UnorderedAccessView']) KINDS[n] = make('ID3D11' + n, VIEW);
 
 function born(w, name, state, out) { // makes an object and hands its address over; a view keeps its resource alive
-  const p = object(w, KINDS[name], state), o = it(w, p); o.p = p; o.w = w; o.id = (w.card.last = (w.card.last ?? 0) + 1);
-  if (o.resource) { o.resource.hold(); const r = o.resource; o.gone = () => { if (!r.drop()) { r.gone?.(); w.objects.delete(r.p); w.release(r.p); } }; } else o.gone = () => w.gpu.drop?.(o);
+  const p = object(w, KINDS[name], state), o = it(w, p); o.p = p; o.w = w; o.id = (w.card.last = (w.card.last ?? 0) + 1); w.gpu.born?.(name, state, o);
+  if (o.resource) { o.resource.hold(); const r = o.resource; o.gone = () => { if (w.gpu.born) w.gpu.drop(o); if (!r.drop()) { r.gone?.(); w.objects.delete(r.p); w.release(r.p); } }; } else o.gone = () => w.gpu.drop?.(o);
   if (out) w.set64(out, p); return 0;
 }
 
@@ -80,6 +89,8 @@ Object.assign(MAKE, {
 
 // ---- shaders and states
 const paint = (w, wait) => { if (wait) return w.outside(wait, 'waiting for a graphics program'); }; // a new one is compiled first
+// What the card says later: a promise of the browser, or with a painter of its own (brush.mjs) something to look at now and then.
+const later = (w, v, why) => { if (!v?.until) return w.outside(v, why); const from = performance.now(); return w.threads.leave(v.until, Infinity, why).then((x) => { const m = w.threads.waited; m.set(why, (m.get(why) ?? 0) + performance.now() - from); return x; }); };
 const shader = (name, stage, place = 4) => function (p, at, size) { const out = this.ptr(place), bytes = this.m.bytes.slice(at % 4294967296, at % 4294967296 + size); if (!out) return SAME; born(this, name, { stage, bytes }, out); this.gpu.shader(it(this, this.u64(out))); return 0; };
 for (const [n, s] of [['Vertex', 'vs'], ['Pixel', 'ps'], ['Geometry', 'gs'], ['Hull', 'hs'], ['Domain', 'ds'], ['Compute', 'cs']]) MAKE[`Create${n}Shader`] = shader(n + 'Shader', s);
 MAKE.CreateGeometryShaderWithStreamOutput = shader('GeometryShader', 'gs', 9);
@@ -112,17 +123,17 @@ const STAGES = ['VS', 'PS', 'GS', 'HS', 'DS', 'CS'], fresh = () => ({ shader: nu
 export const blank = () => ({ vs: fresh(), ps: fresh(), gs: fresh(), hs: fresh(), ds: fresh(), cs: fresh(), layout: null, vertices: Array.from({ length: 32 }, () => ({ buffer: null, stride: 0, offset: 0 })), index: { buffer: null, code: 0, offset: 0 }, shape: 0, targets: Array(8).fill(null), depth: null, any: Array(8).fill(null), csAny: Array(8).fill(null), blend: null, factor: [1, 1, 1, 1], samples: 0xffffffff, test: null, ref: 0, raster: null, viewports: [], scissors: [] });
 const DRAW = {
   ...CHILD, GetType: () => 0, GetContextFlags: () => 0, FinishCommandList: () => NO, ExecuteCommandList: () => 0, SetResourceMinLOD: () => 0, GetResourceMinLOD: () => 0, SOSetTargets: () => 0, SetPredication: () => 0,
-  IASetInputLayout(p, l) { this.set.layout = it(this, l); }, IASetPrimitiveTopology(p, n) { this.set.shape = n; }, IASetIndexBuffer(p, b, code, offset) { this.set.index = { buffer: it(this, b), code, offset }; },
-  IASetVertexBuffers(p, from, n, buffers) { const strides = this.ptr(4), offsets = this.ptr(5); for (let k = 0; k < n; k++) this.set.vertices[from + k] = { buffer: buffers ? it(this, this.u64(buffers + k * 8)) : null, stride: this.u32(strides + k * 4), offset: this.u32(offsets + k * 4) }; },
+  IASetInputLayout(p, l) { this.set.layout = it(this, l); this.gpu.setLayout?.(this.set.layout); }, IASetPrimitiveTopology(p, n) { this.set.shape = n; this.gpu.setShape?.(n); }, IASetIndexBuffer(p, b, code, offset) { const i = this.set.index = { buffer: it(this, b), code, offset }; this.gpu.setIndex?.(i.buffer, code, offset); },
+  IASetVertexBuffers(p, from, n, buffers) { const strides = this.ptr(4), offsets = this.ptr(5); for (let k = 0; k < n; k++) this.set.vertices[from + k] = { buffer: buffers ? it(this, this.u64(buffers + k * 8)) : null, stride: this.u32(strides + k * 4), offset: this.u32(offsets + k * 4) }; this.gpu.setVertices?.(from, n, this.set.vertices); },
   OMSetRenderTargets(p, n, targets, depth) { const s = this.set; for (let k = 0; k < 8; k++) s.targets[k] = k < n && targets ? it(this, this.u64(targets + k * 8)) ?? null : null; s.depth = it(this, depth); s.any.fill(null); this.gpu.aim?.(this.set); },
   OMSetRenderTargetsAndUnorderedAccessViews(p, n, targets, depth) {
     const s = this.set, from = this.arg(4), many = this.arg(5), l = this.ptr(6);
     if (n !== -1 && n !== 0xffffffff) { for (let k = 0; k < 8; k++) s.targets[k] = k < n && targets ? it(this, this.u64(targets + k * 8)) ?? null : null; s.depth = it(this, depth); }
     if (many !== -1) { s.any.fill(null); list(this, l, many).forEach((v, k) => { s.any[from + k] = v; }); } this.gpu.aim?.(this.set);
   },
-  OMSetBlendState(p, b, factor, mask) { const s = this.set; s.blend = it(this, b); s.factor = factor ? floats(this, factor, 4) : [1, 1, 1, 1]; s.samples = mask >>> 0; }, OMSetDepthStencilState(p, d, ref) { this.set.test = it(this, d); this.set.ref = ref & 255; }, RSSetState(p, r) { this.set.raster = it(this, r); },
-  RSSetViewports(p, n, at) { this.set.viewports = Array.from({ length: n }, (_, k) => floats(this, at + k * 24, 6)); }, RSSetScissorRects(p, n, at) { this.set.scissors = Array.from({ length: n }, (_, k) => words(this, at + k * 16, 4).map((v) => v | 0)); },
-  CSSetUnorderedAccessViews(p, from, n, l) { const counts = this.ptr(4); list(this, l, n).forEach((v, k) => { this.set.csAny[from + k] = v; if (v && counts && this.i32(counts + k * 4) !== -1) this.gpu.count?.(v, this.u32(counts + k * 4)); }); },
+  OMSetBlendState(p, b, factor, mask) { const s = this.set; s.blend = it(this, b); s.factor = factor ? floats(this, factor, 4) : [1, 1, 1, 1]; s.samples = mask >>> 0; this.gpu.setBlend?.(s.blend, s.factor, s.samples); }, OMSetDepthStencilState(p, d, ref) { this.set.test = it(this, d); this.set.ref = ref & 255; this.gpu.setTest?.(this.set.test, ref & 255); }, RSSetState(p, r) { this.set.raster = it(this, r); this.gpu.setRaster?.(this.set.raster); },
+  RSSetViewports(p, n, at) { this.set.viewports = Array.from({ length: n }, (_, k) => floats(this, at + k * 24, 6)); this.gpu.setViewports?.(this.set.viewports); }, RSSetScissorRects(p, n, at) { this.set.scissors = Array.from({ length: n }, (_, k) => words(this, at + k * 16, 4).map((v) => v | 0)); this.gpu.setScissors?.(this.set.scissors); },
+  CSSetUnorderedAccessViews(p, from, n, l) { const counts = this.ptr(4); list(this, l, n).forEach((v, k) => { this.set.csAny[from + k] = v; if (v && counts && this.i32(counts + k * 4) !== -1) this.gpu.count?.(v, this.u32(counts + k * 4)); }); this.gpu.setOutputs?.(from, n, this.set.csAny); },
   Draw(p, count, start) { return paint(this, this.gpu.draw(this.set, { count, start, instances: 1, first: 0 })); }, DrawInstanced(p, count, instances, start) { return paint(this, this.gpu.draw(this.set, { count, start, instances, first: this.arg(4) })); },
   DrawIndexed(p, count, start, base) { return paint(this, this.gpu.draw(this.set, { indexed: true, count, start, base: base | 0, instances: 1, first: 0 })); }, DrawIndexedInstanced(p, count, instances, start) { return paint(this, this.gpu.draw(this.set, { indexed: true, count, start, instances, base: this.arg(4), first: this.arg(5) })); },
   DrawInstancedIndirect(p, b, at) { return paint(this, this.gpu.draw(this.set, { indirect: it(this, b), at })); }, DrawIndexedInstancedIndirect(p, b, at) { return paint(this, this.gpu.draw(this.set, { indexed: true, indirect: it(this, b), at })); }, DrawAuto: () => 0,
@@ -148,7 +159,7 @@ const DRAW = {
     m.how = how; const done = () => { if (out) { this.set64(out, m.at); this.set32(out + 8, m.line); this.set32(out + 12, m.layer); } return 0; };
     if (how !== 1 && how !== 3) return done();
     const bytes = this.gpu.read(r, k, m, !!(flags & 0x100000)); if (bytes === null) return BUSY; // it asked not to wait
-    return bytes instanceof Promise ? this.outside(bytes, 'waiting for the graphics card to give something back').then((b) => { this.m.bytes.set(b, m.at % 4294967296); return done(); }) : (bytes && this.m.bytes.set(bytes, m.at % 4294967296), done());
+    return bytes instanceof Promise || bytes?.until ? later(this, bytes, 'waiting for the graphics card to give something back').then((b) => { this.m.bytes.set(b, m.at % 4294967296); return done(); }) : (bytes && this.m.bytes.set(bytes, m.at % 4294967296), done());
   },
   Unmap(p, what, k) {
     const r = it(this, what), m = r?.maps?.get(k); if (!m || m.how === 1) return;
@@ -156,9 +167,9 @@ const DRAW = {
   },
   Begin(p, q) { this.gpu.begin?.(it(this, q)); }, End(p, q) { const o = it(this, q); o.ended = this.now(); this.gpu.end?.(o); },
   GetData(p, q, out, size) { // timers count the way the program expects: a number of billionths of a second
-    const o = it(this, q), flags = this.arg(4), ready = this.gpu.answer?.(o, flags); if (ready instanceof Promise) return this.outside(ready, 'waiting for an answer of the graphics card').then((v) => tell(this, o, v, out)); return ready === null ? SAME : tell(this, o, ready, out);
+    const o = it(this, q), flags = this.arg(4), ready = this.gpu.answer?.(o, flags); if (ready instanceof Promise || ready?.until) return later(this, ready, 'waiting for an answer of the graphics card').then((v) => tell(this, o, v, out)); return ready === null ? SAME : tell(this, o, ready, out);
   },
-  Flush() { this.gpu.flush?.(); }, ClearState() { this.set = blank(); this.gpu.aim?.(this.set); },
+  Flush() { this.gpu.flush?.(); }, ClearState() { this.set = blank(); if (this.gpu.setNothing) this.gpu.setNothing(); else this.gpu.aim?.(this.set); },
 };
 function tell(w, o, v, out) {
   if (!out) return 0; const big = (n) => w.set64(out, BigInt(Math.round(n)));
@@ -167,9 +178,9 @@ function tell(w, o, v, out) {
 }
 for (const n of STAGES) {
   const s = n.toLowerCase();
-  DRAW[n + 'SetShader'] = function (p, o) { this.set[s].shader = it(this, o) ?? null; };
+  DRAW[n + 'SetShader'] = function (p, o) { const x = this.set[s].shader = it(this, o) ?? null; this.gpu.setShader?.(s, x); };
   for (const [what, key] of [['ConstantBuffers', 'buffers'], ['ShaderResources', 'views'], ['Samplers', 'samplers']]) {
-    DRAW[`${n}Set${what}`] = function (p, from, n, l) { const to = this.set[s][key]; for (let k = 0; k < n; k++) to[from + k] = l ? it(this, this.u64(l + k * 8)) ?? null : null; };
+    DRAW[`${n}Set${what}`] = function (p, from, n, l) { const to = this.set[s][key]; for (let k = 0; k < n; k++) to[from + k] = l ? it(this, this.u64(l + k * 8)) ?? null : null; this.gpu.setPlaces?.(key, s, from, n, to); };
     DRAW[`${n}Get${what}`] = function (p, from, n, l) { for (let k = 0; k < n; k++) { const o = this.set[s][key][from + k]; this.set64(l + k * 8, o ? hold(this, o) : 0); } };
   }
   DRAW[n + 'GetShader'] = function (p, out, classes, count) { const o = this.set[s].shader; this.set64(out, o ? hold(this, o) : 0); if (count) this.set32(count, 0); };
@@ -205,10 +216,11 @@ function remake(w, s) { // the picture that is drawn to and shown
 }
 KINDS.SwapChain = make('IDXGISwapChain', {
   ...PRIVATE, GetParent(p, id, out) { give(this, out, this.factory); return 0; }, GetDevice(p, id, out) { give(this, out, this.card); return 0; }, GetContainingOutput(p, out) { return KINDS.Adapter.functions.EnumOutputs.call(this, p, 0, out); }, GetFrameStatistics: () => NOT_FOUND,
-  GetBuffer(p, n, id, out) { if (n) return BAD; give(this, out, it(this, p).back); return 0; }, SetFullscreenState: () => 0, GetFullscreenState(p, on, out) { if (on) this.set32(on, 0); if (out) this.set64(out, 0); return 0; }, ResizeTarget: () => 0, GetLastPresentCount(p, out) { this.set32(out, it(this, p).shown); return 0; },
+  GetBuffer(p, n, id, out) { if (n) return BAD; give(this, out, it(this, p).back); return 0; }, SetFullscreenState: () => 0, GetFullscreenState(p, on, out) { if (on) this.set32(on, 0); if (out) this.set64(out, 0); return 0; }, ResizeTarget(p, mode) { const w = this.windows.get(it(this, p).window), width = this.u32(mode), height = this.u32(mode + 4); if (w && width && height && (w.width !== width || w.height !== height)) this.host.fit?.(width, height); return 0; }, // the player chose another size in the program: Windows gives its window that size
+  GetLastPresentCount(p, out) { this.set32(out, it(this, p).shown); return 0; },
   GetDesc(p, out) { const s = it(this, p); this.m.bytes.set(s.given, out); this.set32(out, s.width); this.set32(out + 4, s.height); this.set32(out + 16, s.code); return 0; },
   ResizeBuffers(p, n, width, height) { const s = it(this, p), win = this.windows.get(s.window), code = this.arg(4); Object.assign(s, { width: width || win?.width || s.width, height: height || win?.height || s.height, code: code || s.code }); if (!--s.back.count) { s.back.gone?.(); this.objects.delete(s.back.p); } remake(this, s); return 0; },
-  Present(p, wait, flags) { const s = it(this, p); if (flags & 1) return 0; s.shown++; return after(this.outside(this.gpu.present(s.back, this.windows.get(s.window), wait), 'waiting for the screen'), () => 0); },
+  Present(p, wait, flags) { const s = it(this, p); if (flags & 1) return 0; if (!s.shown++) cards(this); return after(later(this, this.gpu.present(s.back, this.windows.get(s.window), wait), 'waiting for the screen'), () => 0); },
 });
 const after = (v, then) => (v instanceof Promise ? v.then(then) : then(v));
 function chain(w, d, out) {

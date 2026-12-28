@@ -5,6 +5,7 @@ import { Body, F64, I32, I64, module, move, packed } from './wasm.mjs';
 import { decode } from './decode.mjs';
 import { analyse, frame, UNKNOWN } from './flow.mjs';
 import { Rare } from './rare.mjs';
+import { shared } from './saved.mjs';
 import { plan, translate, helpers, CACHE, FIRST, ODD, REGS, SPARE, XMMS, TYPES, FAULT, RAISE } from './translate.mjs';
 
 const RAX = 0, RCX = 1, RDX = 2, RSP = 4, GIVEN = [RCX, RDX, 8, 9];
@@ -148,6 +149,13 @@ export class Machine {
     try { decode(this.view, pc); } catch { return false; }
     this.forget(pc, pc + 1); return true;
   }
+  // The same for an instruction that reports an error: a program that unpacks itself ends with a jump into what it has just
+  // unpacked, and that was read, still packed, together with the unpacking. -> where to go on, or 0 when the error is real.
+  outdated(code) {
+    const pc = Number(this.view.getBigUint64(FAULT + 24, true)); this.view.setBigInt64(FAULT + 24, 0n, true); if (!pc) return 0;
+    try { const i = decode(this.view, pc); if (i.code === code && (i.op === 'raise' || i.op === 'trap')) return 0; } catch { /* goes on there, and what is unknown is dealt with there */ }
+    this.forget(pc, pc + 1); return pc;
+  }
 
   link(index, facts, wary = false, entry = 0) {
     const image = this.images.find((i) => entry >= i.low && entry < i.high) ?? this.image;
@@ -232,10 +240,10 @@ export class Machine {
     const bodies = plans.map((f) => ({ type: 0, ...packed(translate(f, link)) })), slots = plans.map(() => this.slot()), code = pack(bodies);
     this.last = code;
     this.instantiate(code, slots[0], plans);
-    const kept = this.saved && plans.map((f) => this.saved.about(f, facts.get(f.address)));
+    const kept = this.saved && plans.map((f) => this.saved.about(f, shared(facts.get(f.address))));
     if (plans.length >= LARGE) this.saved?.keep(kept, code, slots[0]); else { this.loose.push(bodies.map((b, n) => ({ ...b, address: plans[n].address, slot: slots[n], kept: kept?.[n] }))); this.many += plans.length; }
     plans.forEach((f, n) => {
-      this.slots.set(f.address, slots[n]); this.facts.set(f.address, facts.get(f.address));
+      this.slots.set(f.address, slots[n]); this.facts.set(f.address, shared(facts.get(f.address)));
       this.spans.set(f.address, f.blocks.reduce(([low, high], b) => [Math.min(low, b.pc), Math.max(high, b.list.at(-1).next)], [Infinity, 0]));
       const cell = this.cell(f.address);
       if (cell) this.view.setUint32(cell, slots[n], true);

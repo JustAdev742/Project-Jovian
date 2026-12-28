@@ -10,7 +10,7 @@ import { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 // The files are a copy of browser-cpu/, made by tools/stage-play.mjs, because Render only sees "Main backend".
 
 const FOLDER = path.join(__dirname, '../../../play');
-const TYPES: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.woff2': 'font/woff2' };
+const TYPES: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.woff2': 'font/woff2', '.json': 'application/json' };
 // Shared memory, which the layer cannot do without, is only given to a page that shuts itself off from other sites.
 const ALONE = { 'cross-origin-opener-policy': 'same-origin', 'cross-origin-embedder-policy': 'require-corp', 'cross-origin-resource-policy': 'same-origin' };
 // This page handles a login, so it may load and reach nothing but this server.

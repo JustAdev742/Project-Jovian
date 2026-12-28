@@ -10,6 +10,9 @@ static void outline(const char* name, HRGN r, const POINT (&at)[9]) {
     printf("%s:", name); for (auto& p : at) printf(" %d", PtInRegion(r, p.x, p.y) ? 1 : 0); printf(", thrown away %s\n", yes(DeleteObject(r)));
 }
 
+static int told = 0, lastW = 0, lastH = 0;
+static LRESULT CALLBACK sized(HWND o, UINT m, WPARAM a, LPARAM b) { if (m == WM_SIZE) { told++; lastW = LOWORD(b); lastH = HIWORD(b); } return DefWindowProcW(o, m, a, b); }
+
 int main() {
     int w = GetSystemMetrics(SM_CXSCREEN), h = GetSystemMetrics(SM_CYSCREEN), left = GetSystemMetrics(SM_XVIRTUALSCREEN), top = GetSystemMetrics(SM_YVIRTUALSCREEN), across = GetSystemMetrics(SM_CXVIRTUALSCREEN), down = GetSystemMetrics(SM_CYVIRTUALSCREEN);
     printf("a screen: %s, the desktop covers it: %s, screens: %s\n", yes(w > 0 && h > 0), yes(left <= 0 && top <= 0 && left + across >= w && top + down >= h), yes(GetSystemMetrics(SM_CMONITORS) >= 1));
@@ -33,5 +36,13 @@ int main() {
     printf("looked at: %s", yes(PeekMessageW(&m, nullptr, 0, 0, PM_NOREMOVE))); printf(" %u %d\n", m.message - WM_APP, (int)m.wParam);
     while (PeekMessageW(&m, nullptr, 0, 0, PM_REMOVE)) if (m.message > WM_APP) printf("taken: %u %d %d\n", m.message - WM_APP, (int)m.wParam, (int)m.lParam);
     printf("closed: %s\n", yes(DestroyWindow(window)));
+
+    // a window that is given a size hears of it before the call returns, and only when the size is a new one
+    c.lpfnWndProc = sized; c.lpszClassName = L"sized"; RegisterClassW(&c); HWND bare = CreateWindowExW(0, L"sized", L"sized", WS_POPUP, 0, 0, 640, 360, nullptr, nullptr, c.hInstance, nullptr);
+    auto tell = [&](const char* what) { RECT r; GetClientRect(bare, &r); printf("%s: told %d times, last %dx%d, it is %ldx%ld\n", what, told, lastW, lastH, r.right, r.bottom); told = 0; }; told = 0;
+    SetWindowPos(bare, nullptr, 0, 0, 800, 450, SWP_NOZORDER | SWP_NOACTIVATE); tell("larger");
+    SetWindowPos(bare, nullptr, 0, 0, 800, 450, SWP_NOZORDER | SWP_NOACTIVATE); tell("the same again");
+    SetWindowPos(bare, nullptr, 10, 10, 1, 1, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE); tell("only moved");
+    SetWindowPos(bare, nullptr, 0, 0, 320, 200, SWP_NOZORDER | SWP_NOACTIVATE); tell("smaller"); DestroyWindow(bare);
     return 5;
 }

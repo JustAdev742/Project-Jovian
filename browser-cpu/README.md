@@ -8,7 +8,7 @@ scratch in plain JavaScript and uses nothing from other projects.
 **The real 1.10 joins a match in it.** It starts inside a browser tab, signs in to a Nova server, opens its Battle Royale lobby
 and joins a match through the relay on a Nova server. The player walks and jumps on the island. There is no sound yet, and a whole match hasn't been played to its end. See [How far 1.10 gets](#how-far-110-gets).
 
-## Where it stands (28 December 2026)
+## Where it stands (29 December 2026)
 
 **Whole programs work.** Five ordinary Windows programs, built by Microsoft's compiler, print exactly what they print on
 Windows: `probe` (the C++ library, files, maths), `crowd` (threads, locks and events), `faults` (deliberate errors), `places`
@@ -21,7 +21,7 @@ Windows: `probe` (the C++ library, files, maths), `crowd` (threads, locks and ev
 
 **3D graphics work.** A program's Direct3D 11 calls become WebGPU calls, and its compiled shaders are translated to the
 browser's own shader language. Nova Lanterns is a test program for that: shadows, fog, glass, several kinds of texture, compute
-and geometry shaders. It reads its pictures and buffers back and prints them as numbers. In the tab, all 230 lines of those
+and geometry shaders. It reads its pictures and buffers back and prints them as numbers. In the tab, all 240 lines of those
 match what the same program prints on Windows with Microsoft's own Direct3D.
 
 | Nova Lanterns, pictures a second | |
@@ -88,8 +88,10 @@ needs, and no file of the game is in this repository. Nova's server has a page l
 12. **opened the Battle Royale lobby**, with the player's character, and its Locker tab,
 13. **joined a real match** on a hidden host, through the relay of a test copy of Nova's server on the same PC. The island, the map, the timer,
     health and items are drawn, and the player walks and jumps,
-14. **rode the bus, jumped out, opened its glider and landed** in that match: 17 to 24 pictures a second in the air and about 30 on the ground,
-    at 1920 × 1080.
+14. **rode the bus, jumped out, opened its glider and landed** in that match,
+15. been **played with fingers** on a phone-sized screen, from the small copy that a phone keeps: menus, walking, looking, jumping, building.
+
+See [How fast it is](#how-fast-it-is) for the speeds.
 
 The first message took between one and a half and three and a half minutes to appear. The translated code stays in the browser,
 and is only used while both the layer and the game's code are unchanged.
@@ -103,40 +105,63 @@ Still to build, roughly in this order:
   yet and leaves those shadows out.
 - **C++ exceptions** (`catch` and `__try`). Handlers that a program registers itself already work.
 - **Sound and controllers.** The game is told there are none.
-- **More than one processor core.** Written, and the test programs give the same answers as on Windows with two cores. The
-  real game has not been tried with it, so the page uses one core unless its address ends in `#cores=2` (up to 4). In a match
-  one core is full, and the game's thread and its drawing thread need about the same share of it: this is the largest gain left.
 - **Memory.** A tab gives a program 4 GB at most. The game's own blocks reached 1.5 GB while it loaded the island.
 
-**What it needs.** Measured on a PC with 15 GB: in the lobby, the tab uses 2.2 GB and the browser's graphics process 1.0 GB. In a match it is
-3.3 GB and 1.8 GB. The game's own data is 1.85 GB of that, so a match can't get far below 2 GB. The lobby also opened with the tab held to
-2.6 GB of real memory and the rest on the SSD, but then it drew only about 8 pictures a second.
+**What it needs.** Measured on a PC with 15 GB. In a match with three cores, the tab reached 4.6 GB and the browser's graphics process 2.3 GB. In phone mode with
+one core it was 3.5 GB and 2.3 GB. The game's own data is about 1.9 GB of that, so a match can't get below 2 GB. Phones with less than 6 GB will probably run out.
 
-On a device with less than 4 GB, or with four processor threads or fewer, the game gets a 1280 × 720 screen. It is also told how little memory
-there is, and the layer keeps fewer pieces of files at hand. Played that way on the same PC, a match ran at 22 to 30 pictures a second in the air
-and 34 on the ground. The tab still asked for 3.6 GB and the graphics process for 1.8 GB, so this helps the speed and hardly the memory. No real
-phone or old laptop has been tried. The browser has to support pausing WebAssembly (JSPI) and WebGPU. Without them
-the page can't run the game.
+On a device with less than 4 GB for the browser, or with four processor threads or fewer, the game gets a smaller screen: 1280 × 720 on a computer, and on a phone 1280 dots across in the
+shape of its own screen. It is also told how little memory there is, and the layer keeps fewer pieces of files at hand. The browser has to support pausing WebAssembly
+(JSPI) and WebGPU. Without them the page can't run the game. Chrome on Android 12 or newer has both on most phones.
 
-**How long it takes to load.** 110 seconds to the first window of the lobby on the first visit, and 58 seconds on the second.
+**How long it takes to load.** About two minutes to the first window of the lobby on the first visit, and one minute after that. The first start
+after a change to the layer takes twice as long, because everything is translated again.
 
-**How fast it is.** On a Ryzen 7 250 with its built-in graphics, at 1920 × 1080 with the lowest settings: about 54 pictures a second in the
-lobby, which has 225 draws in each, and 31 to 35 on the island before the bus, with 540 to 700 draws. In a match, one processor core is busy
-all the time, and two thirds of that is the game's own code. An older laptop's core is slower, and the speed falls with it. All of the game's
-threads share that one core. Giving each its own is the largest gain left.
+### How fast it is
+
+Pictures a second of the real 1.10, on a Ryzen 7 250 with its small built-in graphics chip, lowest settings, with the match server on the same PC:
+
+| | Computer, 1920 × 1080, three cores | Phone mode, 1280 × 576, one core |
+|---|---|---|
+| Lobby | 56 to 58 | 47 to 59 |
+| On the bus | 54 | 42 to 46 |
+| Jumping out, with over 2,000 draws | 34 | 28 to 35 |
+| In the air and on the ground | 40 | 32 to 53, by how much is in view |
+
+With the picture stepped down to 1200 × 672, computer mode ran at 51 to 58 on the starting island, with 1,520 draws. Gliding over open sea, with about 430 draws, it is 58 to 59. "Phone mode" is this PC held to what a phone gets. A phone's processor is slower, and **no real phone or old
+laptop has been tried.**
+
+What made the difference:
+
+- **Several cores** (`core.mjs`, `common.mjs`). The game's own thread, the one that draws, and its helpers each get a processor core. This is on for
+  computers with four threads and 4 GB or more. `#cores=1` to `#cores=4` at the end of the address chooses. ARM processors, so phones, keep one: they order
+  memory in another way than the game expects, and that can't be tested here.
+- **A painter of its own** (`brush.mjs`, `painter.mjs`). The game writes its drawing down in shared memory, and another worker carries it out.
+- **No waiting for what is hidden.** Unreal asks the graphics card which things are behind others, and with one card it waits for the answer about the picture before.
+  That cost up to 3.3 of every 5 seconds. The layer tells it that there are two cards, and then it uses the answers from one picture earlier and never waits.
+- **The picture follows the chip** (`page/pace.mjs`). If the graphics chip is what holds the game up, and it is slower than 45 a second, the picture gets smaller in steps, down to 62 %. It grows back when there is time to spare.
+
+Chrome picks the small graphics chip of a laptop that has two. Windows changes that under Settings > System > Display > Graphics, for Chrome.
 
 ## The page: your own copy, kept in the browser
 
-**This part is new and has not run in a browser yet.** The page no longer needs the launcher or an account:
+The page needs neither the launcher nor an account:
 
 1. The player chooses the folder of their own copy once. `fort.mjs` says which version it is.
 2. `page/keeper.mjs` saves it in the browser's own storage. Every 256 KB is compressed by itself (`pack.mjs`), so any part can be read
-   alone. In samples from all of 1.10's large files, the pieces shrank to 48 % of their size. Films, anti-cheat and crash files are left out. Saving can stop at
+   alone. Parts that no match needs are left out (`page/pieces-1.10.json`), with films, anti-cheat and crash files: 17.4 GB become 3.5 GB on a computer. Saving can stop at
    any moment and goes on from there. Nothing is uploaded, and Nova never hands out a game.
 3. **Play** starts it. Without signing in, the player is a guest: Nova's server makes up an account that is never copied to the
    lasting database and is cleared after a day (`Main backend/src/services/play/guest.routes.ts`). Signing in keeps the progress.
 
 A browser without room for the copy, or without that kind of storage, plays from the folder.
+
+**On a phone** (`page/carry.mjs`, `page/share.mjs`). A phone can't hold the game's folder, so a computer that has the game saved sends it a smaller copy of 2.2 GB, with pictures in the
+format of phone chips. The two find each other with a code. Nova's server only introduces them (`pair.routes.ts`): the game goes from one to the other directly, on the
+same network, or by way of a file. In a match there are buttons for fingers (`page/touch.mjs`). They step aside when the game shows a menu.
+1.10 has no touch controls of its own to switch on. Its program holds only Unreal's general touch code, and the pictures for that aren't in the game's files.
+
+**Hosting.** A tab can't run a match, on a phone or a computer. When someone presses Play in a tab, a PC with launcher 2.3.0 or newer that is idle runs the match by itself. The page says whether one is online.
 
 ## When something is missing
 
@@ -161,6 +186,10 @@ node --experimental-wasm-jspi test/rare.mjs
 node --experimental-wasm-jspi test/known.mjs
 node --experimental-wasm-jspi test/lost.mjs
 node test/pack.mjs
+node test/pace.mjs
+node test/touch.mjs
+node --experimental-wasm-jspi test/mouse.mjs
+node --experimental-wasm-jspi test/cores.mjs 3
 node bench/run.mjs
 node serve.mjs
 ```
@@ -173,6 +202,9 @@ defined flag and byte of memory. When something differs it names the instruction
 
 `rare.mjs` checks the instructions that programs hardly ever use against Intel's manual, `known.mjs` that every instruction the layer can
 read can also be carried out, `lost.mjs` that one function the browser refuses doesn't end the program, and `pack.mjs` the saved copy of a game.
+
+`pace.mjs` checks the picture's size, `touch.mjs` the buttons for fingers, `mouse.mjs` when a game has the mouse to itself, and `cores.mjs` runs the example programs on several cores.
+`carry.mjs` and `repack.mjs` (the copy for a phone) run in a browser: `new Worker('../test/carry.mjs', { type: 'module' })` in the page's console.
 
 `network.mjs` runs a small program that opens connections, on Windows and through the layer, against the same small server on this PC.
 
@@ -210,6 +242,7 @@ what each thread is doing while a program runs, open the page with `#watch` at t
 | `interfaces.mjs`, `formats.mjs` | the order of Direct3D's functions, and its picture formats |
 | `shaders.mjs` | turns a compiled shader (DXBC) into WebGPU's language (WGSL) |
 | `gpu.mjs` | the WebGPU side: pictures, buffers, pipelines, drawing, reading back |
+| `brush.mjs`, `painter.mjs` | drawing in a worker of its own: what is written down, and what carries it out |
 | `drawing.mjs` | drawing without a graphics card (GDI), for start-up windows |
 | `network.mjs` | Windows' network functions (Winsock) |
 | `wire.mjs`, `carrier.mjs`, `between.mjs` | how a connection leaves the tab: shared memory, a worker with a WebSocket, and the go-between on the PC |
@@ -219,7 +252,11 @@ what each thread is doing while a program runs, open the page with `#watch` at t
 | `space.mjs` | hands out the program's memory |
 | `redirect.mjs` | sends the game's requests to Nova, as the launcher does on a PC |
 | `saved.mjs` | remembers translated code for the next start |
-| `pack.mjs` | the player's copy of a game, compressed, in the browser's storage |
+| `pack.mjs`, `repack.mjs` | the player's copy of a game, compressed, in the browser's storage, and its pictures made fit for a phone |
+| `page/keeper.mjs`, `page/shelf.mjs` | saves that copy, and the translated code |
+| `page/carry.mjs`, `page/share.mjs` | brings the copy to a phone |
+| `page/pace.mjs`, `page/touch.mjs` | the picture's size, and playing with fingers |
+| `page/pieces-1.10.json` | which parts of 1.10 a match needs, made by `../tools/pick-pieces.mjs`. Numbers only, nothing of the game |
 | `page/`, `serve.mjs` | the web page, and a small server to try it |
 | `programs/` | the example programs |
 
@@ -227,7 +264,7 @@ what each thread is doing while a program runs, open the page with `#watch` at t
 
 - Instructions still missing: AVX, SHA and AES, which programs are told this processor doesn't have. The old floating-point
   unit (x87) counts with 64 bits, not 80.
-- Threads take turns on one processor core unless `#cores=` says otherwise, though programs are told there are two. Memory stops at 4 GB.
+- Several cores only where the processor orders memory as x86 does. On others, threads take turns on one core. Memory stops at 4 GB.
 - Direct3D: no tessellation, and geometry shaders only when all they do is choose a layer. 16-bit normalised pictures are read
   without smoothing where the browser can't smooth them.
 - "Not a number" results have many bit patterns, and WebAssembly does not promise which one comes out. A program that looks

@@ -75,7 +75,8 @@ export class Windows {
     this.threads = new Threads(machine, { idle: (ms, bell) => this.idle(ms, bell), away: (ms, bell) => this.away(ms, bell), breathe: host.breathe, due: () => { let soon = Infinity; for (const t of this.timers.values()) soon = Math.min(soon, t.next); return soon; } });
     this.threads.guest = () => (this.gpu?.compiling ?? 0) > 0;
     if (MANY) { const { common: c, threads: t } = this; t.quiet = () => c.quiet(); t.busy = () => c.busy(); t.waiting = () => c.waiting() || machine.cells[CELL.NEWS] !== c.heard; t.serve = () => this.tend(); machine.lacks = (index) => this.adopt(index); }
-    this.handlers = []; machine.raise = () => { const v = machine.view, [at, on, code] = [0, 8, 16].map((n) => Number(v.getBigUint64(FAULT + n, true))); return this.raise(code, at, on, Number(machine.regs[4]), 0, code !== 0x80000003 ? [] : [at === on ? (code === 0xc0000005 ? 8 : 0) : machine.regs[0], ...(code === 0xc0000005 ? [at] : [])]); };
+    else if (host.heard) { this.threads.quiet = host.heard; this.threads.waiting = () => false; } // a painter beside the program (brush.mjs) wakes it: so it looks once more before it sleeps
+    this.handlers = []; machine.raise = () => { const v = machine.view, [at, on, code] = [0, 8, 16].map((n) => Number(v.getBigUint64(FAULT + n, true))), again = machine.outdated(code); if (again) { this.set64(ODD, again); return undefined; } return this.raise(code, at, on, Number(machine.regs[4]), 0, code !== 0x80000003 ? [] : [at === on ? (code === 0xc0000005 ? 8 : 0) : machine.regs[0], ...(code === 0xc0000005 ? [at] : [])]); };
     this.noticed = new Set(); this.called = new Map(); if (host.missing) machine.missed = (kind, text) => this.notice(kind, text); machine.short = () => { host.short?.(); this.gpu?.short?.(); };
     if (!CORE) this.entry('$ends', FUNCTIONS.$ends, null, '', 0, ENDS);
     machine.spin = () => { this.clock(); if (MANY) this.tend(); return this.threads.yield(true); }; this.threads.turn = () => { this.clock(); this.net?.pull(); };
@@ -336,7 +337,7 @@ export class Windows {
   // ---- running a program: file is its bytes. Returns the number it ends with.
   async run(file, { name = 'program.exe', args = '' } = {}) {
     if (!PAUSES) throw new Error('this browser cannot pause a running program, which threads need');
-    const m = this.m, exe = this.exe = this.loaded(file, (dll, f) => this.find(dll, f));
+    const m = this.m, exe = this.exe = this.loaded(typeof file === 'function' ? file() : file, (dll, f) => this.find(dll, f)); file = null;
     m.apart(0x4000000); this.cwd = this.home; // a place for DLLs, so that each is at the same address every time and its translated code still fits
     this.file = this.home + '\\' + name; this.line = `"${this.file}"` + (args ? ' ' + args : '');
     this.set64(PROCESS + 0x10, exe.base); this.own(exe); this.modules.begin(exe, this.file); for (const lib of this.libraries.values()) this.modules.add(lib, lib.path);
@@ -401,6 +402,8 @@ export class Windows {
       case 'close': this.post(w, WM.CLOSE); break;
     }
   }
+  // Does the program have the mouse to itself? Some hide the pointer. Unreal gives it no shape, and asks how far the mouse went instead of where it is.
+  holds() { const on = (this.cursor ?? 0) < 0 || this.shape === 0 && this.moves.has(2); if (on !== (this.caught ?? false)) { this.caught = on; this.host.screen?.hold(on); } }
   raw_(w, data) { const h = this.handle({ data }); this.inputs = [...(this.inputs ?? []).slice(-63), h]; for (const old of this.handles.keys()) if (this.handles.get(old).data && !this.inputs.includes(old)) this.handles.delete(old); this.post(w, WM.INPUT, 0, h); }
   // The next message, or undefined. next() waits for one.
   message(only = 0, me = this.me.id) {
@@ -618,8 +621,8 @@ const WAITS = new Set(('ReadFile ExitThread LoadLibraryA LoadLibraryW LoadLibrar
   + 'UpdateWindow GetMessageW GetMessageA PeekMessageW PeekMessageA DispatchMessageW DispatchMessageA SendMessageW').split(' '));
 export // How many processor cores a program is told of. Threads take turns on one, but with fewer than two Unreal makes no thread
 // for drawing, and then a texture that is still loading waits for itself.
-const CORES = 2;
-const FUNCTIONS = {
+const CORES = COUNT > 3 ? 4 : 2;
+export const FUNCTIONS = {
   // ---- the program itself
   ExitProcess(code) { throw new Exit(code | 0); }, TerminateProcess(h, code) { throw new Exit(code | 0); },
   GetCurrentProcess: () => -1, GetCurrentThread: () => -2, GetCurrentProcessId: () => 4, GetCurrentThreadId() { return this.me.id; },
@@ -827,13 +830,13 @@ const FUNCTIONS = {
   AdjustWindowRect(p, style) { const { side, top } = frame(style); this.rect(p, this.i32(p) - side, this.i32(p + 4) - top, this.i32(p + 8) + side, this.i32(p + 12) + side); return TRUE; }, AdjustWindowRectEx(p, style) { return FUNCTIONS.AdjustWindowRect.call(this, p, style); },
   ...both('SetWindowText', function (text, id, p) { const w = this.windows.get(id); if (!w) return this.fail(1400); w.title = text(p); if (w === this.front) this.host.screen?.title(w.title); return TRUE; }), ...both('MessageBox', function (text, id, body, title) { this.host.print(`[${text(title)}] ${text(body)}\n`); return 1; }),
   SetWindowLongPtrW(id, n) { const d = this.windows.get(id)?.data, old = d?.get(n) ?? 0n; d?.set(n, this.raw(2)); return old; }, GetWindowLongPtrW(id, n) { return this.windows.get(id)?.data.get(n) ?? 0; },
-  LoadCursorW: () => 0x20, LoadCursorA: () => 0x20, LoadIconW: () => 0x24, LoadIconA: () => 0x24, SetCursor: () => 0x20, SetCapture(id) { const old = this.captured ?? 0; this.captured = id; return old; }, GetCapture() { return this.captured ?? 0; }, ReleaseCapture() { this.captured = 0; return TRUE; }, ShowCursor(on) { this.cursor = (this.cursor ?? 0) + (on ? 1 : -1); this.host.screen?.hold(this.cursor < 0); return this.cursor; }, ClipCursor: yes, SetCursorPos: yes, GetCursorPos(p) { this.set32(p, this.pointer[0]); this.set32(p + 4, this.pointer[1]); return TRUE; }, ScreenToClient: yes, ClientToScreen: yes,
+  LoadCursorW: () => 0x20, LoadCursorA: () => 0x20, LoadIconW: () => 0x24, LoadIconA: () => 0x24, SetCursor(shape) { const old = this.shape ?? 0x20; this.shape = shape; this.holds(); return old; }, GetCursor() { return this.shape ?? 0x20; }, SetCapture(id) { const old = this.captured ?? 0; this.captured = id; return old; }, GetCapture() { return this.captured ?? 0; }, ReleaseCapture() { this.captured = 0; return TRUE; }, ShowCursor(on) { this.cursor = (this.cursor ?? 0) + (on ? 1 : -1); this.holds(); return this.cursor; }, ClipCursor: yes, SetCursorPos: yes, GetCursorPos(p) { this.set32(p, this.pointer[0]); this.set32(p + 4, this.pointer[1]); return TRUE; }, ScreenToClient: yes, ClientToScreen: yes,
   
   // 78 and 79 are the size of all screens together. Unreal lays its map for finding the button under the mouse over that:
   // with 0 by 0 every click misses.
   GetSystemMetrics: (n) => ({ 0: SCREEN[0], 1: SCREEN[1], 4: 23, 5: 1, 6: 1, 7: 8, 8: 8, 11: 32, 12: 32, 13: 32, 14: 32, 19: 1, 36: 4, 37: 4, 43: 3, 49: 16, 50: 16, 68: 4, 69: 4, 75: 1, 78: SCREEN[0], 79: SCREEN[1], 80: 1, 81: 1 })[n] ?? 0, GetForegroundWindow() { return this.focus?.id ?? 0; }, GetFocus() { return this.focus?.id ?? 0; }, async SetFocus(id) { const old = this.focus?.id ?? 0, w = this.windows.get(id); if (w && w.id !== old) await front.call(this, w); return old; }, GetActiveWindow() { return this.focus?.id ?? 0; }, async SetForegroundWindow(id) { const w = this.windows.get(id); if (!w) return this.fail(1400); if (w !== this.focus) await front.call(this, w); return TRUE; },
   GetKeyState(n) { const k = this.keys[n & 255]; return (k & 0x80 ? 0xff80 : 0) | (k & 1); }, GetAsyncKeyState(n) { for (let e; (e = this.host.screen?.next(0));) this.happened(e); return this.keys[n & 255] & 0x80 ? 0x8000 : 0; },
-  RegisterRawInputDevices(p, n) { for (let k = 0; k < n; k++) { const at = p + k * 16, what = this.u16(at + 2); if (this.u32(at + 4) & 1) this.moves.delete(what); else this.moves.set(what, true); } return TRUE; },
+  RegisterRawInputDevices(p, n) { for (let k = 0; k < n; k++) { const at = p + k * 16, what = this.u16(at + 2); if (this.u32(at + 4) & 1) this.moves.delete(what); else this.moves.set(what, true); } this.holds(); return TRUE; },
   GetRawInputData(h, what, to, size) {
     const d = this.handles.get(h)?.data; if (!d) return this.fail(BAD_HANDLE, -1); const mouse = d.key === undefined, n = what === 0x10000005 ? 24 : mouse ? 48 : 40;
     if (!to) { this.set32(size, n); return 0; } if (this.u32(size) < n) return this.fail(TOO_SMALL, -1);

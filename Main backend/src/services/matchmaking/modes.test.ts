@@ -192,6 +192,16 @@ describe('two versions of the game', () => {
     await leave(B);
     assert.equal((await askOld(B)).serve, false);
   });
+  test('a player who cannot host hears whether a PC can: the right version, reachable from a tab, and asking right now', async () => {
+    const before = mm.hostsFor('1.10', true).ready;
+    const poll = (acct: string, playlist: string, relay: string) => app.inject(`/nova/api/host/should-i-serve?accountId=${acct}&playlist=${encodeURIComponent(playlist)}&region=OCE&address=${ip(acct)}&port=7777&modes=1&relay=${relay}`);
+    await poll(A, SOLO, '1'); await poll(B, `${SOLO}@1.10`, '0');
+    assert.equal(mm.hostsFor('1.10', true).ready, before, 'another version, and one a tab cannot reach');
+    assert.ok(mm.hostsFor('1.10', false).ready >= 1);
+    await poll(B, `${SOLO}@1.10`, '1');
+    assert.equal(mm.hostsFor('1.10', true).ready, before + 1);
+    assert.equal(mm.hostsFor('1.10', true).open, 0);
+  });
   test('the tag holds a version and nothing else', () => {
     assert.equal(mm.forBuild(SOLO, '7.40'), SOLO);
     assert.equal(mm.forBuild(SOLO, 'unknown'), SOLO);

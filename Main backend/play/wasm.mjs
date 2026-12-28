@@ -61,6 +61,13 @@ const FD = {
   'i32x4.trunc_sat_f32x4_s': 248, 'f32x4.convert_i32x4_s': 250, 'f64x2.convert_low_i32x4_s': 254,
 };
 
+// Changes that no other core can get in between: [number, how the address must be aligned].
+const ATOMICS = {};
+for (const [n, first] of Object.entries({ load: 0x10, store: 0x17, 'rmw.add': 0x1e, 'rmw.sub': 0x25, 'rmw.and': 0x2c, 'rmw.or': 0x33, 'rmw.xor': 0x3a, 'rmw.xchg': 0x41, 'rmw.cmpxchg': 0x48 })) {
+  const [a, b] = n.split('.'), end = n === 'store' ? '' : '_u';
+  [['i32', '', 2], ['i64', '', 3], ['i32', 8, 0], ['i32', 16, 1], ['i64', 8, 0], ['i64', 16, 1], ['i64', 32, 2]].forEach(([t, bits, size], k) => { ATOMICS[`${t}.atomic.${a}${bits}${b ? '.' + b : ''}${bits ? end : ''}`] = [first + k, size]; });
+}
+
 // The body of one function: plain code goes in, bytes come out.
 export class Body {
   out = []; locals = []; depth = 0; moves = []; // moves: where in `out` it names another function of the same module (see near)
@@ -86,6 +93,8 @@ export class Body {
     if (lane !== undefined) this.out.push(lane);
     return this;
   }
+  atomic(n, offset = 0) { const [code, size] = ATOMICS[n]; this.out.push(0xfe, code, size); unsigned(this.out, offset); return this; } // here the alignment has to be the real one
+  fence() { this.out.push(0xfe, 3, 0); return this; }
   copy() { this.out.push(0xfc, 10, 0, 0); return this; }
   fill() { this.out.push(0xfc, 11, 0); return this; }
   block(t = NONE) { this.out.push(0x02, t); this.depth++; return this; }
@@ -123,7 +132,7 @@ export function module({ types, imports, functions, elements = [], exports = [],
   section(2, imports.length, (s) => {
     for (const i of imports) {
       text(s, i.module); text(s, i.name);
-      if (i.func !== undefined) { s.push(0); unsigned(s, i.func); } else if (i.number) s.push(3, 0x7f, 0); else if (i.memory) { s.push(2, i.memory.max ? 1 : 0); unsigned(s, i.memory.min); if (i.memory.max) unsigned(s, i.memory.max); } else { s.push(1, 0x70, 0); unsigned(s, i.table.min); }
+      if (i.func !== undefined) { s.push(0); unsigned(s, i.func); } else if (i.number) s.push(3, 0x7f, 0); else if (i.memory) { s.push(2, i.memory.shared ? 3 : i.memory.max ? 1 : 0); unsigned(s, i.memory.min); if (i.memory.max) unsigned(s, i.memory.max); } else { s.push(1, 0x70, 0); unsigned(s, i.table.min); }
     }
   });
   section(3, functions.length, (s) => { for (const f of functions) unsigned(s, f.type); });

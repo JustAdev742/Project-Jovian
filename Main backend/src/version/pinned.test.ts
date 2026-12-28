@@ -4,7 +4,8 @@
  * Every rule for another version is a chance to break one that works. If a line here changes on purpose, check it in the
  * real game first, then put the new value in. Recorded 2026-12-26, before the rules for Chapters 1 to 4 went in.
  * Changed since: 1.10's locker says season 1 instead of 7 (the game signed in with it the same day). 2026-12-28: 1.10's
- * settings give a player 240 seconds to load the island (a real match took a player in with them the same day).
+ * settings give a player 240 seconds to load the island (a real match took a player in with them the same day). 2026-12-29:
+ * the welcome message no longer names a season (seen in the real 1.10 the same day; 7.40 gets the same text, not seen there).
  */
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
@@ -26,7 +27,7 @@ const PINNED: Record<string, string> = {
   '1.10 campaign': '1fa963e65084',
   '1.10 common_core': '753872fcfd13',
   '1.10 common_public': 'fa46fcc695f9',
-  '1.10 content page': 'e269cb31a1d2',
+  '1.10 content page': '34924bb36c12',
   '1.10 profile0': 'aa33e6939680',
   '1.10 settings list': '64c5cccbc1ec',
   '1.10 timeline': 'ef61a7d29a81',
@@ -34,7 +35,7 @@ const PINNED: Record<string, string> = {
   '7.40 campaign': '1fa963e65084',
   '7.40 common_core': '753872fcfd13',
   '7.40 common_public': 'fa46fcc695f9',
-  '7.40 content page': 'd06f6ddaba5f',
+  '7.40 content page': 'd95447e059ab',
   '7.40 profile0': 'aa33e6939680',
   '7.40 settings list': 'e4f8c8652d7b',
   '7.40 timeline': 'bf7061cec0b2',

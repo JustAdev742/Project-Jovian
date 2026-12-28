@@ -187,7 +187,7 @@ class Function_ {
       }
       case 'trap': this.save(i.saves); c.i64(i.pc).i32(0).call(IMPORTS.stop).op('unreachable'); return true;
       case 'raise': // see raise() in windows.mjs: a handler decides where to go on, and with which registers
-        this.save(i.saves); c.i32(0).i64(i.at).mem('i64.store', FAULT).i32(0).i64(i.on).mem('i64.store', FAULT + 8).i32(0).i64(i.code).mem('i64.store', FAULT + 16);
+        this.save(i.saves); c.i32(0).i64(i.at).mem('i64.store', FAULT).i32(0).i64(i.on).mem('i64.store', FAULT + 8).i32(0).i64(i.code).mem('i64.store', FAULT + 16).i32(0).i64(i.pc).mem('i64.store', FAULT + 24);
         c.i64(RAISE); this.away(this.keep(I64)); return true;
       case 'missing': this.save(i.saves); c.i64(i.pc).i32(1).call(IMPORTS.stop).i32(0).mem('i64.load', SPARE); this.away(this.keep(I64)); return true; // stop() says where to go on: here if the code is different by now, otherwise what a real processor does with an instruction it does not know
     }

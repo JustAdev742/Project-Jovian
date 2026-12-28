@@ -228,6 +228,11 @@ export function write(s, options = {}) {
   const load = (d, r, k, sat) => { const at = parts(d).map((p) => r.sel[p]), b = `b${last++}`; line(`let ${b} = ${k};`); put(d, 'u', at.length === 1 ? word(r, `${b} + ${at[0]}u`) : `vec${at.length}<u32>(${at.map((p) => word(r, `${b} + ${p}u`)).join(', ')})`); };
   const save = (r, k, x) => { const at = parts(r), b = `b${last++}`; line(`let ${b} = ${k};`); at.forEach((p) => { const q = `${b} + ${p}u`, w = src(x, 'u', [p]); line(r.kind === ANY ? `if (${q} < ${info}[${line_(r)}].y) { ${loose(r) ? `atomicStore(&${spot(r, `(${q})`)}, ${w})` : `${spot(r, `(${q})`)} = ${w}`}; }` : loose(r) ? `atomicStore(&${spot(r, q)}, ${w});` : `${spot(r, q)} = ${w};`); }); };
 
+  // A picture whose parts are in other places than the game thinks (letters are kept as one grey part, and the game looks for them
+  // in the transparency). Most phones cannot put them right by themselves, so it is done here. '000r': three times nothing, then the first part.
+  const turnOf = (r) => { const v = view(r), c = r.kind === RESOURCE && v.shape !== 'buffer' ? options.formats?.[`t${r.index[0].at}`] : undefined; return c === undefined ? null : format(c)?.swizzle ?? null; };
+  const turned = (r, x) => { const w = turnOf(r); if (!w) return x; const t = kindOf(view(r)), id = `turn${last++}`; line(`let ${id} = ${x};`); return `${vec(4, t)}(${[...w].map((c) => ('rgba'.includes(c) ? `${id}.${L['rgba'.indexOf(c)]}` : c + t)).join(', ')})`; };
+  const gathered = (r, q, x) => { const w = turnOf(r)?.[q.sel?.[0] ?? 0]; if (!w) return x; const t = kindOf(view(r)); return 'rgba'.includes(w) ? x.replace(/^textureGather\(\d/, `textureGather(${'rgba'.indexOf(w)}`) : `${vec(4, t)}(${w}${t})`; };
   const TEXTURE = {
     sample: (o, v, [, a, r, q]) => `textureSample(${name(r)}, ${sampler(q)}, ${where(a, v)}${nudge(o, v)})`, sample_b: (o, v, [, a, r, q, b]) => `textureSampleBias(${name(r)}, ${sampler(q)}, ${where(a, v)}, ${src(b, 'f', [0])}${nudge(o, v)})`,
     sample_l: (o, v, [, a, r, q, b]) => `textureSampleLevel(${name(r)}, ${sampler(q)}, ${where(a, v)}, ${v.depth ? `i32(${src(b, 'f', [0])})` : src(b, 'f', [0])}${nudge(o, v)})`,
@@ -247,7 +252,7 @@ export function write(s, options = {}) {
       return put(d, raw ?? p[0], p[2](k, ...a.slice(1).map((x, i) => src(x, raw && p[1][i] === 'r' ? raw : p[1][i], at))), o.sat);
     }
     if (TEXTURE[op]) {
-      const r = a.find((x) => x.kind === RESOURCE), v = view(r), t = kindOf(v), k = parts(d).length, x = TEXTURE[op](o, v, a); let got = `q${last++}`, whole = op.startsWith('gather') ? x : op.startsWith('sample_c') ? `vec4<f32>(${x})` : all(v, x); line(`let ${got} = ${whole};`);
+      const r = a.find((x) => x.kind === RESOURCE), v = view(r), t = kindOf(v), k = parts(d).length, x = TEXTURE[op](o, v, a); let got = `q${last++}`, whole = op.startsWith('gather') ? (op.endsWith('_c') ? x : gathered(r, a.find((y) => y.kind === SAMPLER), x)) : op.startsWith('sample_c') ? `vec4<f32>(${x})` : turned(r, all(v, x)); line(`let ${got} = ${whole};`);
       return put(d, t, pick(r, d, got), o.sat);
     }
     switch (op) {
@@ -261,7 +266,7 @@ export function write(s, options = {}) {
       case 'swapc': { const t = last++, at = parts(a[0]), at1 = parts(a[1]), c = (l) => `${src(a[2], 'u', l)} != ${vec(l.length, 'u')}()`; line(`let e${t} = select(${src(a[3], 'r', at)}, ${src(a[4], 'r', at)}, ${c(at)}); let f${t} = select(${src(a[4], 'r', at1)}, ${src(a[3], 'r', at1)}, ${c(at1)});`); put(a[0], 'r', `e${t}`); return put(a[1], 'r', `f${t}`); }
       case 'ld': case 'ld_ms': {
         const [, c, r, m] = a, v = view(r), t = kindOf(v), got = `q${last++}`; if (v.shape === 'buffer') { line(`let ${got} = e_${name(r)}(${src(c, 'u', [0])});`); return put(d, 'u', pick(r, d, got)); }
-        line(`let ${got} = ${all(v, `textureLoad(${name(r)}, ${cell(c, v, o.offset)}, ${op === 'ld' ? src(c, 'i', [3]) : src(m, 'i', [0])})`)};`); return put(d, t, pick(r, d, got));
+        line(`let ${got} = ${turned(r, all(v, `textureLoad(${name(r)}, ${cell(c, v, o.offset)}, ${op === 'ld' ? src(c, 'i', [3]) : src(m, 'i', [0])})`))};`); return put(d, t, pick(r, d, got));
       }
       case 'ld_uav_typed': { const [, c, r] = a, v = view(r), got = `q${last++}`; if (v.shape === 'buffer') { line(`let ${got} = e_${name(r)}(${src(c, 'u', [0])});`); return put(d, 'u', pick(r, d, got)); } line(`let ${got} = textureLoad(${name(r)}, ${cell(c, v)});`); return put(d, v.type, pick(r, d, got)); }
       case 'store_uav_typed': { const v = view(d), [, c, x] = a; if (v.shape === 'buffer') return line(`p_${name(d)}(${src(c, 'u', [0])}, ${src(x, 'u', [0, 1, 2, 3])});`); return line(`textureStore(${name(d)}, ${cell(c, v)}, ${src(x, v.type, [0, 1, 2, 3])});`); }
@@ -341,11 +346,11 @@ export function write(s, options = {}) {
   if (s.stage === 'vs') {
     const via = options.after, plainO = O; if (via) O = (k) => `vec4<u32>(${(via.from.get(k) ?? [0, 0, 0, 0]).map((q) => (Array.isArray(q) ? (vOut.has(q[0]) ? `${plainO(q[0])}.${L[q[1]]}` : '0u') : `${q >>> 0}u`)).join(', ')})`;
     const pos = via ? via.position : s.out.find((e) => e.system === 1), clips = s.out.filter((e) => e.system === 2); outs.push('@builtin(position) @invariant pos: vec4<f32>'); end.push(pos ? `z.pos = bitcast<vec4<f32>>(${O(pos.reg)});` : 'z.pos = vec4<f32>();');
-    if (clips.length) { turnOn.add('clip_distances'); const l = clips.flatMap((e) => letters(e.mask).map((q) => `bitcast<f32>(${O(e.reg)}.${L[q]})`)); outs.push(`@builtin(clip_distances) clip: array<f32, ${l.length}>`); l.forEach((x, k) => end.push(`z.clip[${k}] = ${x};`)); }
+    if (clips.length && options.clips !== false) { turnOn.add('clip_distances'); const l = clips.flatMap((e) => letters(e.mask).map((q) => `bitcast<f32>(${O(e.reg)}.${L[q]})`)); outs.push(`@builtin(clip_distances) clip: array<f32, ${l.length}>`); l.forEach((x, k) => end.push(`z.clip[${k}] = ${x};`)); }
     for (const [k, i] of options.next ?? []) { const flat = i.how === 'flat', has = via ? via.from.has(k) : vOut.has(k); outs.push(`@location(${k}) @interpolate(${i.how}) l${k}: vec4<${flat ? 'u32' : 'f32'}>`); if (has) end.push(`z.l${k} = ${flat ? O(k) : `bitcast<vec4<f32>>(${O(k)})`};`); }
     if (via?.layer) end.push(`if (${O(via.layer.reg)}.${L[letters(via.layer.mask)[0]]} != ${info}[0].z) { z.pos = vec4<f32>(0f, 0f, -1f, 1f); }`); // meant for another layer
   } else if (s.stage === 'ps') {
-    n.targets.forEach((t, k) => { if (options.targets && !options.targets[k] && !(options.two && k === 1)) return; if (!vOut.has(k)) return; if (options.two) turnOn.add('dual_source_blending'); outs.push(`${options.two ? `@location(0) @blend_src(${k})` : `@location(${k})`} c${k}: ${vec(4, t)}`); end.push(`z.c${k} = ${as(4, t, O(k))};`); });
+    n.targets.forEach((t, k) => { if (options.joined && k === 1) { if (vOut.has(0) && vOut.has(1)) end.push(`z.c0.w = dot(bitcast<vec4<f32>>(${O(1)}).xyz, vec3<f32>(0.3333));`); return; } if (options.targets && !options.targets[k] && !(options.two && k === 1)) return; if (!vOut.has(k)) return; if (options.two) turnOn.add('dual_source_blending'); outs.push(`${options.two ? `@location(0) @blend_src(${k})` : `@location(${k})`} c${k}: ${vec(4, t)}`); end.push(`z.c${k} = ${as(4, t, O(k))};`); });
     if (/\bod\b/.test(body)) { out.push('var<private> od: u32;'); outs.push('@builtin(frag_depth) depth: f32'); end.push('z.depth = bitcast<f32>(od);'); } if (/\bom\b/.test(body)) { out.push('var<private> om: u32;'); outs.push('@builtin(sample_mask) mask: u32'); end.push('z.mask = om;'); }
   }
   const vars = []; for (let k = 0; k < (temps.count ?? 0); k++) if (new RegExp(`\\br${k}\\b`).test(body)) vars.push(`  var r${k}: vec4<u32>;`); for (const [k, m] of temps) vars.push(`  var x${k}: array<vec4<u32>, ${m}>;`);

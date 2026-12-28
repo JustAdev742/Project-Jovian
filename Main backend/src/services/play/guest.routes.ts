@@ -2,6 +2,7 @@ import { FastifyInstance } from 'fastify';
 import { ensureAccount, getAccountIdByDisplayName, getLauncherAccountByUsername, rawDatabase, storeToken } from '../../database';
 import { GUEST, newGuestId, newGuestName } from '../../utils/guest';
 import { generateAccessToken } from '../auth/token.service';
+import { hostsFor } from '../matchmaking/matchmaking.routes';
 
 // PLAYING WITHOUT AN ACCOUNT, for the browser version. A guest is an ordinary account to the game and to
 // every other route, with an id that says what it is (utils/guest.ts). It lasts as long as its login does.
@@ -41,6 +42,12 @@ export async function guestRoutes(fastify: FastifyInstance): Promise<void> {
     if (recent.length >= EACH) { came.set(who, recent); return true; }
     recent.push(now); came.set(who, recent); return false;
   };
+
+  /**
+   * GET /nova/api/play/hosts — a tab cannot run a match itself, a PC with the Nova launcher does that for it. This says
+   * whether one is there, before the player waits for a match that nobody can start. Only two numbers, about nobody.
+   */
+  fastify.get('/nova/api/play/hosts', async (_request, reply) => reply.header('cache-control', 'no-store').send({ ok: true, ...hostsFor('1.10', true) }));
 
   /** POST /nova/api/play/guest  { name? } — answers like a sign-in, so the page treats both the same. */
   fastify.post('/nova/api/play/guest', async (request, reply) => {
