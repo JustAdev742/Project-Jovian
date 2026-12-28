@@ -30,7 +30,7 @@ export class Saved {
   keep(list, code, first) { // list: what about() made of each function, in the order they have in the code. Those of one group call each other directly
     const o = { list, first, map: this.same }; this.put(o);
     if (!this.box) return;
-    const cells = [...this.m.cells].slice(this.cells); this.cells += cells.length;
+    const cells = [...this.m.places].slice(this.cells); this.cells += cells.length;
     const head = new TextEncoder().encode(JSON.stringify({ cells, map: o.map, list: list.map((f) => [f.address, f.parts.flatMap(([a, b]) => [a - f.address, b - a]), f.sum, f.facts?.reads, f.facts?.writes, f.facts?.open ? (f.facts.ruled ? 2 : 1) : 0, f.group]) }));
     const n = 12 + head.length + code.length, out = new Uint8Array(n), v = new DataView(out.buffer);
     v.setUint32(0, n, true); v.setUint32(4, head.length, true); out.set(head, 8); out.set(code, 8 + head.length); v.setUint32(n - 4, n, true);
@@ -64,10 +64,10 @@ export class Saved {
     while (p + 12 <= size) {
       const n = number(p), h = number(p + 4); if (n < 12 + h || p + n > size || number(p + n - 4) !== n) break;
       const o = JSON.parse(new TextDecoder().decode(box.read(p + 8, h)));
-      for (const [a, at] of o.cells) this.m.cells.set(a, at); // the code knows these places in memory
+      for (const [a, at] of o.cells) this.m.places.set(a, at); // the code knows these places in memory
       const list = o.list.map(([address, parts, total, reads, writes, open, group]) => { const l = []; for (let j = 0; j < parts.length; j += 2) l.push([address + parts[j], address + parts[j] + parts[j + 1]]); return { address, parts: l, sum: total, facts: { reads, writes, open: !!open }, group }; });
       this.put({ map: o.map, list, code: [p + 8 + h, n - 12 - h] }); p += n; this.pieces++;
     }
-    this.end = p; this.cells = this.m.cells.size; if (p < size) box.cut(p);
+    this.end = p; this.cells = this.m.places.size; if (p < size) box.cut(p);
   }
 }

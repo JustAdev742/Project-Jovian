@@ -15,7 +15,7 @@ const it = (w, p) => (p ? w.objects.get(p) : null);
 const words = (w, p, n) => Array.from({ length: n }, (_, k) => w.u32(p + k * 4));
 const floats = (w, p, n) => Array.from({ length: n }, (_, k) => w.m.view.getFloat32(p + k * 4, true));
 const list = (w, p, n) => Array.from({ length: n }, (_, k) => (p ? it(w, w.u64(p + k * 8)) : null) ?? null);
-const hold = (w, o) => { o.count++; return o.p; };
+const hold = (w, o) => { o.hold(); return o.p; };
 
 // ---- what every object of a kind can do
 const PRIVATE = { SetPrivateData: () => 0, SetPrivateDataInterface: () => 0, GetPrivateData: () => NOT_FOUND, SetEvictionPriority: () => 0, GetEvictionPriority: () => 0 };
@@ -33,7 +33,7 @@ for (const n of ['ShaderResourceView', 'RenderTargetView', 'DepthStencilView', '
 
 function born(w, name, state, out) { // makes an object and hands its address over; a view keeps its resource alive
   const p = object(w, KINDS[name], state), o = it(w, p); o.p = p; o.w = w; o.id = (w.card.last = (w.card.last ?? 0) + 1);
-  if (o.resource) { o.resource.count++; const r = o.resource; o.gone = () => { if (!--r.count) { r.gone?.(); w.objects.delete(r.p); w.release(r.p); } }; } else o.gone = () => w.gpu.drop?.(o);
+  if (o.resource) { o.resource.hold(); const r = o.resource; o.gone = () => { if (!r.drop()) { r.gone?.(); w.objects.delete(r.p); w.release(r.p); } }; } else o.gone = () => w.gpu.drop?.(o);
   if (out) w.set64(out, p); return 0;
 }
 

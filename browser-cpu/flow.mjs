@@ -3,7 +3,7 @@
 import { decode, Unsupported } from './decode.mjs';
 
 export const C = 1, P = 2, Z = 4, S = 8, O = 16, ALL = 31;
-const NEEDS = [O, C, Z, C | Z, S, P, S | O, S | O | Z]; // by condition code / 2
+const NEEDS = [O, C, Z, C | Z, S, P, S | O, S | O | Z, 0, Z]; // by condition code / 2; from 16 on they count with rcx
 export const flagsOf = (cc) => NEEDS[cc >> 1];
 export const EVERY = 0xffffffff; // 16 whole-number registers in the low half, 16 xmm registers in the high half
 export const GIVEN = 0x306; // rcx, rdx, r8, r9: a called function gets these directly, not through memory
@@ -29,7 +29,7 @@ const whole = (o) => (o.m ? 0 : o.r !== undefined ? 1 << o.r : o.h !== undefined
 const READS_BOTH = new Set(['add', 'or', 'adc', 'sbb', 'and', 'sub', 'xor', 'rol', 'ror', 'rcl', 'rcr', 'shl', 'shr', 'sar', 'inc', 'dec', 'neg', 'not', 'bts', 'btr', 'btc', 'shld', 'shrd', 'xadd', 'cmpxchg', 'bswap', 'xchg', 'cmov', 'bsf', 'bsr', 'crc32']);
 const READS_ONLY = new Set(['cmp', 'test', 'bt', 'push', 'fcmp', 'callr', 'jmpr', 'ptest', 'pcmpstr']); // a switch reads nothing: its number was noted earlier
 const VECTOR_WRITE = new Set(['pshufd', 'cvtps2dq', 'cvtdq2ps', 'cvtdq2pd', 'movd', 'movq', 'movmsk', 'cvt2si', 'movddup', 'cvtpd2dq', 'pshufw', 'pextrw', 'pabs', 'pmovx']);
-const FLAGS = { add: ALL, or: ALL, adc: ALL, sbb: ALL, and: ALL, sub: ALL, xor: ALL, cmp: ALL, test: ALL, neg: ALL, inc: ALL & ~C, dec: ALL & ~C, shl: ALL, shr: ALL, sar: ALL, shld: ALL, shrd: ALL, rol: C | O, ror: C | O, rcl: C | O, rcr: C | O, imul: ALL, imul1: ALL, mul: ALL, div: ALL, idiv: ALL, bt: ALL & ~Z, bts: ALL & ~Z, btr: ALL & ~Z, btc: ALL & ~Z, xadd: ALL, cmpxchg: ALL, cmpxchg16: Z, bsf: ALL, bsr: ALL, popcnt: ALL, fcmp: ALL, ptest: ALL, pcmpstr: ALL };
+const FLAGS = { add: ALL, or: ALL, adc: ALL, sbb: ALL, and: ALL, sub: ALL, xor: ALL, cmp: ALL, test: ALL, neg: ALL, inc: ALL & ~C, dec: ALL & ~C, shl: ALL, shr: ALL, sar: ALL, shld: ALL, shrd: ALL, rol: C | O, ror: C | O, rcl: C | O, rcr: C | O, imul: ALL, imul1: ALL, mul: ALL, div: ALL, idiv: ALL, bt: ALL & ~Z, bts: ALL & ~Z, btr: ALL & ~Z, btc: ALL & ~Z, xadd: ALL, cmpxchg: ALL, cmpxchg16: Z, bsf: ALL, bsr: ALL, sahf: C | P | Z | S, cmc: C, clc: C, stc: C, popcnt: ALL, fcmp: ALL, ptest: ALL, pcmpstr: ALL };
 
 // A shift by nothing leaves the flags alone, and with the count in cl nobody knows beforehand.
 const SHIFTS = new Set(['rol', 'ror', 'rcl', 'rcr', 'shl', 'shr', 'sar', 'shld', 'shrd']);
@@ -38,6 +38,7 @@ const maybe = (i) => { const n = i.op === 'shld' || i.op === 'shrd' ? i.k : i.b.
 // r: registers read, w: registers replaced completely, d: registers changed at all, fr and fw: flags read and changed.
 export function effects(i) {
   let r = 0, w = 0, d = 0, fr = 0;
+  if (i.op === 'rare') { for (const o of [i.a, i.b]) if (o?.m) r |= address(o); return { r: (r | i.reads) >>> 0, w: i.writes >>> 0, d: i.writes >>> 0, fr: i.fr, fw: i.fw }; }
   const fw = i.op === 'popf' ? ALL : i.op === 'scan' ? (i.rep ? 0 : ALL) : SHIFTS.has(i.op) && maybe(i) ? 0 : FLAGS[i.op] ?? 0;
   for (const o of [i.a, i.b, i.c]) if (o?.m) r |= address(o);
   if (i.b && !i.b.m) r |= whole(i.b);
@@ -57,7 +58,11 @@ export function effects(i) {
     }
   }
   switch (i.op) {
-    case 'jcc': case 'cmov': case 'set': fr = flagsOf(i.cc); break;
+    case 'jcc': case 'cmov': case 'set': fr = flagsOf(i.cc); if (i.cc >= 16) r |= RCX; if (i.cc > 16) d = w = RCX; break;
+    case 'lahf': fr = C | P | Z | S; r |= RAX; d = w = RAX; break;
+    case 'sahf': r |= RAX; break;
+    case 'cmc': fr = C; break;
+    case 'popm': r |= RSP; d = w = RSP; break;
     case 'adc': case 'sbb': case 'rcl': case 'rcr': fr = C; break;
     case 'shld': case 'shrd': if (i.k === undefined) r |= RCX; break;
     case 'pushf': fr = ALL; r = d = w = RSP; break;
@@ -68,7 +73,7 @@ export function effects(i) {
     case 'xchg': case 'xadd': d |= whole(i.b); w |= whole(i.b); break;
     case 'cmpxchg': r |= RAX; d |= RAX; w |= RAX; break;
     case 'cmpxchg16': r |= RAX | RDX | RBX | RCX; d |= RAX | RDX; w |= RAX | RDX; break;
-    case 'ask': r |= RAX | RCX; d = w = RAX | RDX | (i.what ? 0 : RBX | RCX); break;
+    case 'ask': r |= RAX | RCX; d = w = RAX | RDX | (i.what === 5 ? RCX : i.what ? 0 : RBX | RCX); break;
     case 'blendv': r |= X(0); break;
     case 'pcmpstr': if (i.counted) r |= RAX | RDX; d = w = RCX; break;
     case 'cdq': r |= RAX; if (i.s < 4) r |= RDX; d |= RDX; w |= RDX; break;
@@ -124,12 +129,12 @@ function cases(view, trail, jump, image) {
 // goes to another function, which has a stretch of its own. (Few jumps are that long, so the pieces hardly overlap.)
 const BEFORE = 0x2000, AFTER = 0x6000;
 export function discover(view, entry, isFunction = () => false, image = null, limit = 20000, inside = null, handled = false, stretch = false) {
-  const at = new Map(), leaders = new Set([entry]), todo = [[entry, []]], calls = new Set();
+  const at = new Map(), leaders = new Set([entry]), todo = [[entry, [], false]], calls = new Set();
   while (todo.length) {
-    let [pc, trail] = todo.pop();
+    let [pc, trail, down] = todo.pop(); // down: strings run backwards from here on
     while (!at.has(pc)) {
       let i;
-      try { i = decode(view, pc); } catch (e) {
+      try { i = decode(view, pc, down); if (i.way) down = i.way === 'down'; } catch (e) {
         if (!(e instanceof Unsupported) && !(e instanceof RangeError)) throw e;
         i = { pc, next: pc, op: 'missing', why: e.message };
       }
@@ -139,9 +144,9 @@ export function discover(view, entry, isFunction = () => false, image = null, li
       if (i.op === 'jmpr') i = cases(view, trail, i, image) ?? i;
       at.set(pc, i); trail.push(i); if (trail.length > 24) trail.shift();
       if (i.op === 'call') calls.add(i.to);
-      if (i.op === 'jmp' && !i.leaves) { if (i.to !== entry && isFunction(i.to)) i.leaves = true; else { leaders.add(i.to); todo.push([i.to, []]); } }
-      if (i.op === 'jcc') { leaders.add(i.to).add(i.next); todo.push([i.to, []], [i.next, [...trail]]); }
-      if (i.op === 'switch') for (const to of i.to) { leaders.add(to); todo.push([to, []]); }
+      if (i.op === 'jmp' && !i.leaves) { if (i.to !== entry && isFunction(i.to)) i.leaves = true; else { leaders.add(i.to); todo.push([i.to, [], down]); } }
+      if (i.op === 'jcc') { leaders.add(i.to).add(i.next); todo.push([i.to, [], down], [i.next, [...trail], down]); }
+      if (i.op === 'switch') for (const to of i.to) { leaders.add(to); todo.push([to, [], down]); }
       if (ENDS.has(i.op)) break;
       pc = i.next;
     }
@@ -259,6 +264,7 @@ function follow(i, s, about) {
       if (stack(sp)) set(s, 4, sp + 8);
       set(s, a.r, wide(v) ? LOST : v); return;
     }
+    case 'popm': { const sp = s.v[4]; if (stack(sp)) set(s, 4, sp + 8); if (place(a, s) !== undefined) kill(s, place(a, s), 8); return; }
     case 'leave': { const v = s.v[5]; set(s, 4, stack(v) ? v + 8 : LOST); const old = stack(v) ? s.slots.get(v) ?? LOST : LOST; set(s, 5, wide(old) ? LOST : old); return; }
     case 'mov': if (i.s === 8) { const v = value(b, false); if (!a.m) set(s, a.r, v); else if (place(a, s) !== undefined) write(s, place(a, s), 8, v); return; } break;
     case 'vmov': if (i.w === 16) { const v = value(b, true); if (!a.m) set(s, 16 + a.x, v); else if (place(a, s) !== undefined) write(s, place(a, s), 16, v); return; } break;

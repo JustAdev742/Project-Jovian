@@ -23,10 +23,11 @@
  * WHAT CAN BE LOST: up to ~2s of the first group (~20 min of the second) if the process is KILLED.
  * Render signals before it sleeps, restarts or redeploys, and that path flushes.
  *
- * NOT COPIED: login tokens (they are signed, so they stay valid without the table), game telemetry
+ * NOT COPIED: anything of a guest (utils/guest.ts), who was told that nothing is saved; login tokens (they are signed, so they stay valid without the table), game telemetry
  * and `sessions`, which are bounded, disposable, and read by nothing after a restart.
  */
 import type Database from 'better-sqlite3';
+import { GUEST } from './utils/guest';
 
 /** The one thing we need from Postgres. `neon()` over HTTPS in production, PGlite in tests. */
 export type Query = (text: string, params: unknown[]) => Promise<any[]>;
@@ -96,6 +97,8 @@ export interface DurableStats { restored: number; flushes: number; rowsSent: num
 export class Durable {
   private keys = new Map<string, string[]>();
   private specs = new Map<string, TableSpec>();
+  /** Per table, an SQL condition that is true for rows that are not about a guest. */
+  private lasting = new Map<string, (row: string) => string>();
   private loaded = new Map<string, Promise<void>>();
   /** Runs after a successful flush: another database can send its own while Neon is awake anyway. */
   afterFlush: (() => void) | null = null;
@@ -127,6 +130,9 @@ export class Durable {
       const pk = cols.filter((c) => c.pk > 0).sort((a, b) => a.pk - b.pk).map((c) => ident(c.name));
       if (pk.length === 0) throw new Error(`${spec.name} has no primary key`);
       this.keys.set(spec.name, pk);
+      const whose = cols.map((c) => c.name).filter((c) => c === 'account_id' || c === 'friend_id' || (spec.name === 'accounts' && c === 'id'));
+      // IS NOT, because a row without an account is about nobody in particular and does belong in the copy.
+      this.lasting.set(spec.name, (row) => whose.map((c) => `substr(${row}.${c}, 1, ${GUEST.length}) IS NOT '${GUEST}'`).join(' AND ') || '1');
       this.specs.set(spec.name, spec);
     }
     this.restoredAt = String((await this.pg('SELECT now()::text AS t', []))[0].t);
@@ -135,7 +141,7 @@ export class Durable {
     // is just the built-in default account.
     const had = new Map<string, Set<string>>();
     for (const [name, pk] of this.keys) {
-      const keys = this.db.prepare(`SELECT json_array(${pk.join(', ')}) AS k FROM ${name}`).pluck().all() as string[];
+      const keys = this.db.prepare(`SELECT json_array(${pk.join(', ')}) AS k FROM ${name} WHERE ${this.lasting.get(name)!(name)}`).pluck().all() as string[];
       if (keys.length) had.set(name, new Set(keys));
     }
     await this.restore([...this.specs.values()].filter((s) => !s.onDemand).map((s) => s.name), had);
@@ -237,11 +243,12 @@ export class Durable {
       CREATE INDEX IF NOT EXISTS _durable_dirty_key ON _durable_dirty (tbl, pk);`);
     for (const [name, pk] of this.keys) {
       const key = (row: 'NEW' | 'OLD') => `json_array(${pk.map((c) => `${row}.${c}`).join(', ')})`;
+      const lasts = this.lasting.get(name)!;
       const note = (row: 'NEW' | 'OLD') => `INSERT INTO _durable_dirty (tbl, pk) VALUES ('${name}', ${key(row)});`;
       this.db.exec(`
-        DROP TRIGGER IF EXISTS _durable_${name}_i; CREATE TRIGGER _durable_${name}_i AFTER INSERT ON ${name} BEGIN ${note('NEW')} END;
-        DROP TRIGGER IF EXISTS _durable_${name}_u; CREATE TRIGGER _durable_${name}_u AFTER UPDATE ON ${name} BEGIN ${note('OLD')} ${note('NEW')} END;
-        DROP TRIGGER IF EXISTS _durable_${name}_d; CREATE TRIGGER _durable_${name}_d AFTER DELETE ON ${name} BEGIN ${note('OLD')} END;`);
+        DROP TRIGGER IF EXISTS _durable_${name}_i; CREATE TRIGGER _durable_${name}_i AFTER INSERT ON ${name} WHEN ${lasts('NEW')} BEGIN ${note('NEW')} END;
+        DROP TRIGGER IF EXISTS _durable_${name}_u; CREATE TRIGGER _durable_${name}_u AFTER UPDATE ON ${name} WHEN ${lasts('NEW')} BEGIN ${note('OLD')} ${note('NEW')} END;
+        DROP TRIGGER IF EXISTS _durable_${name}_d; CREATE TRIGGER _durable_${name}_d AFTER DELETE ON ${name} WHEN ${lasts('OLD')} BEGIN ${note('OLD')} END;`);
     }
   }
 

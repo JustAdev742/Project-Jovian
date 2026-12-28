@@ -13,7 +13,7 @@ import { between, direct } from './between.mjs';
 const here = path.dirname(fileURLToPath(import.meta.url)), fonts = path.join(here, '../Launcher/node_modules/@fontsource-variable'), args = process.argv.slice(2).filter((a) => a !== '--direct'), alone = process.argv.includes('--direct'), port = Number(args[0] ?? 3572), folder = args[1], nova = args[2] ?? 'https://project-nova-4doh.onrender.com';
 const PROXY = port + 1, CHAT = port + 2, pages = [`http://127.0.0.1:${port}`, `http://localhost:${port}`]; // the proxy's own doors, beside the ones a launcher may be using
 const FILES = {
-  '/page/': 'page/index.html', '/page/worker.mjs': 'page/worker.mjs', '/page/ring.mjs': 'page/ring.mjs', '/page/folder.mjs': 'page/folder.mjs', '/programs/hills.exe': 'bench/out/hills.exe',
+  '/page/': 'page/index.html', '/page/worker.mjs': 'page/worker.mjs', '/page/ring.mjs': 'page/ring.mjs', '/page/folder.mjs': 'page/folder.mjs', '/page/keeper.mjs': 'page/keeper.mjs', '/page/unpack.mjs': 'page/unpack.mjs', '/programs/hills.exe': 'bench/out/hills.exe',
   '/programs/lanterns.exe': 'bench/out/lanterns.exe', '/programs/lanterns-windows.txt': 'bench/out/lanterns-windows.txt', '/test/graphics.mjs': 'test/graphics.mjs',
   ...Object.fromEntries(fs.readdirSync(here).filter((f) => f.endsWith('.mjs') && f !== 'serve.mjs').map((f) => ['/' + f, f])),
   '/fonts/archivo.woff2': path.join(fonts, 'archivo/files/archivo-latin-wdth-normal.woff2'), '/fonts/plex.woff2': path.join(fonts, 'ibm-plex-sans/files/ibm-plex-sans-latin-wght-normal.woff2'),
@@ -32,18 +32,19 @@ if (folder) list(folder);
 
 const home = new URL(nova), pass = (q) => (home.protocol === 'https:' ? https : http).request({ protocol: home.protocol, hostname: home.hostname, port: home.port, path: q.url, method: q.method, headers: { ...q.headers, host: home.host } });
 const answer = (r, status, what) => r.writeHead(status, { ...HEAD, 'content-type': 'application/json' }).end(JSON.stringify(what));
-// Signing in, with the same account as in the launcher. The password goes on to Nova's server and is not kept or written down.
-function signIn(q, r) {
+// Signing in, or asking for a guest. A password goes on to Nova's server and is not kept or written down.
+const WHO = { '/sign-in': '/nova/api/launcher/login', '/guest': '/nova/api/play/guest' };
+function signIn(q, r, to) {
   if (!pages.includes(q.headers.origin)) { r.writeHead(403).end('Not here'); return; }
   let body = ''; q.setEncoding('utf8'); q.on('data', (d) => { body += d; if (body.length > 4096) q.destroy(); });
-  q.on('end', () => fetch(`http://127.0.0.1:${PROXY}/nova/api/launcher/login`, { method: 'POST', headers: { 'content-type': 'application/json' }, body }).then(async (a) => answer(r, a.status, await a.json())).catch(() => answer(r, 502, { ok: false, message: '' })));
+  q.on('end', () => fetch(`http://127.0.0.1:${PROXY}${to}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body }).then(async (a) => answer(r, a.status, await a.json())).catch(() => answer(r, 502, { ok: false, message: '' })));
 }
 
 const server = http.createServer((q, r) => {
   if (![`127.0.0.1:${port}`, `localhost:${port}`].includes(q.headers.host)) { r.writeHead(403).end('Not here'); return; } // another site's name that points at this PC
   const at = q.url.split('?')[0]; // the game also asks for "//", which is no address to new URL()
   if (at === '/') { r.writeHead(302, { location: '/page/' }).end(); return; }
-  if (folder && at === '/sign-in' && q.method === 'POST') { signIn(q, r); return; }
+  if (folder && Object.hasOwn(WHO, at) && q.method === 'POST') { signIn(q, r, WHO[at]); return; }
   if (at === '/game/') { game.clear(); if (folder) list(folder); /* the launcher may have changed some since */ r.writeHead(200, { ...HEAD, 'content-type': 'application/json' }).end(JSON.stringify({ nova: !!folder, direct: alone, files: [...game].map(([url, { size }]) => ({ url, size })) })); return; }
   if (folder && pages.includes(q.headers.origin ?? pages[0]) && (at === '/nova/api/doctor/ingest' || (alone && !Object.hasOwn(FILES, at) && !at.startsWith('/game/')))) { // the tab's reports, and with --direct everything the game asks
     q.pipe(pass(q).on('response', (a) => { r.writeHead(a.statusCode, a.headers); a.pipe(r); }).on('error', () => (r.headersSent ? r.destroy() : answer(r, 502, {})))); return;

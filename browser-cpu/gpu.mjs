@@ -15,17 +15,17 @@ const digest = (s) => { let a = 0xdeadbeef, b = 0x41c6ce57; for (let k = 0; k < 
 const WIDE = 16384; // from this size on, only the used part of a changing buffer is sent
 
 export class Card {
-  static async open(canvas, { log = () => {}, shown = () => {} } = {}) {
+  static async open(canvas, { log = () => {}, shown = () => {}, lost = null } = {}) { // lost(why): the card is gone, and every picture with it
     const adapter = await navigator.gpu?.requestAdapter({ powerPreference: 'high-performance' }); if (!adapter) throw new Error('This browser has no WebGPU, which 3D graphics need');
     const limits = {}; for (const k of ['maxTextureDimension2D', 'maxTextureArrayLayers', 'maxBufferSize', 'maxStorageBufferBindingSize', 'maxUniformBufferBindingSize', 'maxSampledTexturesPerShaderStage', 'maxSamplersPerShaderStage', 'maxStorageBuffersPerShaderStage', 'maxStorageTexturesPerShaderStage', 'maxUniformBuffersPerShaderStage', 'maxInterStageShaderVariables', 'maxVertexBuffers', 'maxVertexAttributes', 'maxColorAttachments', 'maxColorAttachmentBytesPerSample', 'maxComputeInvocationsPerWorkgroup', 'maxComputeWorkgroupSizeX', 'maxComputeWorkgroupSizeY', 'maxComputeWorkgroupSizeZ', 'maxComputeWorkgroupStorageSize', 'maxBindingsPerBindGroup', 'maxDynamicUniformBuffersPerPipelineLayout']) if (adapter.limits[k] !== undefined) limits[k] = adapter.limits[k];
-    return new Card(await adapter.requestDevice({ requiredFeatures: WANTED.filter((f) => adapter.features.has(f)), requiredLimits: limits }), canvas, log, shown);
+    return new Card(await adapter.requestDevice({ requiredFeatures: WANTED.filter((f) => adapter.features.has(f)), requiredLimits: limits }), canvas, log, shown, lost);
   }
-  constructor(device, canvas, log, shown) {
+  constructor(device, canvas, log, shown, lost) {
     Object.assign(this, { device, canvas, log, shown, q: device.queue, epoch: 1, chunks: [], chunk: null, encoder: null, pass: null, compute_: null, at: null, clears: new Map(), layouts: new Map(), pipes: new Map(), modules: new Map(), samplers: new Map(), said: new Map(), late: new Set(), wideFrom: WIDE, programs: new Map(), compiling: 0, todo: [], texts: new Map(), made: new Map(), noted: new Set(), box: null, end_: 0, most: Math.max(2, (navigator.hardwareConcurrency ?? 4) >> 1), wides: new Set(), pools: new Map(), left: [], reached: null, asked: [], weight: { pictures: 0, buffers: 0, count: 0 }, stats: { draws: 0, passes: 0, pipelines: 0, frames: 0, ms: 0, sets: 0, fresh: 0, sent: 0 }, aimed: 1, sets: [], afters: [], heaps: [], places: new Map(), gone: [], books: [16, LINE].map((line) => ({ line, page: null, free: new Map() })), returned: [], plans: [], last_: { ids: [], pipe: null } });
     const most = Math.min(10, device.limits.maxDynamicUniformBuffersPerPipelineLayout ?? 8); this.moving = { vs: most >> 1, ps: most - (most >> 1), cs: most };
     this.USES = GPUBufferUsage.VERTEX | GPUBufferUsage.INDEX | GPUBufferUsage.UNIFORM | GPUBufferUsage.STORAGE | GPUBufferUsage.INDIRECT | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST;
     this.nothing = this.room(65536); this.empties = new Map(); this.last = Promise.resolve();
-    device.onuncapturederror = (e) => this.say(e.error.message.split('\n')[0].slice(0, 400), e.error.message); device.lost.then((i) => this.say('the graphics card was lost: ' + i.message));
+    device.onuncapturederror = (e) => this.say(e.error.message.split('\n')[0].slice(0, 400), e.error.message); device.lost.then((i) => { const why = `the graphics card was lost: ${i.message || i.reason || 'no reason given'}`; this.say(why); if (i.reason !== 'destroyed') lost?.(why); });
   }
   room(size, usage = this.USES) { const b = this.device.createBuffer({ size, usage }); b.n = this.numbers = (this.numbers ?? 0) + 1; return b; } // a buffer on the card, with a number to know it by
   say(what, more = what) { const n = (this.said.get(what) ?? 0) + 1; this.said.set(what, n); if (n === 1) this.log(more); } // each complaint once

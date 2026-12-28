@@ -1,18 +1,19 @@
 // A 64-bit Windows program's memory and processor, inside a WebAssembly memory. Functions are translated the first
 // time they are called, together with the functions they call, and then stay translated.
+import { BASE, CELL, COUNT, MANY, STACK, now, Stop } from './core.mjs';
 import { Body, F64, I32, I64, module, move, packed } from './wasm.mjs';
 import { decode } from './decode.mjs';
 import { analyse, frame, UNKNOWN } from './flow.mjs';
+import { Rare } from './rare.mjs';
 import { plan, translate, helpers, CACHE, FIRST, ODD, REGS, SPARE, XMMS, TYPES, FAULT, RAISE } from './translate.mjs';
 
 const RAX = 0, RCX = 1, RDX = 2, RSP = 4, GIVEN = [RCX, RDX, 8, 9];
 const HOST = RAISE; // addresses from here up stand for functions of the host. Their low half is never 0: that means an empty place in the cache
-const CELLS = 0x3000, LOW = 0x10000; // table slots of functions that do not start at a 16th byte
+const CELLS = BASE + 0x3000, LOW = BASE + 0x10000; // table slots of functions that do not start at a 16th byte
 const GB4 = 4294967296, MERGE = 256, LARGE = 32; // how many functions from small modules make one large module, and when a module is large enough by itself
-const NOW = performance.now.bind(performance);
-const STEP = 1024; // memory grows by at least this many pieces of 64 KB: one step takes the browser 2 to 50 milliseconds, however small it is
+const PAGE = 65536, STEP = 1024; // memory grows by at least this many pieces of 64 KB: one step takes the browser 2 to 50 milliseconds, however small it is
 export const PAUSES = typeof WebAssembly.Suspending === 'function'; // can a running program be paused? Threads need it
-const MEMORY = { module: 'nova', name: 'memory', memory: { min: 1, max: 65536 } }, TABLE = { module: 'nova', name: 'table', table: { min: 1 } };
+const MEMORY = { module: 'nova', name: 'memory', memory: { min: 1, max: 65536, shared: MANY } }, TABLE = { module: 'nova', name: 'table', table: { min: 1 } };
 
 // pcmpistri and pcmpestri: where in the second text something of the first is found. Gives ecx, then a number with the
 // sign flag, zero, carry and overflow.
@@ -69,49 +70,63 @@ function called(code, names) {
 export class Machine {
   // megabytes: how much memory to begin with. Never more than 4 GB: an address is its low 32 bits.
   // together: how many functions to translate at once. More makes more calls direct, and the first call slower.
-  constructor({ megabytes = 64, together = 64 } = {}) {
-    this.memory = new WebAssembly.Memory({ initial: megabytes * 16, maximum: 65536 });
+  // memory: what the first of several cores made, for the others.
+  constructor({ megabytes = 64, together = 64, memory } = {}) {
+    this.memory = memory ?? new WebAssembly.Memory({ initial: megabytes * 16, maximum: 65536, shared: MANY });
     this.table = new WebAssembly.Table({ initial: 1024, element: 'anyfunc' });
     this.used = 1; this.together = together; // slot 0 stays empty: it means "not translated yet"
     this.slots = new Map(); // address -> table slot
     this.facts = new Map(); // address -> what a caller must know about that function
     this.known = new Map(); // address -> how many instructions, for functions small enough to put inside their callers
-    this.called = new Set(); this.cells = new Map(); this.hosts = []; this.waits = new Set(); this.leaps = new Set(); this.quick = new Map();
+    this.called = new Set(); this.places = new Map(); this.hosts = []; this.waits = new Set(); this.leaps = new Set(); this.quick = new Map();
     this.loose = []; this.many = 0; this.spans = new Map(); this.wary = []; this.images = []; // address -> [first, last] byte of its code; places whose code changes while the program runs
-    this.image = this.map = null; this.top = 0x100000; // the first megabyte: the layer's own things, then a stack
-    this.stack = 0x0f0000;
+    this.image = this.map = null; this.stack = STACK;
     this.stats = { modules: 0, functions: 0, bytes: 0, instructions: 0, ms: 0 };
-    this.refresh();
+    this.refresh(); if (!memory) { this.cells[CELL.TOP] = 16; this.cells[CELL.SIZE] = this.bytes.length / PAGE; this.cells[CELL.HOSTS] = 3; } // the first megabyte is the layer's own
     this.nova = {
       memory: this.memory, table: this.table,
       resolve: (address) => this.resolve(BigInt.asUintN(64, address)),
       stop: (pc, why) => {
         const at = '0x' + BigInt.asUintN(64, pc).toString(16);
-        if (why === 1 && this.changed(Number(BigInt.asUintN(64, pc)))) return; // it can be read by now: go on there
-        throw new Error(why === 1 ? `an instruction this layer does not know yet, at ${at}: ${this.why(pc)}` : why === 2 ? `a switch went outside its table at ${at}` : `the program stopped itself at ${at}`);
+        if (why === 1) { // where to go on: there, if it can be read by now. Otherwise the program is told what a real processor would tell it, and may have an answer to that
+          if (this.changed(Number(BigInt.asUintN(64, pc)))) { this.view.setBigInt64(SPARE, pc, true); return; }
+          const what = `an instruction this layer does not know yet, at ${at}: ${this.why(pc)}`; if (!this.missed) throw new Stop(what);
+          this.missed('instruction', what);
+          this.view.setBigInt64(FAULT, pc, true); this.view.setBigInt64(FAULT + 8, pc, true); this.view.setBigInt64(FAULT + 16, 0xc000001dn, true); this.view.setBigInt64(SPARE, BigInt(RAISE), true); return;
+        }
+        throw new Stop(why === 2 ? `a switch went outside its table at ${at}` : `the program stopped itself at ${at}`);
       },
       divide: (by, signed) => this.divide(by, signed),
       ask: (given, what) => this.ask(given, what),
       spin: PAUSES ? new WebAssembly.Suspending(() => this.spin?.()) : () => {},
     };
-    this.host(() => { if (!this.raise) throw new Error('the program stopped itself at 0x' + this.view.getBigUint64(FAULT, true).toString(16)); return this.raise(); }, true, true); // is at RAISE
+    this.host(() => { if (!this.raise) throw new Error('the program stopped itself at 0x' + this.view.getBigUint64(FAULT, true).toString(16)); return this.raise(); }, true, true, null, 0); // is at RAISE
+    this.exit = this.host(() => {}, false, false, null, 1); // where a call from outside comes back to
     { const s = this.slot(), code = module({ types: TYPES, imports: [{ module: 'nova', name: 'ask', func: 2 }, MEMORY, TABLE], functions: [{ type: 2, body: seek() }], elements: [[s, 1]] }); new WebAssembly.Instance(new WebAssembly.Module(code), { nova: this.nova }); this.nova.ask = this.table.get(s); }
     this.pausable = new Map(); // table slot -> the same function, called in a way that lets it be paused
   }
-  refresh() { this.view = new DataView(this.memory.buffer); this.bytes = new Uint8Array(this.memory.buffer); this.regs = new BigInt64Array(this.memory.buffer, REGS, 16); this.words = new Uint32Array(this.memory.buffer); }
+  refresh() { const b = this.memory.buffer; this.view = new DataView(b); this.bytes = new Uint8Array(b); this.regs = new BigInt64Array(b, REGS, 16); this.words = new Uint32Array(b); this.cells = new Int32Array(b); }
+  look() { if (this.bytes.length < this.cells[CELL.SIZE] * PAGE) this.refresh(); } // has another core made the memory larger?
+  get top() { return this.cells[CELL.TOP] * PAGE; }
   room(end) { // makes sure the memory reaches to `end`
-    const missing = end - this.memory.buffer.byteLength;
-    if (missing <= 0) return; const need = Math.ceil(missing / 65536), left = 65536 - this.memory.buffer.byteLength / 65536;
-    try { this.memory.grow(Math.min(left, Math.max(need, STEP))); } catch { this.memory.grow(need); }
-    this.refresh();
+    this.look(); if (end <= this.bytes.length) return;
+    const need = Math.ceil((end - this.bytes.length) / PAGE), left = 65536 - this.bytes.length / PAGE; let was;
+    const grow = (n) => { try { was = this.memory.grow(n); return true; } catch { return false; } };
+    // A device that is short of memory gives a little where it refuses a lot, and more once we let go of what can be made again.
+    if (!grow(Math.min(left, Math.max(need, STEP))) && !grow(need)) { this.short?.(); if (!grow(need)) throw new Stop(`this device has no memory left for the program (it uses ${Math.round(this.bytes.length / 2 ** 20)} MB)`); }
+    this.refresh(); const size = this.bytes.length / PAGE; for (let n; (n = Atomics.load(this.cells, CELL.SIZE)) < size;) Atomics.compareExchange(this.cells, CELL.SIZE, n, size);
+    if (end > this.bytes.length && was !== undefined) this.room(end);
   }
   apart(size) { this.dlls = { at: this.reserve(size), end: this.top }; }
   place(size) { const d = this.dlls, n = Math.ceil(size / 65536) * 65536; if (!d || d.at + n > d.end) return this.reserve(size); d.at += n; return d.at - n; }
   reserve(size) { // new memory, all zero. Goes around the one page that Windows keeps at a fixed place (see page() in windows.mjs)
-    const n = Math.ceil(size / 65536) * 65536, f = this.fixed; let at = this.top;
-    if (f && at < f.to && at + n > f.from) { if (f.from > at) this.left?.(at, f.from - at); at = f.to; }
-    if (at + n > GB4) throw new RangeError('the program needs more than the 4 GB it can have in a tab');
-    this.room(at + n); this.top = at + n; return at;
+    const n = Math.ceil(size / PAGE) * PAGE, f = this.fixed;
+    for (;;) {
+      const top = this.top, over = f && top < f.to && top + n > f.from, at = over ? f.to : top;
+      if (at + n > GB4) throw new Stop('the program needs more than the 4 GB it can have in a tab');
+      if (Atomics.compareExchange(this.cells, CELL.TOP, top / PAGE, (at + n) / PAGE) !== top / PAGE) continue; // another core was first
+      this.room(at + n); if (over && f.from > top) this.left?.(top, f.from - top); return at;
+    }
   }
   why(pc) { try { return plan(this.view, Number(pc), this.link(new Map(), new Map())).first.list[0].why ?? 'no translation'; } catch (e) { return e.message; } }
 
@@ -127,6 +142,7 @@ export class Machine {
       if (this.view.getUint32(at, true) === a % GB4) this.view.setUint32(at, 0, true);
     }
     for (const a of this.known.keys()) if (a >= from - 1024 && a < to) this.known.delete(a);
+    this.rare?.forget();
   }
   changed(pc) {
     try { decode(this.view, pc); } catch { return false; }
@@ -149,8 +165,8 @@ export class Machine {
   cell(a) { // where in memory the table slot of the function at `a` is kept, or 0
     const m = this.map, off = m ? a - m.start : -1;
     if (off >= 0 && off < m.count * 16 && off % 16 === 0) return m.at + off / 4;
-    let at = this.cells.get(a);
-    if (at === undefined) { at = CELLS + this.cells.size * 4; if (at >= LOW) return 0; this.cells.set(a, at); this.view.setUint32(at, this.slots.get(a) ?? 0, true); }
+    let at = this.places.get(a);
+    if (at === undefined) { at = CELLS + this.places.size * 4; if (at >= LOW) return 0; this.places.set(a, at); this.view.setUint32(at, this.slots.get(a) ?? 0, true); }
     return at;
   }
   slot() { if (this.used === this.table.length) this.table.grow(this.table.length); return this.used++; }
@@ -158,17 +174,33 @@ export class Machine {
   // The table slot of the function at `address`, translated now if nobody has called it before.
   resolve(address) {
     const a = Number(address);
-    if (a < 65536) throw new Error('the program called a function that is not there (an empty address)');
-    if (!this.slots.has(a)) { if (a >= HOST) this.wrap(a); else if (!this.saved?.find(a)) this.compile(a); }
+    if (a < 65536) { // a function that is not there: a real processor says so, and the program may have an answer
+      if (!this.raise) throw new Stop('the program called a function that is not there (an empty address)');
+      this.view.setBigInt64(FAULT, BigInt(a), true); this.view.setBigInt64(FAULT + 8, BigInt(a), true); this.view.setBigInt64(FAULT + 16, 0xc0000005n, true); return this.resolve(BigInt(RAISE));
+    }
+    if (!this.slots.has(a)) { if (a >= HOST) this.wrap(a); else if (!this.saved?.find(a)) { this.compile(a); if (this.lostAt === a) { this.lostAt = 0; return this.resolve(BigInt(RAISE)); } } }
     const s = this.slots.get(a), at = CACHE + (((a % GB4) >>> 4) & 1023) * 8;
     this.view.setUint32(at, a % GB4, true); this.view.setUint32(at + 4, s, true);
-    const cell = this.cells.get(a);
+    const cell = this.places.get(a);
     if (cell) this.view.setUint32(cell, s, true);
     return s;
   }
 
+  // Translates the function at `entry`. Should that fail, or the browser refuse the result, it is tried by itself, with what
+  // memory can be found, and if that fails as well only this one function is lost: whoever calls it gets the error of an
+  // instruction that does not exist, which programs have an answer to, and the rest goes on.
   compile(entry) {
-    const wary = this.isWary(entry); // then one function at a time, and nothing taken for granted about the others
+    if (!this.missed) { this.build(entry, this.isWary(entry)); return; }
+    try { this.build(entry, this.isWary(entry)); } catch (first) {
+      if (first instanceof Stop) throw first;
+      this.short?.(); try { this.build(entry, true); return; } catch (e) {
+        if (e instanceof Stop) throw e;
+        this.missed('instruction', `a function that could not be translated, at ${entry.toString(16)}: ${e.message}`);
+        this.view.setBigInt64(FAULT, BigInt(entry), true); this.view.setBigInt64(FAULT + 8, BigInt(entry), true); this.view.setBigInt64(FAULT + 16, 0xc000001dn, true); this.lostAt = entry;
+      }
+    }
+  }
+  build(entry, wary) { // wary: one function at a time, and nothing taken for granted about the others
     const t = performance.now(), index = new Map(), facts = new Map(), plans = [], todo = [entry], link = this.link(index, facts, wary, entry);
     this.called.add(entry);
     while (todo.length && plans.length < this.together) {
@@ -221,7 +253,7 @@ export class Machine {
     const list = groups.flatMap((g, n) => { if (this.saved) for (const f of g) f.kept.group = n; return g; }); let at = 0;
     for (const g of groups) { for (const f of g) move(f, at); at += g.length; }
     const code = pack(list), first = this.slot(); for (let k = 1; k < list.length; k++) this.slot();
-    this.instantiate(code, first, list);
+    try { this.instantiate(code, first, list); } catch (e) { if (!this.missed) throw e; this.short?.(); return; } // no room for a large one now: the small ones do the same
     list.forEach((f, k) => {
       const old = this.slots.get(f.address); if (old === undefined || old !== f.slot) return; // changed meanwhile: what is there now stays
       this.slots.set(f.address, first + k); this.table.set(old, null); this.pausable.delete(old);
@@ -234,17 +266,19 @@ export class Machine {
 
   divide(by, signed) { // 128 bits by 64, for the rare case where rdx is more than a sign
     const v = this.view, d = signed ? by : BigInt.asUintN(64, by), low = v.getBigUint64(SPARE, true);
-    if (d === 0n) throw new Error('division by zero');
+    if (d === 0n) throw new Stop('division by zero');
     const n = ((signed ? v.getBigInt64(SPARE + 8, true) : v.getBigUint64(SPARE + 8, true)) << 64n) | low, q = n / d;
-    if (q !== (signed ? BigInt.asIntN(64, q) : BigInt.asUintN(64, q))) throw new Error('division result too large');
+    if (q !== (signed ? BigInt.asIntN(64, q) : BigInt.asUintN(64, q))) throw new Stop('division result too large');
     v.setBigInt64(SPARE, BigInt.asIntN(64, q), true); v.setBigInt64(SPARE + 8, BigInt.asIntN(64, n % d), true);
   }
 
   // cpuid, rdtsc and xgetbv. It describes a plain processor: a program that has a faster way for a newer one picks the plain way.
   ask(given, what) {
     const v = this.view, put = (...n) => n.forEach((x, k) => v.setUint32(SPARE + k * 4, x, true));
-    if (what === 1) { const t = BigInt(Math.round(performance.now() * 1e6)) * 3n; put(Number(t & 0xffffffffn), 0, 0, Number((t >> 32n) & 0xffffffffn)); return; } // as if 3 GHz
+    if (what === 1) { const t = BigInt(Math.round(now() * 1e6)) * 3n; put(Number(t & 0xffffffffn), 0, 0, Number((t >> 32n) & 0xffffffffn)); return; } // as if 3 GHz
     if (what === 2) { put(3, 0, 0, 0); return; }
+    if (what === 5) { const t = BigInt(Math.round(now() * 1e6)) * 3n; put(Number(t & 0xffffffffn), 0, 0, Number((t >> 32n) & 0xffffffffn)); return; } // rdtscp: the same with the number of the core
+    if (what === 6 || what === 7) { (this.rare ??= new Rare(this)).run(Number(BigInt.asUintN(64, given)), what === 7); return; }
     if (what === 3) { put(...search(v, Number(given & 0xffn), !!(given & 256n))); return; }
     if (what === 4) { let crc = Number(given & 0xffffffffn); for (let k = 0; k < Number(given >> 32n); k++) { crc ^= v.getUint8(SPARE + k); for (let j = 0; j < 8; j++) crc = (crc >>> 1) ^ (crc & 1 ? 0x82f63b78 : 0); } put(crc >>> 0); return; }
     const word = (s) => [...s].reduce((n, c, k) => n | (c.charCodeAt(0) << (k * 8)), 0), leaf = Number(given & 0xffffffffn);
@@ -262,10 +296,11 @@ export class Machine {
   // may return a promise of it: the program is paused until then.
   // One that `leaps` does not return but says in memory, registers and all, where the program goes on.
   // quick(body): writes the usual case as WebAssembly, which returns; what it lets through goes to `call`.
-  host(call, waits = false, leaps = false, quick = null) { this.hosts.push(call); if (waits) this.waits.add(call); if (leaps) this.leaps.add(call); if (quick) this.quick.set(call, quick); return HOST + (this.hosts.length - 1) * 16; }
+  // index: its number, when it already has one: the same function has the same one on every core.
+  host(call, waits = false, leaps = false, quick = null, index = Atomics.add(this.cells, CELL.HOSTS, 1)) { this.hosts[index] = call; if (waits) this.waits.add(call); if (leaps) this.leaps.add(call); if (quick) this.quick.set(call, quick); return HOST + index * 16; }
   wrap(a) {
-    const call = this.hosts[(a - HOST) / 16];
-    if (!call) throw new Error('call to unknown address 0x' + a.toString(16));
+    const index = (a - HOST) / 16; if (!this.hosts[index]) this.lacks?.(index); const call = this.hosts[index]; // made on another core?
+    if (!call) throw new Stop('call to unknown address 0x' + a.toString(16));
     const leaps = this.leaps.has(call);
     // Nearly every answer is a small whole number, which goes back as it is. NaN says: the answer is in `regs`.
     const give = (value) => { if (typeof value === 'number' && value > -9e15 && value < 9e15) return value; if (value !== undefined && !leaps) this.regs[RAX] = BigInt.asIntN(64, BigInt(value)); return NaN; };
@@ -275,7 +310,7 @@ export class Machine {
     const answer = c.local(F64); GIVEN.forEach((r, k) => c.get(k + 1).op('f64.convert_i64_s')); c.call(0).set(answer);
     if (leaps) c.i64(-1).i64(0); else c.get(0).op('i32.wrap_i64').mem('i64.load').get(answer).get(answer).op('f64.eq').if(I64).get(answer).op('i64.trunc_sat_f64_s').op('else').i32(0).mem('i64.load', REGS + RAX * 8).end();
     const code = module({ types: [...TYPES, [[F64, F64, F64, F64], [F64]], [[], [F64]]], imports: [{ module: 'nova', name: 'run', func: TYPES.length }, ...(quick ? [{ module: 'nova', name: 'now', func: TYPES.length + 1 }] : []), MEMORY, TABLE], functions: [{ type: 0, body: c }], elements: [[s, quick ? 2 : 1]] });
-    new WebAssembly.Instance(new WebAssembly.Module(code), { nova: { ...this.nova, run, now: NOW } });
+    new WebAssembly.Instance(new WebAssembly.Module(code), { nova: { ...this.nova, run, now } });
     this.slots.set(a, s);
   }
 
@@ -305,7 +340,7 @@ export class Machine {
     if (!this.image && high > low) {
       const count = Math.ceil((high - low) / 16);
       this.image = { base, low: base + low, high: base + high };
-      this.map = { start: base + low, low: (at + low) | 0, count, at: this.reserve(count * 4) };
+      this.map = { start: base + low, low: (at + low) | 0, count, at: this.reserve(count * 4 * COUNT) }; // one for each core
     }
     const names = {}, table = v.getUint32(head + 112, true); let m = this.view;
     const text = (p) => { let s = ''; for (let c; (c = this.bytes[p++]);) s += String.fromCharCode(c); return s; };
@@ -341,7 +376,6 @@ export class Machine {
 
   // Calls a function of the program the way Windows does. Whole numbers only; more than four go on the stack.
   call(address, ...values) {
-    this.exit ??= this.host(() => {});
     // The stack grows down inside the first megabyte. A host function that calls back into the program goes on below it.
     const outer = this.running, kept = outer ? this.bytes.slice(REGS, XMMS + 256) : null;
     let sp = (outer ? Number(this.regs[RSP]) : this.stack) - 32 - Math.max(0, values.length - 4) * 8; sp -= sp % 16;
@@ -362,7 +396,6 @@ export class Machine {
   // The same for a program with threads: the call may be paused inside, so what it returns is a promise. `stack` is where
   // a new thread's stack begins; without it the call goes on below whatever the running thread is doing.
   async go(address, stack, ...values) {
-    this.exit ??= this.host(() => {});
     const kept = stack ? null : this.bytes.slice(REGS, XMMS + 256);
     let sp = (stack ?? Number(this.regs[RSP])) - 32 - Math.max(0, values.length - 4) * 8; sp -= sp % 16;
     values.forEach((x, n) => { const w = BigInt.asIntN(64, BigInt(x)); if (n < 4) this.regs[GIVEN[n]] = w; else this.view.setBigInt64(sp + n * 8, w, true); });

@@ -1,13 +1,16 @@
-// Threads. They take turns on one core: a thread runs until it has to wait, then the next one that can go on does. The
-// browser keeps the paused ones, in the middle of whatever they were calling ("JavaScript Promise Integration").
+// Threads. Those of one core take turns: a thread runs until it has to wait, then the next one that can go on does. The
+// browser keeps the paused ones, in the middle of whatever they were calling ("JavaScript Promise Integration"). A thread
+// stays on the core it began on.
 //
-// Only one thread runs at any moment, so nothing in the layer needs a lock of its own. What a thread has to itself, its
+// Only one thread of a core runs at any moment, so what a core has to itself needs no lock. What a thread has to itself, its
 // registers and the block that gs points at, lies at a fixed place in memory and is exchanged when the turn passes on.
+import { BASE, now as time } from './core.mjs';
 import { THREAD, OWN, OWNS } from './decode.mjs';
+import { FPU, FPU_SIZE } from './rare.mjs';
 import { REGS, XMMS } from './translate.mjs';
 
-export const BEGAN = 0x3c0; // when the running thread got its turn, in milliseconds: for functions in WebAssembly that look at the clock
-const SAVED = [[REGS, XMMS + 256 - REGS], [THREAD, 0x100], [OWN, OWNS * 8]]; // [where, how many bytes]
+export const BEGAN = BASE + 0x3c0; // when the running thread got its turn, in milliseconds: for functions in WebAssembly that look at the clock
+const SAVED = [[REGS, XMMS + 256 - REGS], [THREAD, 0x100], [OWN, OWNS * 8], [FPU, FPU_SIZE]]; // [where, how many bytes]
 const AIR = 2; // milliseconds after which the browser gets a moment, when it has something to finish for a thread
 export const TURN = 8; // milliseconds after which a thread that only looks at the clock or spins must let others go first
 
@@ -19,24 +22,26 @@ export class Threads {
   // away(milliseconds): the same as a promise, for when the browser itself has something to finish. breathe(): lets it do so.
   constructor(machine, { idle, due = () => Infinity, away = (ms) => new Promise((r) => { setTimeout(r, ms); }), breathe = () => new Promise((r) => { setTimeout(r); }) }) {
     this.m = machine; this.idle = idle; this.due = due; this.away = away; this.breathe = breathe; this.out = 0; this.aired = 0; this.heard = null; this.waited = new Map(); // waited: milliseconds, by reason, that threads waited for the browser
+    this.quiet = null; this.busy = () => {}; // with other cores: says that this one is about to sleep, and that it no longer does
     this.guest = () => false; // whether the browser does something beside the program that needs it to breathe
     this.all = []; this.now = null; this.last = -1; this.began = 0; this.turns = 0; this.idled = 0; // idled: milliseconds in which no thread could go on
   }
 
   // A new thread. body() -> promise of the number it ends with; it is called on the thread itself.
-  add(id, body, held = 0) {
+  add(id, body, held = () => 0) {
     const t = { id, body, held, code: 259, over: false, resume: null, ready: null, until: Infinity, value: undefined, saved: SAVED.map(([, n]) => new Uint8Array(n)), why: '' };
     this.all.push(t); return t;
   }
 
-  // Runs all threads until the first one has ended, and returns what it ended with.
-  async run() {
+  // Runs all threads until the first one has ended, and returns what it ended with. A core that only helps goes on for ever.
+  async run(helps = false) {
     const first = this.all[0];
-    while (!first.over) {
+    while (helps || !first.over) {
       if ((this.out || this.guest()) && performance.now() - this.aired > AIR) { await this.breathe(); this.aired = performance.now(); }
-      const t = this.pick();
-      if (!t) { await this.rest(); continue; }
-      this.enter(t); this.turn?.(); this.began = performance.now(); this.m.view.setFloat64(BEGAN, this.began, true); this.turns++;
+      this.serve?.();
+      const t = this.pick() ?? await this.rest();
+      if (!t) continue;
+      this.enter(t); this.turn?.(); this.began = performance.now(); this.m.view.setFloat64(BEGAN, time(), true); this.turns++;
       const paused = new Promise((go) => { this.paused = go; });
       if (t.body) this.begin(t); else { const go = t.resume, value = t.value; t.resume = t.ready = null; t.value = undefined; go(value); }
       await paused;
@@ -60,7 +65,7 @@ export class Threads {
     const n = this.all.length, now = performance.now();
     for (let k = 1; k <= n; k++) {
       const at = (this.last + k) % n, t = this.all[at];
-      if (t.over || t.held > 0) continue;
+      if (t.over || t.held() > 0) continue;
       if (t.body) { this.last = at; return t; }
       if (!t.ready) continue;
       const value = t.ready();
@@ -70,12 +75,17 @@ export class Threads {
     return null;
   }
   async rest() {
+    let seen; if (this.quiet) { // look once more after saying so: then whatever happens from here on wakes this core
+      seen = this.quiet(); const t = this.waiting() ? null : this.pick(); if (t || this.waiting()) { this.busy(); return t; }
+    }
     let until = this.due();
-    for (const t of this.all) if (!t.over && t.held <= 0) until = Math.min(until, t.until);
+    for (const t of this.all) if (!t.over && t.held() <= 0) until = Math.min(until, t.until);
     const from = performance.now(), ms = Math.max(0, until - from); let slept;
-    if (this.out || this.guest()) { await Promise.race([this.away(ms), new Promise((r) => { this.heard = r; })]); this.aired = performance.now(); } else slept = this.idle(ms);
+    if (this.out || this.guest()) { await Promise.race([this.away(ms, seen), new Promise((r) => { this.heard = r; })]); this.aired = performance.now(); } else slept = this.idle(ms, seen);
+    this.busy();
     this.idled += performance.now() - from;
-    if (slept === false) throw new Error('every thread waits for another one:\n' + this.all.filter((t) => !t.over).map((t) => `  thread ${t.id}: ${t.held > 0 ? 'not started' : t.why || 'waiting'}`).join('\n'));
+    if (slept === false && !this.quiet) throw new Error('every thread waits for another one:\n' + this.all.filter((t) => !t.over).map((t) => `  thread ${t.id}: ${t.held() > 0 ? 'not started' : t.why || 'waiting'}`).join('\n'));
+    return null;
   }
 
   // Makes the running thread wait until ready() gives something other than undefined, or until the time is up. Gives what

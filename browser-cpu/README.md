@@ -72,9 +72,7 @@ What keeps it quick:
 ## How far 1.10 gets
 
 `node serve.mjs 3572 <your 1.10 folder>` offers the player's own copy on the page. It stays on their PC: the tab reads the pieces it
-needs, and no file of the game is in this repository. Nova's server has the same page at `/play`. There the player chooses the folder
-of their own copy, and the browser remembers which one it was. It asks for permission to read it, and nothing is uploaded. The page asks for a
-Nova account first, the same one as in the launcher. The password goes to Nova's server and is not kept. In the tab, 1.10 has:
+needs, and no file of the game is in this repository. Nova's server has a page like it at `/play`. In the tab, 1.10 has:
 
 1. unpacked its own code and passed its own checks,
 2. started Unreal Engine 4.19, with 24 threads,
@@ -105,8 +103,9 @@ Still to build, roughly in this order:
   yet and leaves those shadows out.
 - **C++ exceptions** (`catch` and `__try`). Handlers that a program registers itself already work.
 - **Sound and controllers.** The game is told there are none.
-- **More than one processor core.** Threads take turns on one for now. In a match that core is full, and the game's thread and its
-  drawing thread need about the same share of it. This is the largest gain left.
+- **More than one processor core.** Written, and the test programs give the same answers as on Windows with two cores. The
+  real game has not been tried with it, so the page uses one core unless its address ends in `#cores=2` (up to 4). In a match
+  one core is full, and the game's thread and its drawing thread need about the same share of it: this is the largest gain left.
 - **Memory.** A tab gives a program 4 GB at most. The game's own blocks reached 1.5 GB while it loaded the island.
 
 **What it needs.** Measured on a PC with 15 GB: in the lobby, the tab uses 2.2 GB and the browser's graphics process 1.0 GB. In a match it is
@@ -126,6 +125,26 @@ lobby, which has 225 draws in each, and 31 to 35 on the island before the bus, w
 all the time, and two thirds of that is the game's own code. An older laptop's core is slower, and the speed falls with it. All of the game's
 threads share that one core. Giving each its own is the largest gain left.
 
+## The page: your own copy, kept in the browser
+
+**This part is new and has not run in a browser yet.** The page no longer needs the launcher or an account:
+
+1. The player chooses the folder of their own copy once. `fort.mjs` says which version it is.
+2. `page/keeper.mjs` saves it in the browser's own storage. Every 256 KB is compressed by itself (`pack.mjs`), so any part can be read
+   alone. In samples from all of 1.10's large files, the pieces shrank to 48 % of their size. Films, anti-cheat and crash files are left out. Saving can stop at
+   any moment and goes on from there. Nothing is uploaded, and Nova never hands out a game.
+3. **Play** starts it. Without signing in, the player is a guest: Nova's server makes up an account that is never copied to the
+   lasting database and is cleared after a day (`Main backend/src/services/play/guest.routes.ts`). Signing in keeps the progress.
+
+A browser without room for the copy, or without that kind of storage, plays from the folder.
+
+## When something is missing
+
+An instruction that the layer doesn't know gives the program the error that a real processor gives. A Windows function that is
+not there answers that it failed. A function whose code can't be translated is tried again by itself, and then counts as an
+instruction that does not exist. A thread that the game can do without ends alone. Each of these is reported once
+(`tab-missing` in Nova's doctor), and the page lists them under **Details** when a game stops. The tests run without this, so there a gap still stops at once.
+
 ## Trying it
 
 It needs Node 24 and Visual Studio 2022 with C++. From this folder:
@@ -138,6 +157,10 @@ node test/windows.mjs
 node test/network.mjs
 node test/door.mjs
 node test/fort.mjs
+node --experimental-wasm-jspi test/rare.mjs
+node --experimental-wasm-jspi test/known.mjs
+node --experimental-wasm-jspi test/lost.mjs
+node test/pack.mjs
 node bench/run.mjs
 node serve.mjs
 ```
@@ -147,6 +170,9 @@ choose the files it needs at the same time. The browser must be able to pause We
 
 `prove.mjs` makes random machine code, runs it on the real processor and through the layer, and compares every register,
 defined flag and byte of memory. When something differs it names the instruction. Run it before believing any speed.
+
+`rare.mjs` checks the instructions that programs hardly ever use against Intel's manual, `known.mjs` that every instruction the layer can
+read can also be carried out, `lost.mjs` that one function the browser refuses doesn't end the program, and `pack.mjs` the saved copy of a game.
 
 `network.mjs` runs a small program that opens connections, on Windows and through the layer, against the same small server on this PC.
 
@@ -172,6 +198,8 @@ what each thread is doing while a program runs, open the page with `#watch` at t
 | `decode.mjs` | reads one instruction |
 | `flow.mjs` | finds a function's code, its loops, which registers and flags matter where, and small functions to put inside others |
 | `translate.mjs` | writes the WebAssembly for one function |
+| `rare.mjs` | instructions that programs hardly ever use, done outside WebAssembly: x87, MMX, strings that run backwards |
+| `core.mjs`, `common.mjs` | which processor core this is, and what all of them share |
 | `wasm.mjs` | the WebAssembly file format |
 | `machine.mjs` | memory, loading programs and DLLs, translating on first use, code that changes itself |
 | `threads.mjs` | whose turn it is, and what each thread waits for |
@@ -191,14 +219,15 @@ what each thread is doing while a program runs, open the page with `#watch` at t
 | `space.mjs` | hands out the program's memory |
 | `redirect.mjs` | sends the game's requests to Nova, as the launcher does on a PC |
 | `saved.mjs` | remembers translated code for the next start |
+| `pack.mjs` | the player's copy of a game, compressed, in the browser's storage |
 | `page/`, `serve.mjs` | the web page, and a small server to try it |
 | `programs/` | the example programs |
 
 ## Known limits
 
-- An instruction or Windows function it does not know stops the program and names it. It never guesses. Missing so far: AVX
-  and a few rare packed instructions.
-- Threads take turns on one processor core, though programs are told there are two. Memory stops at 4 GB.
+- Instructions still missing: AVX, SHA and AES, which programs are told this processor doesn't have. The old floating-point
+  unit (x87) counts with 64 bits, not 80.
+- Threads take turns on one processor core unless `#cores=` says otherwise, though programs are told there are two. Memory stops at 4 GB.
 - Direct3D: no tessellation, and geometry shaders only when all they do is choose a layer. 16-bit normalised pictures are read
   without smoothing where the browser can't smooth them.
 - "Not a number" results have many bit patterns, and WebAssembly does not promise which one comes out. A program that looks

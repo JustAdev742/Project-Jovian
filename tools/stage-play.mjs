@@ -9,7 +9,7 @@ const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..'), from
 const here = new Set(['serve.mjs', 'between.mjs']); // what only the page's own server on a PC uses
 const want = new Map([
   ...fs.readdirSync(from).filter((f) => f.endsWith('.mjs') && !here.has(f)).map((f) => [f, path.join(from, f)]),
-  ...['index.html', 'worker.mjs', 'ring.mjs', 'folder.mjs'].map((f) => [`page/${f}`, path.join(from, 'page', f)]),
+  ...['index.html', 'worker.mjs', 'ring.mjs', 'folder.mjs', 'keeper.mjs', 'unpack.mjs'].map((f) => [`page/${f}`, path.join(from, 'page', f)]),
   ['fonts/archivo.woff2', path.join(fonts, 'archivo/files/archivo-latin-wdth-normal.woff2')], ['fonts/plex.woff2', path.join(fonts, 'ibm-plex-sans/files/ibm-plex-sans-latin-wght-normal.woff2')],
 ]);
 const read = (f) => { const b = fs.readFileSync(f); return /\.(mjs|html)$/.test(f) ? Buffer.from(b.toString('utf8').replace(/\r\n/g, '\n')) : b; };

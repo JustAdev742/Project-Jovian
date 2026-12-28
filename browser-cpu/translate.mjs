@@ -4,11 +4,13 @@
 // registers. A call hands over the stack pointer, rcx, rdx, r8 and r9 directly and gets rax back the same way; any other
 // register goes through a fixed place in memory, and only where another function might look. Flags are not computed at
 // all unless something reads them; a compare followed by a jump becomes a single WebAssembly compare.
+import { BASE, CELL, MANY } from './core.mjs';
+import { RARE } from './rare.mjs';
 import { Body, EXACT, I32, I64, F32, F64, V128 } from './wasm.mjs';
 import { arrange, discover, prefer, shape, small, C, P, Z, S, O, ALL, ANSWER, GUARDED, RULED, SCRATCH, UNKNOWN, flagsOf } from './flow.mjs';
 
 // Windows never maps the first 64 KB, so the layer keeps its own things there.
-export const REGS = 0x100, ODD = 0x180, SPARE = 0x188, XMMS = 0x200, LOOK = 0x300, FAULT = 0x3a0, RAISE = 0x7ff000010000, CACHE = 0x1000; // LOOK: only for finding faults, the last instruction and what the registers held. // CACHE: 1024 x { low half of an address, its table slot }
+export const REGS = BASE + 0x100, ODD = BASE + 0x180, SPARE = BASE + 0x188, XMMS = BASE + 0x200, LOOK = BASE + 0x300, FAULT = BASE + 0x3a0, RAISE = 0x7ff000010000, CACHE = BASE + 0x1000; // LOOK: only for finding faults, the last instruction and what the registers held. // CACHE: 1024 x { low half of an address, its table slot }
 // Every module begins with the same functions: five from outside, then helpers() below.
 export const IMPORTS = { resolve: 0, stop: 1, divide: 2, ask: 3, spin: 4 }, HELPERS = { find: 5, odd: 6 }, FIRST = 7;
 // Type 0 is every translated function: (stack pointer, rcx, rdx, r8, r9) -> (address it returns to, rax).
@@ -141,7 +143,7 @@ class Function_ {
       if (!this[name + '_']) { c.i64(i.pc).i32(1).call(IMPORTS.stop).op('unreachable'); return; }
       // An operation that leaves some flags alone must not lose the ones still waiting to be computed.
       if (i.fx.fw && this.pending) { const kept = i.flags & ~i.fx.fw; if (kept) this.settle(kept); }
-      this[name + '_'](i);
+      this.locked = MANY && i.lock; this[name + '_'](i);
       if (this.topBy !== i && i.fx.d & (this.top64 === 'zero' ? 1 << RDX : (1 << RDX) | (1 << RAX))) this.top64 = null;
     }
     this.settle(b.flagsOut); this.hand(b);
@@ -152,7 +154,7 @@ class Function_ {
     switch (i.op) {
       case 'jcc': {
         this.settle(b.flagsOut); this.hand(b);
-        if (b.succ.length === 1) { this.go(b, b.succ[0]); return true; }
+        if (b.succ.length === 1) { if (i.cc > 16) { this.cond(i.cc); c.op('drop'); } this.go(b, b.succ[0]); return true; }
         const [yes, no] = b.succ;
         this.cond(i.cc);
         if (!this.f.tangled && (yes.n <= b.n || yes.merges)) { c.brIf(this.label(b, yes)); this.go(b, no); return true; }
@@ -187,7 +189,7 @@ class Function_ {
       case 'raise': // see raise() in windows.mjs: a handler decides where to go on, and with which registers
         this.save(i.saves); c.i32(0).i64(i.at).mem('i64.store', FAULT).i32(0).i64(i.on).mem('i64.store', FAULT + 8).i32(0).i64(i.code).mem('i64.store', FAULT + 16);
         c.i64(RAISE); this.away(this.keep(I64)); return true;
-      case 'missing': this.save(i.saves); c.i64(i.pc).i32(1).call(IMPORTS.stop).i64(i.pc); this.away(this.keep(I64)); return true; // comes back if the code is different by now
+      case 'missing': this.save(i.saves); c.i64(i.pc).i32(1).call(IMPORTS.stop).i32(0).mem('i64.load', SPARE); this.away(this.keep(I64)); return true; // stop() says where to go on: here if the code is different by now, otherwise what a real processor does with an instruction it does not know
     }
     return false;
   }
@@ -281,9 +283,27 @@ class Function_ {
     const c = this.c, type = s === 8 ? I64 : I32;
     let at, off;
     if (o.m) { off = this.addr(o); move?.(); at = this.temp(I32); c.tee(at); this.read(s, off); } else this.push(o, s);
-    const old = this.keep(type), now = make(old);
+    const old = this.keep(type);
+    if (this.locked && o.m) { // no other core may change it in between: when one did, work it out again from what is there now
+      c.loop(); const again = c.depth, now = make(old), found = this.temp(type);
+      if (now !== undefined) { this.swap(at, off, s, now, old); c.tee(found).get(old).get(found).set(old).op(this.t(s) + 'ne').brIf(again); }
+      c.end(); return;
+    }
+    const now = make(old);
     if (now === undefined) return;
     if (o.m) { c.get(at).get(now); this.store(s, off); } else { c.get(now); this.setReg(o, s); }
+  }
+  // Puts `now` into memory and leaves what was there on the stack, with no other core in between. With `old`: only when that
+  // is what was there. At an address that is no multiple of the size WebAssembly cannot, and no program relies on it.
+  swap(at, off, s, now, old) {
+    const c = this.c, how = old === undefined ? 'xchg' : 'cmpxchg', type = this.type(s), plain = this.temp(type);
+    if (s > 1) {
+      c.get(at); if (off % s) c.i32(off).op('i32.add'); c.i32(s - 1).op('i32.and').if(type);
+      c.get(at); this.read(s, off); c.set(plain); if (old !== undefined) c.get(plain).get(old).op(this.t(s) + 'eq').if();
+      c.get(at).get(now); this.store(s, off); if (old !== undefined) c.end(); c.get(plain).op('else');
+    }
+    c.get(at); if (old !== undefined) c.get(old); c.get(now);
+    c.atomic(s === 8 ? 'i64.atomic.rmw.' + how : s === 4 ? 'i32.atomic.rmw.' + how : `i32.atomic.rmw${s * 8}.${how}_u`, off); if (s > 1) c.end();
   }
   put(o, s) { // the value on the stack goes to o
     if (!o.m) { this.setReg(o, s); return; }
@@ -329,6 +349,10 @@ class Function_ {
   }
   cond(cc) { // 1 or 0 on the stack
     const c = this.c, p = this.pending, not = cc & 1, k = cc >> 1;
+    if (cc >= 16) { // jrcxz, and the loops that count rcx down
+      const n = this.R[RCX]; if (cc === 16) { c.get(n).op('i64.eqz'); return; }
+      c.get(n).i64(1).op('i64.sub').tee(n).op('i64.eqz', 'i32.eqz'); if (cc > 17) { this.flag(Z); if (cc === 18) c.op('i32.eqz'); c.op('i32.and'); } return;
+    }
     if (p && ((p.has ?? ALL) & flagsOf(cc)) === flagsOf(cc)) {
       if (p.kind === 'sub') {
         const u = { 1: ['lt_u', 'ge_u'], 2: ['eq', 'ne'], 3: ['le_u', 'gt_u'], 6: ['lt_s', 'ge_s'], 7: ['le_s', 'gt_s'] }[k];
@@ -674,7 +698,10 @@ class Function_ {
     c.get(sp).i64(8).op('i64.add').set(sp).get(v).set(this.R[i.a.r]);
   }
   leave_() { const c = this.c; c.get(this.R[RBP]).i64(8).op('i64.add').set(this.R[RSP]).get(this.R[RBP]).op('i32.wrap_i64').mem('i64.load').set(this.R[RBP]); }
-  xchg_(i) { this.push(i.b, i.s); const b = this.keep(this.type(i.s)); this.change(i.a, i.s, (a) => { this.was = a; return b; }); this.c.get(this.was); this.setReg(i.b, i.s); }
+  xchg_(i) {
+    if (MANY && i.a.m) { const T = this.type(i.s); this.push(i.b, i.s); const b = this.keep(T), off = this.addr(i.a), at = this.keep(I32); this.swap(at, off, i.s, b); this.setReg(i.b, i.s); return; } // always for one core at a time, also without saying so
+    this.push(i.b, i.s); const b = this.keep(this.type(i.s)); this.change(i.a, i.s, (a) => { this.was = a; return b; }); this.c.get(this.was); this.setReg(i.b, i.s);
+  }
   xadd_(i) {
     const c = this.c, s = i.s;
     this.push(i.b, s); const b = this.keep(this.type(s));
@@ -689,7 +716,8 @@ class Function_ {
     this.push({ r: RAX }, s); const want = this.keep(type);
     this.push(i.b, s); const b = this.keep(type);
     let found;
-    if (i.a.m) this.change(i.a, s, (a) => { found = a; c.get(b).get(a).get(a).get(want).op(this.t(s) + 'eq', 'select'); return this.keep(type); });
+    if (i.a.m && this.locked) { const off = this.addr(i.a), at = this.keep(I32); this.swap(at, off, s, b, want); found = this.keep(type); }
+    else if (i.a.m) this.change(i.a, s, (a) => { found = a; c.get(b).get(a).get(a).get(want).op(this.t(s) + 'eq', 'select'); return this.keep(type); });
     else { this.push(i.a, s); found = this.keep(type); c.get(found).get(want).op(this.t(s) + 'eq').if().get(b); this.setReg(i.a, s); c.end(); } // otherwise not even its upper half changes
     const r = this.R[RAX]; // unchanged when equal
     c.get(found).get(want).op(this.t(s) + 'ne').if().get(found); this.setReg({ r: RAX }, s); c.end();
@@ -697,11 +725,13 @@ class Function_ {
   }
   cmpxchg16_(i) { // twice the size of i.s: rdx and rax against memory, rcx and rbx to put there
     const c = this.c, s = i.s, T = this.type(s), t = this.t(s), off = this.addr(i.a), at = this.keep(I32);
+    if (MANY) { c.loop(); const again = c.depth; c.i32(0).i32(0).i32(1).atomic('i32.atomic.rmw.cmpxchg', CELL.WIDE * 4).brIf(again).end(); } // there is no such change of 16 bytes here, so one core at a time does it
     c.get(at); this.read(s, off); const lo = this.keep(T); c.get(at); this.read(s, off + s); const hi = this.keep(T);
     c.get(lo); this.push({ r: RAX }, s); c.op(t + 'eq').get(hi); this.push({ r: RDX }, s); c.op(t + 'eq', 'i32.and'); const same = this.keep(I32);
     c.get(same).if();
     c.get(at); this.push({ r: RBX }, s); this.store(s, off); c.get(at); this.push({ r: RCX }, s); this.store(s, off + s);
     c.op('else').get(lo); this.setReg({ r: RAX }, s); c.get(hi); this.setReg({ r: RDX }, s); c.end();
+    if (MANY) c.i32(0).i32(0).atomic('i32.atomic.store', CELL.WIDE * 4);
     if (i.flags) { c.get(same).op('i32.eqz'); this.flagged({ kind: 'bits', has: Z, s: 4, r: this.keep(I32), z: same }); }
   }
   ask_(i) { // what processor this is, or what time: the answer comes back in memory
@@ -777,6 +807,28 @@ class Function_ {
     c.get(b); this.push(i.a, s); this.cond(i.cc); c.op('select'); this.setReg(i.a, s);
   }
   nop_() {}
+  lahf_() { // the flags of old, in ah
+    const c = this.c; c.i32(2); for (const [m, at] of FLAG_BITS) if (m !== O) { this.flag(m); c.i32(at).op('i32.shl', 'i32.or'); } this.setReg({ h: RAX }, 1);
+  }
+  sahf_() { this.push({ h: RAX }, 1); const v = this.keep(I32); this.pending = null; for (const [m, at] of FLAG_BITS) if (m !== O) this.c.get(v).i32(at).op('i32.shr_u').i32(1).op('i32.and').set(this.F[m]); }
+  carry(make) { make(); this.flagged({ kind: 'bit', has: C, s: 4, c: this.keep(I32) }); }
+  cmc_() { this.carry(() => { this.flag(C); this.c.op('i32.eqz'); }); }
+  clc_() { this.carry(() => this.c.i32(0)); }
+  stc_() { this.carry(() => this.c.i32(1)); }
+  popm_(i) { // to memory: an address that goes by the stack pointer means the one after it
+    const c = this.c, sp = this.R[RSP]; c.get(sp).op('i32.wrap_i64').mem('i64.load'); const v = this.keep(I64);
+    c.get(sp).i64(8).op('i64.add').set(sp); const off = this.addr(i.a); c.get(v).mem('i64.store', off);
+  }
+  rare_(i) { // done by the host, see rare.mjs: what it looks at goes to memory, what it changed comes back
+    const c = this.c, { r, d, fr, fw } = i.fx, X = RARE + 0x100;
+    for (let n = 0; n < 16; n++) { if (r & (1 << n)) c.i32(0).get(this.R[n]).mem('i64.store', RARE + n * 8); if ((r >>> 16) & (1 << n)) { c.i32(0); this.wide(n); c.mem('v128.store', X + n * 16); } }
+    if (fr) { c.i32(0).i32(0); for (const [m, at] of FLAG_BITS) if (fr & m) { this.flag(m); c.i32(at).op('i32.shl', 'i32.or'); } c.mem('i32.store', RARE + 128); }
+    c.i64(i.pc).i32(i.down ? 7 : 6).call(IMPORTS.ask);
+    for (let n = 0; n < 16; n++) { if (d & (1 << n)) c.i32(0).mem('i64.load', RARE + n * 8).set(this.R[n]); if ((d >>> 16) & (1 << n)) { c.i32(0).mem('v128.load', X + n * 16); this.setWide(n); } }
+    if (!(fw & i.flags)) return;
+    c.i32(0).mem('i32.load', RARE + 128); const v = this.keep(I32); this.pending = null; for (const [m, at] of FLAG_BITS) if (fw & m) c.get(v).i32(at).op('i32.shr_u').i32(1).op('i32.and').set(this.F[m]);
+  }
+  fence_() { if (MANY) this.c.fence(); }
   pause_() { this.c.call(IMPORTS.spin); } // it waits for another thread, so let that one go on
   repmovs_(i) {
     const c = this.c, s = i.s, step = Math.log2(s), [src, dst, n] = [RSI, RDI, RCX].map((r) => this.R[r]);

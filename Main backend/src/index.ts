@@ -27,6 +27,7 @@ import { eosRoutes } from './services/eos/eos.routes';
 import { startXmppServer, attachXmppWebSocket } from './services/xmpp/xmpp.server';
 import { restoreAgent } from './middleware/tab';
 import { playRoutes } from './services/play/play.routes';
+import { guestRoutes } from './services/play/guest.routes';
 import { novaRoutes } from './services/nova/nova.routes';
 import { diagnosticsRoutes } from './services/nova/diagnostics.routes';
 import { doctorRoutes } from './services/doctor/doctor.routes';
@@ -177,6 +178,7 @@ async function main() {
     await app.register(novaRoutes);
     await app.register(diagnosticsRoutes);
     await app.register(playRoutes);
+    await app.register(guestRoutes);
     await app.register(doctorRoutes);
     await app.register(communityRoutes);
     await app.register(anticheatRoutes);

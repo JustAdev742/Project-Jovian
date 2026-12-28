@@ -56,6 +56,16 @@ after(async () => {
 });
 
 describe('a server that slept comes back with everything', () => {
+  test('except what guests did: that is never sent, whichever way it is written', async () => {
+    const t = table(), disk = freshDisk(), G = `9e570000${'a'.repeat(24)}`, before = new Database(':memory:'); before.exec(schema);
+    before.prepare('INSERT INTO accounts (id, display_name) VALUES (?, ?)').run(G, 'here already'); await (await server(before, t)).flush();
+    const s = await server(disk, t), put = disk.prepare('INSERT INTO accounts (id, display_name) VALUES (?, ?)');
+    put.run('real', 'Real'); put.run(G, 'Guest-1'); disk.prepare('UPDATE accounts SET banned = 1 WHERE id = ?').run(G);
+    disk.prepare("INSERT INTO athena_profiles (account_id, profile_json) VALUES (?, '{}')").run(G); disk.prepare('INSERT INTO friends (account_id, friend_id) VALUES (?, ?)').run('real', G);
+    disk.prepare('DELETE FROM accounts WHERE id = ?').run(G); await s.flush();
+    const rows = (await query(`SELECT tbl, pk FROM ${t}`, [])).map((r: any) => `${r.tbl} ${r.pk}`);
+    assert.ok(rows.some((r) => r === 'accounts ["real"]')); assert.ok(!rows.some((r) => r.includes('9e570000')), rows.join('\n'));
+  });
   test('every kind of player data, written through the real functions, survives', async () => {
     const live = dbm.rawDatabase();
     const t = table();
