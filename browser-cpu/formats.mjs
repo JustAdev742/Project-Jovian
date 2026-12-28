@@ -13,7 +13,7 @@ add(33, 'rg16float', 4); add(34, 'rg16float', 4); add(35, 'rg16unorm', 4); add(3
 add(39, 'r32float', 4); add(40, 'depth32float', 4, 'depth'); add(41, 'r32float', 4); add(42, 'r32uint', 4, 'uint'); add(43, 'r32sint', 4, 'sint');
 add(44, 'depth24plus-stencil8', 4, 'depth'); add(45, 'depth24plus-stencil8', 4, 'depth'); add(46, 'depth24plus-stencil8', 4, 'depth', { aspect: 'depth-only' }); add(47, 'depth24plus-stencil8', 4, 'uint', { aspect: 'stencil-only', swizzle: '0r00' });
 add(48, 'rg8unorm', 2); add(49, 'rg8unorm', 2); add(50, 'rg8uint', 2, 'uint'); add(51, 'rg8snorm', 2); add(52, 'rg8sint', 2, 'sint');
-add(53, 'r16float', 2); add(54, 'r16float', 2); add(55, 'depth16unorm', 2, 'depth'); add(56, 'r16unorm', 2); add(57, 'r16uint', 2, 'uint'); add(58, 'r16snorm', 2); add(59, 'r16sint', 2, 'sint');
+add(53, 'r16unorm', 2); add(54, 'r16float', 2); add(55, 'depth16unorm', 2, 'depth'); add(56, 'r16unorm', 2); add(57, 'r16uint', 2, 'uint'); add(58, 'r16snorm', 2); add(59, 'r16sint', 2, 'sint');
 add(60, 'r8unorm', 1); add(61, 'r8unorm', 1); add(62, 'r8uint', 1, 'uint'); add(63, 'r8snorm', 1); add(64, 'r8sint', 1, 'sint'); add(65, 'r8unorm', 1, 'float', { swizzle: '000r' });
 add(67, 'rgb9e5ufloat', 4);
 for (const [from, name, bytes] of [[70, 'bc1-rgba-unorm', 8], [73, 'bc2-rgba-unorm', 16], [76, 'bc3-rgba-unorm', 16], [97, 'bc7-rgba-unorm', 16]]) { add(from, name, bytes, 'float', { block: 4 }); add(from + 1, name, bytes, 'float', { block: 4 }); add(from + 2, name + '-srgb', bytes, 'float', { block: 4 }); }

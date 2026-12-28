@@ -1,6 +1,7 @@
 // Drawing the old way (GDI): pictures from files and a little text. Programs use it for the window they show while they
 // are still starting. Every window has a surface; it goes to the page when the program has finished painting.
 const TRUE = 1, nothing = () => 0, yes = () => TRUE;
+const outline = (w, x, y, r, b, across, down) => { [x, y, r, b] = [x | 0, y | 0, r | 0, b | 0]; const o = { left: Math.min(x, r), top: Math.min(y, b), right: Math.max(x, r), bottom: Math.max(y, b) }; return w.handle({ outline: { ...o, across: Math.min(Math.abs(across | 0), o.right - o.left), down: Math.min(Math.abs(down | 0), o.bottom - o.top) } }); };
 const rgb = (c) => (0xff000000 | (c & 0xffffff)) >>> 0; // Windows keeps red lowest, and so does a canvas
 
 // A picture file of the oldest kind (.bmp), as rows from the top, red lowest.
@@ -44,7 +45,8 @@ export const DRAWING = {
   },
   DrawStateW(h, brush, call, what) { const { s, win } = target(this, h), b = fresh(this, this.handles.get(what)?.bitmap); if (!s || !b) return 0; copy(s, this.arg(5), this.arg(6), b); if (win) win.drawn = true; return TRUE; },
   BitBlt(h, x, y, n) { const m = this.arg(4), { s, win } = target(this, h), from = fresh(this, target(this, this.ptr(5)).s); if (!s || !from) return 0; copy(s, x | 0, y | 0, from, this.arg(6), this.arg(7), n, m); if (win) win.drawn = true; return TRUE; },
-  CreateRectRgn: () => 0x44, CreateRoundRectRgn: () => 0x44, CreateBitmap(width, height) { return this.handle({ bitmap: { width, height, pixels: new Uint32Array(width * height) } }); },
+  CreateRectRgn(x, y, r, b) { return outline(this, x, y, r, b, 0, 0); },
+  CreateRoundRectRgn(x, y, r, b) { return outline(this, x, y, r - 1, b - 1, this.arg(4), this.arg(5)); }, CreateBitmap(width, height) { return this.handle({ bitmap: { width, height, pixels: new Uint32Array(width * height) } }); },
   CreateDIBSection(h, info, use, bits) { const width = this.i32(info + 4), height = Math.abs(this.i32(info + 8)), p = this.region(width * height * 4); this.set64(bits, p); return this.handle({ bitmap: { width, height, pixels: new Uint32Array(width * height), at: p } }); },
   EndPaint(id) { show(this, id); return TRUE; }, ReleaseDC(id, h) { show(this, id || h); return TRUE; },
 };

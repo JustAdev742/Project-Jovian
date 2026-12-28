@@ -5,14 +5,14 @@ first time each function is called. The browser's own compiler then turns that i
 that sits the part of Windows a program sees: memory, files, DLLs, a window, keyboard and mouse. It is written from
 scratch in plain JavaScript and uses nothing from other projects.
 
-**You cannot play a match in it yet.** The real 1.10 starts inside a browser tab, signs in to a Nova server and shows the first
-window of its lobby. See [How far 1.10 gets](#how-far-110-gets).
+**You cannot play a match in it yet.** The real 1.10 starts inside a browser tab, signs in to a Nova server and opens its
+Battle Royale lobby, which reacts to the mouse. See [How far 1.10 gets](#how-far-110-gets).
 
 ## Where it stands (28 December 2026)
 
-**Whole programs work.** Four ordinary Windows programs, built by Microsoft's compiler, print exactly what they print on
-Windows: `probe` (the C++ library, files, maths), `crowd` (threads, locks and events), `faults` (deliberate errors) and `hills`
-(Nova Hills, a landscape with its own window). Nova Hills also runs in a browser tab, with keyboard and mouse.
+**Whole programs work.** Five ordinary Windows programs, built by Microsoft's compiler, print exactly what they print on
+Windows: `probe` (the C++ library, files, maths), `crowd` (threads, locks and events), `faults` (deliberate errors), `places`
+(the size of the desktop, outlines and who has the mouse) and `hills` (Nova Hills, a landscape with its own window). Nova Hills also runs in a browser tab, with keyboard and mouse.
 
 | Nova Hills, pictures a second | |
 |---|---|
@@ -21,7 +21,7 @@ Windows: `probe` (the C++ library, files, maths), `crowd` (threads, locks and ev
 
 **3D graphics work.** A program's Direct3D 11 calls become WebGPU calls, and its compiled shaders are translated to the
 browser's own shader language. Nova Lanterns is a test program for that: shadows, fog, glass, several kinds of texture, compute
-and geometry shaders. It reads its pictures and buffers back and prints them as numbers. In the tab, all 159 lines of those
+and geometry shaders. It reads its pictures and buffers back and prints them as numbers. In the tab, all 185 lines of those
 match what the same program prints on Windows with Microsoft's own Direct3D.
 
 | Nova Lanterns, pictures a second | |
@@ -64,24 +64,31 @@ Nova account first, the same one as in the launcher. The password goes to Nova's
 3. opened its .pak files and loaded its settings and languages,
 4. loaded its own DLLs (PhysX and others),
 5. opened its window and drawn its start-up screen,
-6. started Direct3D 11 through the layer, with no complaint from the browser's graphics,
+6. started Direct3D 11 through the layer,
 7. finished starting the engine and loaded its lobby map,
 8. shown its loading picture, then its first 3D screen ("Patching…"),
 9. **signed in to a Nova server**, with its profile, friends, chat and party. This was tried with a test server on the same PC,
-10. shown the first window of its lobby, a welcome message from Nova, at about 48 pictures a second.
+10. shown a welcome message from Nova, at about 48 pictures a second,
+11. **reacted to the mouse**: its messages close, and its game select screen opens,
+12. **opened the Battle Royale lobby**, with the player's character, and its Locker tab,
+13. started looking for a match after a press on Play. It can't join one yet.
 
-Getting there took about three and a half minutes. The translated code stays in the browser,
+The first message took between one and a half and three and a half minutes to appear. The translated code stays in the browser,
 and is only used while both the layer and the game's code are unchanged.
 
 Still to build, roughly in this order:
 
-- **The mouse in the lobby.** The game didn't react to clicks. Two causes are fixed (which window is under the mouse, and which one
-  has captured it), but that hasn't been seen working in the game yet.
 - **Joining a match.** A match sends datagrams (UDP), which the go-between doesn't carry yet.
+- **Shadows of lamps.** Four of the lobby's geometry shaders draw all six sides of a lamp's shadow at once. The layer can't do that
+  yet and leaves those shadows out.
 - **C++ exceptions** (`catch` and `__try`). Handlers that a program registers itself already work.
 - **Sound and controllers.** The game is told there are none.
 - **More than one processor core.** Threads take turns on one for now.
 - **Memory.** A tab gives a program 4 GB at most, and nobody knows yet whether a match fits.
+
+Loading needs about 5 GB of memory. On a PC that is short of it, Windows can be told to give the tab less, and the rest then goes to
+the SSD: the lobby also opened with the tab held to 2.6 GB. It drew about 8 pictures a second then. Its speed without that limit
+hasn't been measured.
 
 Nobody knows yet how fast a match would be. A game spends much of its time on the two slowest rows of the table above.
 

@@ -30,8 +30,8 @@ if (process.argv[2]) {
   console.log(r.text); console.log(r.error ? `STOPPED: ${r.error.stack.split('\n').slice(0, 6).join('\n')}` : `ended with ${r.code}`, `after ${r.ms.toFixed(0)} ms | ${about(r)}`);
 } else {
   let wrong = 0;
-  const strip = { probe: (s) => s, crowd: (s) => s, faults: (s) => s, hills: (s) => s.replace(/[\d.]+ ms|[\d.]+ a second/g, '#') };
-  for (const [name, args] of [['probe', ['one', 'two']], ['crowd', []], ['faults', []], ['hills', ['--bench', '120']]]) {
+  const strip = { probe: (s) => s, crowd: (s) => s, faults: (s) => s, places: (s) => s, hills: (s) => s.replace(/[\d.]+ ms|[\d.]+ a second/g, '#') };
+  for (const [name, args] of [['probe', ['one', 'two']], ['crowd', []], ['faults', []], ['places', []], ['hills', ['--bench', '120']]]) {
     const file = path.join(out, name + '.exe'), a = real(file, args), b = await layer(file, args), same = !b.error && a.code === b.code && strip[name](a.text) === strip[name](b.text);
     console.log(`${name}: ${same ? 'the same as on Windows' : 'DIFFERENT'} | ${about(b)}`);
     if (name === 'hills') console.log(`  Windows: ${a.text.trim()}\n  layer:   ${b.text.trim()}`);

@@ -39,14 +39,14 @@ static void show(const char* name, ID3D11Texture2D* t, int step = 32) { // the p
 }
 
 struct World {
-    ID3D11VertexShader *vThing, *vDepth, *vWhole; ID3D11PixelShader *pThing, *pLast, *pArray, *pTwo; ID3D11ComputeShader* cCount; ID3D11InputLayout* shape;
+    ID3D11VertexShader *vThing, *vDepth, *vWhole; ID3D11PixelShader *pThing, *pLast, *pArray, *pTwo; ID3D11ComputeShader *cCount, *cAgree; ID3D11InputLayout* shape;
     ID3D11Buffer *corners, *order, *scene, *thing, *loose; ID3D11ShaderResourceView *paint, *shade, *around, *fog, *sheets, *colors, *lit; ID3D11DepthStencilView *shadeOn, *depth; ID3D11RenderTargetView* litOn; ID3D11Texture2D* litT;
     ID3D11SamplerState *smooth_, *nearer, *dots; ID3D11DepthStencilState *deep, *still; ID3D11BlendState* glass; ID3D11RasterizerState *solid, *pushed, *cut; int w, h;
 
     void make(int width, int height) {
         w = width; h = height;
         OK(dev->CreateVertexShader(thing_vs, sizeof thing_vs, nullptr, &vThing)); OK(dev->CreateVertexShader(depth_vs, sizeof depth_vs, nullptr, &vDepth)); OK(dev->CreateVertexShader(whole_vs, sizeof whole_vs, nullptr, &vWhole));
-        OK(dev->CreatePixelShader(thing_ps, sizeof thing_ps, nullptr, &pThing)); OK(dev->CreatePixelShader(last_ps, sizeof last_ps, nullptr, &pLast)); OK(dev->CreatePixelShader(array_ps, sizeof array_ps, nullptr, &pArray)); OK(dev->CreatePixelShader(two_ps, sizeof two_ps, nullptr, &pTwo)); OK(dev->CreateComputeShader(count_cs, sizeof count_cs, nullptr, &cCount));
+        OK(dev->CreatePixelShader(thing_ps, sizeof thing_ps, nullptr, &pThing)); OK(dev->CreatePixelShader(last_ps, sizeof last_ps, nullptr, &pLast)); OK(dev->CreatePixelShader(array_ps, sizeof array_ps, nullptr, &pArray)); OK(dev->CreatePixelShader(two_ps, sizeof two_ps, nullptr, &pTwo)); OK(dev->CreateComputeShader(count_cs, sizeof count_cs, nullptr, &cCount)); OK(dev->CreateComputeShader(agree_cs, sizeof agree_cs, nullptr, &cAgree));
         D3D11_INPUT_ELEMENT_DESC e[] = { { "POSITION", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, 0, D3D11_INPUT_PER_VERTEX_DATA, 0 }, { "NORMAL", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, D3D11_APPEND_ALIGNED_ELEMENT, D3D11_INPUT_PER_VERTEX_DATA, 0 }, { "TEXCOORD", 0, DXGI_FORMAT_R32G32_FLOAT, 0, D3D11_APPEND_ALIGNED_ELEMENT, D3D11_INPUT_PER_VERTEX_DATA, 0 } };
         OK(dev->CreateInputLayout(e, 3, thing_vs, sizeof thing_vs, &shape));
         std::vector<Corner> c; std::vector<uint16_t> o;
@@ -85,7 +85,10 @@ struct World {
     void check() {
         ID3D11Texture2D *a = sheet(w, h, 1, 1, DXGI_FORMAT_R8G8B8A8_UNORM, D3D11_BIND_RENDER_TARGET), *b = sheet(w, h, 1, 1, DXGI_FORMAT_B8G8R8A8_UNORM, D3D11_BIND_RENDER_TARGET); ID3D11RenderTargetView* v[] = { drawn(a), drawn(b) }; const float red[4] = { 1, 0, 0, 1 }, half[4] = { .5f, .5f, .25f, 1 };
         draw(.6f, v[0]); show("scene", a); ID3D11ShaderResourceView* r[] = { paint, shade, around, fog, sheets, colors }; ctx->PSSetShaderResources(0, 6, r); D3D11_VIEWPORT p = { 0, 0, (float)w, (float)h, 0, 1 }; ctx->RSSetViewports(1, &p);
-        whole(pArray); show("sheets", a); ctx->ClearRenderTargetView(v[0], red); ctx->ClearRenderTargetView(v[1], half); ctx->OMSetRenderTargets(2, v, nullptr); whole(pTwo); show("two, first", a); show("two, second", b);
+        whole(pArray); show("sheets", a);
+        uint16_t far_[4][16]; for (int k = 0; k < 64; k++) far_[k / 16][k % 16] = (uint16_t)(k * 1021 + 300); D3D11_SUBRESOURCE_DATA four[4]; for (int k = 0; k < 4; k++) four[k] = { far_[k], 8, 0 }; // two bytes without a type, seen as distances from 0 to 1
+        D3D11_SHADER_RESOURCE_VIEW_DESC as = {}; as.Format = DXGI_FORMAT_R16_UNORM; as.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2DARRAY; as.Texture2DArray.MipLevels = 1; as.Texture2DArray.ArraySize = 4; ID3D11ShaderResourceView* bare = seen(sheet(4, 4, 1, 4, DXGI_FORMAT_R16_TYPELESS, D3D11_BIND_SHADER_RESOURCE, four), &as); ctx->PSSetShaderResources(4, 1, &bare); whole(pArray); show("sheets without a type", a); ctx->PSSetShaderResources(4, 1, &sheets);
+        ctx->ClearRenderTargetView(v[0], red); ctx->ClearRenderTargetView(v[1], half); ctx->OMSetRenderTargets(2, v, nullptr); whole(pTwo); show("two, first", a); show("two, second", b);
         // corners that are added while the card still has the earlier ones, and constants that change between draws
         ctx->OMSetRenderTargets(1, v, nullptr); ctx->ClearRenderTargetView(v[0], half); UINT step = sizeof(Corner); Scene s = {}; for (int k = 0; k < 4; k++) s.eye.m[k * 5] = s.lamp.m[k * 5] = 1; s.sun[2] = 1; ctx->UpdateSubresource(scene, 0, nullptr, &s, 0, 0); ctx->IASetInputLayout(shape); ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP); ctx->VSSetShader(vThing, nullptr, 0); ctx->PSSetShader(pThing, nullptr, 0); ctx->RSSetState(solid);
         for (UINT k = 0; k < 8; k++) { D3D11_MAPPED_SUBRESOURCE m; OK(ctx->Map(loose, 0, k ? D3D11_MAP_WRITE_NO_OVERWRITE : D3D11_MAP_WRITE_DISCARD, 0, &m)); for (int q = 0; q < 4; q++) { Corner c = { { -1 + (k + (q & 1)) * .25f, q & 2 ? -.8f : .8f - k * .1f, .5f }, { 0, 0, 1 }, { (float)(q & 1), (float)(q >> 1) } }; ((Corner*)m.pData)[k * 4 + q] = c; } ctx->Unmap(loose, 0); UINT from = k & 1 ? k * 4 * step : 0; ctx->IASetVertexBuffers(0, 1, &loose, &step, &from); Thing t = { turned(move(0, 0, 0, 1, 0)), { k / 7.f, 1 - k / 7.f, .5f, 1 } }; put(thing, t); ctx->Draw(4, k & 1 ? 0 : k * 4); }
@@ -110,8 +113,10 @@ struct World {
         ID3D11Buffer *two = buffer(128, D3D11_BIND_UNORDERED_ACCESS), *one = buffer(64, D3D11_BIND_UNORDERED_ACCESS); ID3D11UnorderedAccessView* less; // the same shader, writing numbers of two bytes and of one
         ctx->ClearState(); ctx->CSSetShader(cCount, nullptr, 0); ctx->CSSetConstantBuffers(0, 1, &cb); ctx->CSSetShaderResources(0, 3, v); d.Format = DXGI_FORMAT_R16_UINT; OK(dev->CreateUnorderedAccessView(two, &d, &less)); ctx->CSSetUnorderedAccessViews(3, 1, &less, nullptr); ctx->Dispatch(4, 1, 1);
         d.Format = DXGI_FORMAT_R8_UINT; OK(dev->CreateUnorderedAccessView(one, &d, &less)); ctx->CSSetUnorderedAccessViews(3, 1, &less, nullptr); ctx->Dispatch(4, 1, 1);
-        ID3D11Buffer* from[] = { made, rest, typed, two, one }; const char* names[] = { "made", "rest", "typed", "typed of two bytes", "typed of one byte" }; const UINT sizes[] = { sizeof in, 272, 256, 128, 64 };
-        for (int k = 0; k < 5; k++) { ID3D11Buffer* c = buffer(sizes[k], 0, D3D11_USAGE_STAGING, nullptr, 0, 0, D3D11_CPU_ACCESS_READ); ctx->CopyResource(c, from[k]); D3D11_MAPPED_SUBRESOURCE m; OK(ctx->Map(c, 0, D3D11_MAP_READ, 0, &m)); printf("numbers %s\n", names[k]); for (UINT q = 0; q < sizes[k] / 4; q++) printf("%s%08x", q % 8 ? " " : q ? "\n " : " ", ((uint32_t*)m.pData)[q]); printf("\n"); ctx->Unmap(c, 0); c->Release(); }
+        ID3D11Buffer* told = buffer(512, D3D11_BIND_UNORDERED_ACCESS, D3D11_USAGE_DEFAULT, nullptr, D3D11_RESOURCE_MISC_BUFFER_ALLOW_RAW_VIEWS); d.Format = DXGI_FORMAT_R32_TYPELESS; d.Buffer.NumElements = 128; d.Buffer.Flags = D3D11_BUFFER_UAV_FLAG_RAW; OK(dev->CreateUnorderedAccessView(told, &d, &less)); // threads that wait for each other inside ifs and loops
+        ctx->ClearState(); ctx->CSSetShader(cAgree, nullptr, 0); ctx->CSSetConstantBuffers(0, 1, &cb); ctx->CSSetUnorderedAccessViews(0, 1, &less, nullptr); ctx->Dispatch(4, 1, 1);
+        ID3D11Buffer* from[] = { made, rest, typed, two, one, told }; const char* names[] = { "made", "rest", "typed", "typed of two bytes", "typed of one byte", "told together" }; const UINT sizes[] = { sizeof in, 272, 256, 128, 64, 512 };
+        for (int k = 0; k < 6; k++) { ID3D11Buffer* c = buffer(sizes[k], 0, D3D11_USAGE_STAGING, nullptr, 0, 0, D3D11_CPU_ACCESS_READ); ctx->CopyResource(c, from[k]); D3D11_MAPPED_SUBRESOURCE m; OK(ctx->Map(c, 0, D3D11_MAP_READ, 0, &m)); printf("numbers %s\n", names[k]); for (UINT q = 0; q < sizes[k] / 4; q++) printf("%s%08x", q % 8 ? " " : q ? "\n " : " ", ((uint32_t*)m.pData)[q]); printf("\n"); ctx->Unmap(c, 0); c->Release(); }
         show("written", t, 1);
     }
 };

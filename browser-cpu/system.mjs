@@ -127,7 +127,14 @@ export const MORE = {
   WindowFromPoint(at) { const x = at % 4294967296, y = Math.floor(at / 4294967296), w = this.focus; return w?.shown && x < w.width && y < w.height ? w.id : 0; }, SetActiveWindow(id) { return id; },
   GetWindowInfo(id, p) { const w = this.windows.get(id); if (!w) return this.fail(1400); this.zero(p + 4, 56); this.rect(p + 4, 0, 0, w.width, w.height); this.rect(p + 20, 0, 0, w.width, w.height); this.set32(p + 36, w.style); this.set32(p + 44, 1); return TRUE; },
   GetWindowPlacement(id, p) { const w = this.windows.get(id); if (!w) return this.fail(1400); this.zero(p + 4, 40); this.set32(p + 8, 1); this.rect(p + 28, 0, 0, w.width, w.height); return TRUE; }, SetWindowPlacement: yes, SetLayeredWindowAttributes: yes, SetWindowRgn: yes,
-  GetWindowTextA(id, to, room) { const s = (this.windows.get(id)?.title ?? '').slice(0, room - 1); this.putNarrow(to, s); return s.length; }, GetWindowThreadProcessId(id, p) { const w = this.windows.get(id); if (!w) return this.fail(1400); if (p) this.set32(p, 4); return w.thread; }, EnumWindows: yes, PtInRegion: nothing,
+  GetWindowTextA(id, to, room) { const s = (this.windows.get(id)?.title ?? '').slice(0, room - 1); this.putNarrow(to, s); return s.length; }, GetWindowThreadProcessId(id, p) { const w = this.windows.get(id); if (!w) return this.fail(1400); if (p) this.set32(p, 4); return w.thread; }, EnumWindows: yes, 
+  // An outline is a box, with corners that may be round. Its right and bottom edges are outside, as on Windows.
+  PtInRegion(h, x, y) {
+    const o = this.handles.get(h)?.outline; if (!o) return 0; x |= 0; y |= 0;
+    if (x < o.left || y < o.top || x >= o.right || y >= o.bottom) return 0;
+    const a = o.across / 2, b = o.down / 2, u = Math.max(o.left + a - x - 0.5, x + 0.5 - (o.right - a), 0), v = Math.max(o.top + b - y - 0.5, y + 0.5 - (o.bottom - b), 0);
+    return !u || !v || (u / a) ** 2 + (v / b) ** 2 <= 1 ? 1 : 0;
+  },
   DialogBoxParamW() { throw new Error('the program wants to show a dialog box, which is not here yet'); }, EndDialog: yes, SetDlgItemTextW: yes, RegisterHotKey: yes, UnregisterHotKey: yes, LoadCursorFromFileW: () => 0x20, CreateIconIndirect: () => 0x24, DestroyCursor: yes, DestroyIcon: yes,
   ...all('OpenClipboard CloseClipboard EmptyClipboard GetClipboardData SetClipboardData', nothing), ...all('RegisterDragDrop RevokeDragDrop ReleaseStgMedium PropVariantClear', nothing), GlobalLock(p) { return p; }, GlobalUnlock: yes,
   MapVirtualKeyW(code, how) { if (how === 2) return (code >= 48 && code <= 57) || (code >= 65 && code <= 90) || code === 32 ? code : 0; return 0; }, SendInput: (n) => n,

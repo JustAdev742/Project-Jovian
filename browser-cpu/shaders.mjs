@@ -66,6 +66,7 @@ const yes = (n, x) => (n === 1 ? `select(0u, 0xffffffffu, ${x})` : `select(vec${
 const each = (f) => (n, ...a) => (n === 1 ? f(...a) : `vec${n}(${Array.from({ length: n }, (_, k) => f(...a.map((x) => `(${x}).${L[k]}`))).join(', ')})`);
 const same = (n, x) => (n === 1 ? x : `vec${n}(${x})`), shift = (n, x) => `(${x} & ${same(n, '31u')})`;
 // what comes out, what goes in, and how it is written; n is how many parts are worked on at once
+const fits = (w, o) => `min(${w} & 31u, 32u - (${o} & 31u))`; // bits that would go past the end of the number are left out
 const PLAIN = {
   add: ['f', 'ff', (n, a, b) => `${a} + ${b}`], mul: ['f', 'ff', (n, a, b) => `${a} * ${b}`], div: ['f', 'ff', (n, a, b) => `${a} / ${b}`], mad: ['f', 'fff', (n, a, b, c) => `${a} * ${b} + ${c}`], min: ['f', 'ff', (n, a, b) => `min(${a}, ${b})`], max: ['f', 'ff', (n, a, b) => `max(${a}, ${b})`],
   exp: ['f', 'f', (n, a) => `exp2(${a})`], log: ['f', 'f', (n, a) => `log2(${a})`], frc: ['f', 'f', (n, a) => `fract(${a})`], rsq: ['f', 'f', (n, a) => `inverseSqrt(${a})`], sqrt: ['f', 'f', (n, a) => `sqrt(${a})`], rcp: ['f', 'f', (n, a) => `${same(n, '1f')} / ${a}`],
@@ -78,7 +79,7 @@ const PLAIN = {
   and: ['u', 'uu', (n, a, b) => `${a} & ${b}`], or: ['u', 'uu', (n, a, b) => `${a} | ${b}`], xor: ['u', 'uu', (n, a, b) => `${a} ^ ${b}`], not: ['u', 'u', (n, a) => `~${a}`], ishl: ['u', 'uu', (n, a, b) => `${a} << ${shift(n, b)}`], ushr: ['u', 'uu', (n, a, b) => `${a} >> ${shift(n, b)}`], ishr: ['i', 'iu', (n, a, b) => `${a} >> ${shift(n, b)}`],
   mov: ['r', 'r', (n, a) => a], movc: ['r', 'urr', (n, c, a, b) => `select(${b}, ${a}, ${c} != ${vec(n, 'u')}())`], nop: null,
   countbits: ['u', 'u', (n, a) => `countOneBits(${a})`], bfrev: ['u', 'u', (n, a) => `reverseBits(${a})`], firstbit_lo: ['u', 'u', (n, a) => `firstTrailingBit(${a})`], firstbit_hi: ['u', 'u', each((a) => `select(countLeadingZeros(${a}), 0xffffffffu, ${a} == 0u)`)], firstbit_shi: ['u', 'i', each((a) => `highest(${a})`)],
-  ubfe: ['u', 'uuu', each((w, o, a) => `extractBits(${a}, ${o} & 31u, ${w} & 31u)`)], ibfe: ['i', 'uui', each((w, o, a) => `extractBits(${a}, ${o} & 31u, ${w} & 31u)`)], bfi: ['u', 'uuuu', each((w, o, a, b) => `insertBits(${b}, ${a}, ${o} & 31u, ${w} & 31u)`)],
+  ubfe: ['u', 'uuu', each((w, o, a) => `extractBits(${a}, ${o} & 31u, ${fits(w, o)})`)], ibfe: ['i', 'uui', each((w, o, a) => `extractBits(${a}, ${o} & 31u, ${fits(w, o)})`)], bfi: ['u', 'uuuu', each((w, o, a, b) => `insertBits(${b}, ${a}, ${o} & 31u, ${fits(w, o)})`)],
   f32tof16: ['u', 'f', each((a) => `pack2x16float(vec2(${a}, 0f))`)], f16tof32: ['f', 'u', each((a) => `unpack2x16float(${a}).x`)],
 };
 const HELP = {
@@ -163,9 +164,28 @@ export function passes(s) {
   return { from, position: s.out.find((e) => e.system === 1), layer };
 }
 
+/* Waiting for the whole group (sync) inside an if or a loop only works when every thread of the group goes the same way.
+   Direct3D takes the program's word for that where the choice comes from the group's shared memory; the browser wants to be
+   sure and refuses the shader. So the first thread decides for all of them, which is the same answer.
+   Gives the instructions whose choice is made that way, and the fences that no thread waits at, inside choices of its own. */
+export function together(ops) {
+  const agree = new Set(), alone = new Set(), all = [], stack = [], OPEN = { if: 1, loop: 1, switch: 1 }, SHUT = { endif: 1, endloop: 1, endswitch: 1 }, waits = (o) => o.name === 'sync' && ((o.t >> 11) & 1) === 1;
+  ops.forEach((o, k) => { if (SHUT[o.name]) stack.pop().end = k; else { all.push({ o, k, up: stack.at(-1) }); if (OPEN[o.name]) stack.push(all.at(-1)); } });
+  const syncs = all.filter((x) => waits(x.o)); if (!syncs.length) { for (const x of all) if (x.o.name === 'sync' && x.up) alone.add(x.o); return { agree, alone }; }
+  const line = (x) => { const l = []; for (let u = x.up; u; u = u.up) l.push(u); return l; }, mark = (x) => { if (agree.has(x.o)) return false; agree.add(x.o); return true; }, held = (x) => x.o.name === 'loop' ? syncs.some((q) => q.k > x.k && q.k < x.end) : agree.has(x.o);
+  for (const x of syncs) for (const u of line(x)) if (u.o.name !== 'loop') mark(u);
+  for (let more = true; more;) { more = false; for (const x of all) { // leaving a loop that waits, or the shader before a wait, is a choice for all of them too
+    const n = x.o.name, up = line(x), to = /^break/.test(n) ? up.find((u) => u.o.name !== 'if') : /^continue/.test(n) ? up.find((u) => u.o.name === 'loop') : null, matters = to ? held(to) : /^retc?$/.test(n) && syncs.some((q) => q.k > x.k || up.some((u) => u.o.name === 'loop' && q.k > u.k && q.k < u.end));
+    if (!matters) continue; const between = to ? up.slice(0, up.indexOf(to)) : up; if (between.some((u) => u.o.name === 'loop' && !held(u))) continue; // threads that go round a different number of times can't agree
+    for (const u of between) if (u.o.name !== 'loop' && mark(u)) more = true; if (n.endsWith('c') && mark(x)) more = true;
+  } }
+  for (const x of all) if (x.o.name === 'sync' && !waits(x.o) && line(x).some((u) => !held(u))) alone.add(x.o);
+  return { agree, alone };
+}
+
 export function write(s, options = {}) {
   const n = needs(s), g = options.group ?? 0, out = [], used = new Set(), code = [], turnOn = new Set(); let pad = '  ', last = 0; const line = (t) => code.push(pad + t), help = (h) => { used.add(h); return h; };
-  const temps = new Map(), ranges = {}, icb = s.ops.find((o) => o.table)?.table, info = `info${g}`;
+  const group = s.stage === 'cs' ? together(s.ops) : { agree: new Set(), alone: new Set() }, temps = new Map(), ranges = {}, icb = s.ops.find((o) => o.table)?.table, info = `info${g}`;
   for (const { name, args, n: m } of s.ops) if (name === 'dcl_indexrange') ranges[args[0].kind] = true; else if (name === 'dcl_temps') temps.count = m[0]; else if (name === 'dcl_indexableTemp') temps.set(m[0], m[1]);
 
   // ---- reading and writing one operand
@@ -218,7 +238,7 @@ export function write(s, options = {}) {
     gather4_po_c: (o, v, [, a, f, r, q, b]) => `textureGatherCompare(${name(r)}, ${sampler(q)}, ${src(a, 'f', [0, 1])} + vec2<f32>(${src(f, 'i', [0, 1])}) / vec2<f32>(textureDimensions(${name(r)}))${layered(v) ? `, i32(round(${src(a, 'f', [2])}))` : ''}, ${src(b, 'f', [0])})`,
   };
   const cell = (a, v, move) => { const k = size(v), t = v.shape.startsWith('1d') ? `vec2<i32>(${src(a, 'i', [0])}, 0i)` : src(a, 'i', [0, 1, 2].slice(0, k)), m = move?.some((q) => q) ? ` + vec${Math.max(2, k)}<i32>(${move.slice(0, Math.max(2, k)).map((q) => q + 'i').join(', ')})` : ''; return `${t}${m}${layered(v) ? `, ${src(a, 'i', [k])}` : ''}`; };
-  const all = (v, x) => (v.depth ? `vec4<f32>(${x}, 0f, 0f, 1f)` : x), test = (o, a) => `${src(a, 'u', [0])} ${o.nonzero ? '!=' : '=='} 0u`, ATOM = { iadd: 'Add', and: 'And', or: 'Or', xor: 'Xor', imax: 'Max', imin: 'Min', umax: 'Max', umin: 'Min', exch: 'Exchange' };
+  const all = (v, x) => (v.depth ? `vec4<f32>(${x}, 0f, 0f, 1f)` : x), choose = (o, x) => { if (!group.agree.has(o)) return x; const id = last++; line(`if (flat_ == 0u) { decided = ${x}; } let d${id} = workgroupUniformLoad(&decided);`); return `d${id}`; }, test = (o, a) => `${choose(o, src(a, 'u', [0]))} ${o.nonzero ? '!=' : '=='} 0u`, ATOM = { iadd: 'Add', and: 'And', or: 'Or', xor: 'Xor', imax: 'Max', imin: 'Min', umax: 'Max', umin: 'Min', exch: 'Exchange' };
 
   function step(o) {
     const { name: op, args: a } = o, [d] = a, p = PLAIN[op];
@@ -257,10 +277,10 @@ export function write(s, options = {}) {
       case 'lod': { const [, c, r, q] = a, v = view(r), k = size(v), at = [0, 1, 2].slice(0, k), id = last++, x = src(c, 'f', at); line(`let z${id} = ${vec(k, 'f')}(textureDimensions(${name(r)})${k === 1 ? '.x' : ''}); let a${id} = dpdx(${x}) * z${id}; let c${id} = dpdy(${x}) * z${id}; let q${id} = vec4<f32>(vec2<f32>(0.5f * log2(max(max(dot(a${id}, a${id}), dot(c${id}, c${id})), 1e-12f))), 0f, 0f);`.replace(/dot\((\w+), \1\)/g, k === 1 ? '$1 * $1' : '$&')); line(`let y${id} = vec4<f32>(clamp(q${id}.x, 0f, f32(textureNumLevels(${name(r)}) - 1u)), q${id}.y, 0f, 0f);`); return put(d, 'f', pick(r, d, `y${id}`)); }
       case 'imm_atomic_alloc': return put(d, 'u', `atomicAdd(&c_${name(a[1])}, 1u)`); case 'imm_atomic_consume': return put(d, 'u', `atomicSub(&c_${name(a[1])}, 1u) - 1u`);
       case 'atomic_cmp_store': case 'imm_atomic_cmp_exch': { const [r, at, c, x] = op === 'atomic_cmp_store' ? a : a.slice(1), id = last++; line(`var y${id} = ${src(c, 'u', [0])}; loop { let z = atomicCompareExchangeWeak(&${spot(r, element(r, at))}, ${src(c, 'u', [0])}, ${src(x, 'u', [0])}); y${id} = z.old_value; if (z.exchanged || z.old_value != ${src(c, 'u', [0])}) { break; } }`); return op.startsWith('imm') ? put(d, 'u', `y${id}`) : undefined; }
-      case 'sync': { const f = (o.t >> 11) & 15; if (f & 6 && !(f & 1)) return line('storageBarrier();'); if (f & 1) line('workgroupBarrier();'); if (f & 12) line('storageBarrier();'); return; }
+      case 'sync': { const f = (o.t >> 11) & 15; if (group.alone.has(o)) return; if (f & 6 && !(f & 1)) return line('storageBarrier();'); if (f & 1) line('workgroupBarrier();'); if (f & 12) line('storageBarrier();'); return; }
       case 'discard': return line(`if (${test(o, d)}) { discard; }`); case 'if': line(`if (${test(o, d)}) {`); pad += '  '; return; case 'else': pad = pad.slice(2); line('} else {'); pad += '  '; return;
       case 'loop': line('loop {'); pad += '  '; return; case 'endif': case 'endloop': pad = pad.slice(2); return line('}'); case 'break': case 'continue': return line(op + ';'); case 'breakc': return line(`if (${test(o, d)}) { break; }`); case 'continuec': return line(`if (${test(o, d)}) { continue; }`); case 'ret': return line('return;'); case 'retc': return line(`if (${test(o, d)}) { return; }`);
-      case 'switch': line(`switch (${src(d, 'i', [0])}) {`); s.cases = [...(s.cases ?? []), { open: false, labels: [], other: false }]; pad += '  '; return;
+      case 'switch': line(`switch (${group.agree.has(o) ? `bitcast<i32>(${choose(o, src(d, 'u', [0]))})` : src(d, 'i', [0])}) {`); s.cases = [...(s.cases ?? []), { open: false, labels: [], other: false }]; pad += '  '; return;
       case 'case': case 'default': { const c = s.cases.at(-1); if (c.open) { pad = pad.slice(2); line('}'); c.open = false; } c.labels.push(op === 'default' ? 'default' : `${src(d, 'i', [0])}`); if (op === 'default') c.other = true; return; }
       case 'endswitch': { const c = s.cases.pop(); if (c.labels.length) begin(c); if (c.open) { pad = pad.slice(2); line('}'); } if (!c.other) line('default: {}'); pad = pad.slice(2); return line('}'); }
     }
@@ -299,6 +319,7 @@ export function write(s, options = {}) {
   for (const [k, v] of n.views) { const id = `t${g}_${k}`; if (/buffer|raw|structured/.test(v.shape)) words(id, 't' + k, v, false); else out.push(`${at(PLACES.view, k)} var ${id}: ${v.depth ? `texture_depth_${SHAPE(v)}` : v.shape.startsWith('2d-ms') ? `texture_multisampled_2d<${T[v.type]}>` : `texture_${SHAPE(v)}<${T[v.type]}>`};`); }
   for (const [k, v] of n.any) { const id = `u${k}`; if (/buffer|raw|structured/.test(v.shape)) words(id, id, v, true); else out.push(`${at(PLACES.any, k)} var ${id}: texture_storage_${SHAPE(v).replace('cube', '2d')}<${options.formats?.[id] ? format(options.formats[id]).name.replace('-srgb', '') : v.type === 'f' ? 'rgba16float' : v.type === 'u' ? 'r32uint' : 'r32sint'}, ${v.read ? 'read_write' : 'write'}>;`); if (v.counts) out.push(`${at(PLACES.count, k)} var<storage, read_write> c_${id}: atomic<u32>;`); }
   for (const [k, v] of tgsm) { const loose = sharedAtomic.has(k); out.push(`var<workgroup> g${k}: array<${loose ? 'atomic<u32>' : 'u32'}, ${v.words}>;`, `fn gw_g${k}(k: u32) -> u32 { return ${loose ? `atomicLoad(&g${k}[k])` : `g${k}[k]`}; }`); }
+  if (group.agree.size) out.push('var<workgroup> decided: u32;');
   if (icb) out.push(`const icb = array<vec4<u32>, ${icb.length / 4}>(${Array.from({ length: icb.length / 4 }, (_, k) => `vec4<u32>(${[...icb.subarray(k * 4, k * 4 + 4)].map((x) => x + 'u').join(', ')})`).join(', ')});`);
 
   // ---- the way in and out

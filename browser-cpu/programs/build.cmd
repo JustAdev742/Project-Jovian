@@ -7,8 +7,9 @@ cl /nologo /std:c++17 /O2 /EHsc /MT /DNOMINMAX /D_CRT_SECURE_NO_WARNINGS /Fo..\b
 cl /nologo /std:c++17 /O2 /EHsc /MT /DNOMINMAX /D_CRT_SECURE_NO_WARNINGS /Fo..\bench\out\ faults.cpp /link /OUT:..\bench\out\faults.exe || exit /b 1
 cl /nologo /std:c++17 /O2 /EHsc /MT /DNOMINMAX /D_CRT_SECURE_NO_WARNINGS /Fo..\bench\out\ wire.cpp /link /OUT:..\bench\out\wire.exe || exit /b 1
 cl /nologo /std:c++17 /O2 /EHsc /MT /DNOMINMAX /D_CRT_SECURE_NO_WARNINGS /Fo..\bench\out\ hills.cpp /link user32.lib gdi32.lib /OUT:..\bench\out\hills.exe || exit /b 1
+cl /nologo /std:c++17 /O2 /EHsc /MT /DNOMINMAX /D_CRT_SECURE_NO_WARNINGS /Fo..\bench\out\ places.cpp /link /OUT:..\bench\out\places.exe || exit /b 1
 if exist ..\bench\out\lanterns.h del ..\bench\out\lanterns.h
-for %%s in (thing_vs:vs_5_0 depth_vs:vs_5_0 whole_vs:vs_5_0 thing_ps:ps_5_0 last_ps:ps_5_0 array_ps:ps_5_0 two_ps:ps_5_0 count_cs:cs_5_0 slice_vs:vs_5_0 slice_gs:gs_5_0 slice_ps:ps_5_0) do for /f "tokens=1,2 delims=:" %%a in ("%%s") do (
+for %%s in (thing_vs:vs_5_0 depth_vs:vs_5_0 whole_vs:vs_5_0 thing_ps:ps_5_0 last_ps:ps_5_0 array_ps:ps_5_0 two_ps:ps_5_0 count_cs:cs_5_0 agree_cs:cs_5_0 slice_vs:vs_5_0 slice_gs:gs_5_0 slice_ps:ps_5_0) do for /f "tokens=1,2 delims=:" %%a in ("%%s") do (
   fxc /nologo /T %%b /E %%a /Vn %%a /Fh ..\bench\out\part.h /Fo ..\bench\out\lanterns-%%a.dxbc lanterns.hlsl >nul || exit /b 1
   type ..\bench\out\part.h >> ..\bench\out\lanterns.h
 )

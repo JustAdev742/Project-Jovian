@@ -27,6 +27,19 @@ groupshared uint shared_[16];
     switch (id.x & 3) { case 0: x += 7; break; case 1: case 2: x = x / 3 + x % 11; break; default: x = (uint)f16tof32(x & 0x7bff); break; } sheet[uint2(id.x & 7, id.x >> 3)] = float4((x & 255) / 255.0, g.x / 4.0, in_ / 15.0, 1);
 }
 
+// Waiting for the group inside ifs, loops and a switch, where the choice comes from the group's shared memory.
+RWByteAddressBuffer told : register(u0); groupshared uint sum_, most_, way_, own_[8];
+[numthreads(8, 1, 1)] void agree_cs(uint3 id : SV_DispatchThreadID, uint in_ : SV_GroupIndex, uint3 g : SV_GroupID) {
+    uint x = id.x * 2654435761u ^ salt; if (in_ == 0) { sum_ = 0; most_ = 0; way_ = g.x & 3; } own_[in_] = x & 1023; GroupMemoryBarrierWithGroupSync();
+    uint round = 0; [loop] while (round < 12) {
+        GroupMemoryBarrierWithGroupSync(); uint got; InterlockedAdd(sum_, own_[in_] >> 3, got); InterlockedMax(most_, own_[in_]); GroupMemoryBarrierWithGroupSync();
+        uint all_ = sum_; [branch] if (all_ > 1500) break;
+        [branch] if (all_ & 1) { uint next = own_[(in_ + 3) & 7] + 1; GroupMemoryBarrierWithGroupSync(); own_[in_] = next; GroupMemoryBarrierWithGroupSync(); x += own_[(in_ + 1) & 7]; } else { x ^= all_; } round++;
+    }
+    GroupMemoryBarrierWithGroupSync(); [branch] switch (way_) { case 0: x += 5; break; case 1: own_[in_] = x; GroupMemoryBarrierWithGroupSync(); x = own_[7 - in_]; break; default: x -= most_; break; }
+    told.Store(id.x * 16, x); told.Store(id.x * 16 + 4, sum_); told.Store(id.x * 16 + 8, most_); told.Store(id.x * 16 + 12, ((x & 0x3fffffff) << 4) | (round & 15));
+}
+
 struct Flat { float2 uv : TEXCOORD0; float4 at : SV_Position; uint layer : TEXCOORD1; }; struct Slice { float2 uv : TEXCOORD0; float4 at : SV_Position; uint layer : SV_RenderTargetArrayIndex; };
 Flat slice_vs(uint k : SV_VertexID, uint n : SV_InstanceID) { Flat o; o.uv = float2((k << 1) & 2, k & 2); o.at = float4(o.uv * float2(2, -2) + float2(-1, 1), 0, 1); o.layer = n; return o; }
 [maxvertexcount(3)] void slice_gs(triangle Flat i[3], inout TriangleStream<Slice> s) { for (int k = 0; k < 3; k++) { Slice o; o.uv = i[k].uv; o.at = i[k].at; o.layer = i[0].layer; s.Append(o); } }

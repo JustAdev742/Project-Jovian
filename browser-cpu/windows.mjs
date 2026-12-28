@@ -629,7 +629,9 @@ const FUNCTIONS = {
   async DestroyWindow(id) { const w = this.windows.get(id); if (!w) return this.fail(1400); if (w.thread !== this.me.id) return this.fail(5); await this.send(w, WM.DESTROY); this.gone(w); return TRUE; },
   async ShowWindow(id, how) { const w = this.windows.get(id), was = w?.shown; if (w && how && !was) { w.shown = true; this.appear(w); await this.send(w, WM.SIZE, 0, this.spot(w.width, w.height)); if (![4, 7, 8].includes(how)) await front.call(this, w, true); } return was ? 1 : 0; },
   async UpdateWindow(id) { const w = this.windows.get(id); if (w?.stale) await this.send(w, WM.PAINT); return TRUE; }, InvalidateRect(id) { const w = this.windows.get(id); if (w) w.stale = true; return TRUE; },
-  GetMessageW(p, id) { return after(this.next(id), (q) => { this.tell(p, q); return q.message === WM.QUIT ? 0 : 1; }); }, PeekMessageW(p, id) { const flags = this.arg(4); return after(this.threads.yield(), () => { const q = this.message(id); if (!q) return 0; this.tell(p, q); if (!(flags & 1)) this.queue.unshift(q); return 1; }); },
+  GetMessageW(p, id) { return after(this.next(id), (q) => { this.tell(p, q); return q.message === WM.QUIT ? 0 : 1; }); }, 
+  // The upper half says which kinds are wanted. Only what other programs send directly (0x40) never comes here, and Unreal asks for just that while it loads.
+  PeekMessageW(p, id) { const flags = this.arg(4), kinds = flags >>> 16; return after(this.threads.yield(), () => { if (kinds === 0x40) return 0; const q = this.message(id); if (!q) return 0; this.tell(p, q); if (!(flags & 1)) this.queue.unshift(q); return 1; }); },
   GetMessageA(...a) { return FUNCTIONS.GetMessageW.apply(this, a); }, PeekMessageA(...a) { return FUNCTIONS.PeekMessageW.apply(this, a); },
   TranslateMessage(p) { const q = this.me.last; if (q?.message !== WM.KEYDOWN || !q.more) return 0; this.queue.unshift({ ...q, message: WM.CHAR, a: q.more, more: 0 }); return 1; },
   DispatchMessageW(p) { const id = this.u64(p), w = this.windows.get(id), message = this.u32(p + 8), a = this.m.view.getBigInt64(p + 16, true), b = this.m.view.getBigInt64(p + 24, true); if (message === WM.TIMER && b) return this.m.go(Number(b), undefined, id, message, a, 0); return w ? this.send(w, message, a, b) : 0; },
@@ -643,7 +645,10 @@ const FUNCTIONS = {
   ...both('SetWindowText', function (text, id, p) { const w = this.windows.get(id); if (!w) return this.fail(1400); w.title = text(p); if (w === this.front) this.host.screen?.title(w.title); return TRUE; }), ...both('MessageBox', function (text, id, body, title) { this.host.print(`[${text(title)}] ${text(body)}\n`); return 1; }),
   SetWindowLongPtrW(id, n) { const d = this.windows.get(id)?.data, old = d?.get(n) ?? 0n; d?.set(n, this.raw(2)); return old; }, GetWindowLongPtrW(id, n) { return this.windows.get(id)?.data.get(n) ?? 0; },
   LoadCursorW: () => 0x20, LoadCursorA: () => 0x20, LoadIconW: () => 0x24, LoadIconA: () => 0x24, SetCursor: () => 0x20, SetCapture(id) { const old = this.captured ?? 0; this.captured = id; return old; }, GetCapture() { return this.captured ?? 0; }, ReleaseCapture() { this.captured = 0; return TRUE; }, ShowCursor(on) { this.cursor = (this.cursor ?? 0) + (on ? 1 : -1); this.host.screen?.hold(this.cursor < 0); return this.cursor; }, ClipCursor: yes, SetCursorPos: yes, GetCursorPos(p) { this.set32(p, this.pointer[0]); this.set32(p + 4, this.pointer[1]); return TRUE; }, ScreenToClient: yes, ClientToScreen: yes,
-  GetSystemMetrics: (n) => ({ 0: 1920, 1: 1080, 5: 1, 6: 1, 7: 8, 8: 8, 4: 23 })[n] ?? 0, GetForegroundWindow() { return this.focus?.id ?? 0; }, GetFocus() { return this.focus?.id ?? 0; }, async SetFocus(id) { const old = this.focus?.id ?? 0, w = this.windows.get(id); if (w && w.id !== old) await front.call(this, w); return old; }, GetActiveWindow() { return this.focus?.id ?? 0; }, async SetForegroundWindow(id) { const w = this.windows.get(id); if (!w) return this.fail(1400); if (w !== this.focus) await front.call(this, w); return TRUE; },
+  
+  // 78 and 79 are the size of all screens together. Unreal lays its map for finding the button under the mouse over that:
+  // with 0 by 0 every click misses.
+  GetSystemMetrics: (n) => ({ 0: 1920, 1: 1080, 4: 23, 5: 1, 6: 1, 7: 8, 8: 8, 11: 32, 12: 32, 13: 32, 14: 32, 19: 1, 36: 4, 37: 4, 43: 3, 49: 16, 50: 16, 68: 4, 69: 4, 75: 1, 78: 1920, 79: 1080, 80: 1, 81: 1 })[n] ?? 0, GetForegroundWindow() { return this.focus?.id ?? 0; }, GetFocus() { return this.focus?.id ?? 0; }, async SetFocus(id) { const old = this.focus?.id ?? 0, w = this.windows.get(id); if (w && w.id !== old) await front.call(this, w); return old; }, GetActiveWindow() { return this.focus?.id ?? 0; }, async SetForegroundWindow(id) { const w = this.windows.get(id); if (!w) return this.fail(1400); if (w !== this.focus) await front.call(this, w); return TRUE; },
   GetKeyState(n) { const k = this.keys[n & 255]; return (k & 0x80 ? 0xff80 : 0) | (k & 1); }, GetAsyncKeyState(n) { for (let e; (e = this.host.screen?.next(0));) this.happened(e); return this.keys[n & 255] & 0x80 ? 0x8000 : 0; },
   RegisterRawInputDevices(p, n) { for (let k = 0; k < n; k++) { const at = p + k * 16, what = this.u16(at + 2); if (this.u32(at + 4) & 1) this.moves.delete(what); else this.moves.set(what, true); } return TRUE; },
   GetRawInputData(h, what, to, size) {
@@ -654,7 +659,7 @@ const FUNCTIONS = {
   },
 
   // ---- drawing
-  GetDC: (id) => id || 1, GetStockObject: (n) => 0x30 + n, CreateSolidBrush: () => 0x40, DeleteObject: yes, FillRect: yes,
+  GetDC: (id) => id || 1, GetStockObject: (n) => 0x30 + n, CreateSolidBrush: () => 0x40, DeleteObject(h) { if (this.handles.get(h)?.outline) this.handles.delete(h); return TRUE; }, FillRect: yes,
   BeginPaint(id, p) { const w = this.windows.get(id); this.zero(p, 72); this.set64(p, id); if (w) { w.stale = false; this.rect(p + 12, 0, 0, w.width, w.height); } return id; },
   StretchDIBits(dc, x, y, width) {
     const height = this.arg(4), across = this.arg(7), down = this.arg(8);
