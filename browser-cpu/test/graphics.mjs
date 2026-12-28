@@ -6,11 +6,12 @@ import { Disk, Windows } from '../windows.mjs';
 import { Card } from '../gpu.mjs';
 
 const get = async (f) => { const r = await fetch(f); if (!r.ok) throw new Error('not found: ' + f); return r; };
-self.onmessage = async ({ data: { program = 'lanterns', args = '--check', near = 3, watch = 0 } }) => {
+self.onmessage = async ({ data: { program = 'lanterns', args = '--check', near = 3, watch = 0, wide } }) => {
   const complaints = [], idle = new Int32Array(new SharedArrayBuffer(4)); let text = '', error, card;
   try {
     const [bytes, wanted] = await Promise.all([get(`../programs/${program}.exe`).then((r) => r.arrayBuffer()), get(`../programs/${program}-windows.txt`).then((r) => r.text())]);
-    card = await Card.open(null, { log: (s) => { complaints.push(s.slice(0, 1500)); postMessage({ complaint: s.slice(0, 1500) }); } }); const checks = [];
+    card = await Card.open(null, { log: (s) => { complaints.push(s.slice(0, 1500)); postMessage({ complaint: s.slice(0, 1500) }); } }); const checks = []; if (wide !== undefined) card.wideFrom = wide; // sizes from which only the used part of a buffer is sent: 1 tests that with every buffer
+   
     card.check = (m, code, o) => checks.push(m.getCompilationInfo().then((i) => { const bad = i.messages.filter((x) => x.type === 'error'); if (bad.length) complaints.push(`${o.stage}: ${bad.slice(0, 3).map((x) => `${x.message} | ${code.split('\n')[x.lineNum - 1]?.slice(0, 300)}`).join('\n')}`); }));
     if (watch) for (const k of ['begin_', 'buffer', 'texture', 'shader', 'write', 'written', 'fill', 'read', 'clear', 'clearDepth', 'smaller', 'copyAll', 'copy', 'draw', 'compute', 'begin', 'end', 'answer', 'flush']) { // for finding faults: which calls came last
       const f = card[k]; let n = 0; card[k] = function (...a) { if (n++ < watch) postMessage({ call: k }); const r = f.apply(this, a); if (r instanceof Promise) { postMessage({ call: k + ' waits' }); r.then(() => postMessage({ call: k + ' has it' }), (e) => postMessage({ call: k + ' failed: ' + e.message })); } return r; };

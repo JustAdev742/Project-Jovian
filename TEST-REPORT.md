@@ -2,6 +2,29 @@
 
 What is verified, how, and what is not. Update with every release. Newest first.
 
+## 2026-12-28 (2.3.0: players in a browser tab can join a host)
+
+**Automated:** backend tests (495 passed) and launcher tests (55 passed, 3 ignored). The browser layer: its test programs and network test give the same
+output as on Windows, and 400 generated programs show no difference.
+
+**Verified with the real 1.10 build** (throwaway server, hidden host, the player in a headless Chrome on the same PC)
+- the player's own 1.10 ran inside the tab. It signed in, pressed Play and joined through the relay, with no helper program
+- it went through the warm-up, rode the bus, jumped out with Space, opened its glider, landed and was still connected 170 s later
+- the match server kept 60 updates a second, usual worst gap about 20 ms
+- pictures a second on a Ryzen 7 250 with its built-in graphics, 1920 x 1080, lowest settings: 56 in the lobby, 29 to 31 on the island,
+  17 to 24 in the air, 30 after landing. As a weak device (1280 x 720, told it has 2 GB): 58 in the lobby, 22 to 30 in the air, 34 on the ground
+- a hidden host that waits for players hands back memory it doesn't use when the PC is short: 2.2 to 2.6 GB down to about 0.2 GB
+
+**Fixed on the way**
+- the tab froze for good when the bus started, because the layer never told the game where memory ends
+- everything in the shade was black: the game couldn't read one size of a picture while drawing another
+- the game stopped when it asked again whether something was visible before the last answer had come
+
+**Not verified**
+- a tab player on the live server with a real account; host and tab on different PCs; a match played to its end
+- real phones and old laptops. Sound doesn't exist in the tab yet
+- 7.40: there is no 7.40 on the dev PC
+
 ## 2026-12-27 (2.2.1: 1.10 matches play past the lobby)
 
 **Automated, all passing:** backend 483 tests, launcher 54 unit tests.

@@ -8,6 +8,7 @@ import Fastify, { type FastifyInstance } from 'fastify';
 import formbody from '@fastify/formbody';
 
 const DB = path.join(os.tmpdir(), `nova-community-routes-${process.pid}.db`);
+for (const end of ['', '-wal', '-shm']) fs.rmSync(DB + end, { force: true }); // left by a run that was cut off and had the same number
 process.env.NOVA_DB_PATH = DB;
 process.env.NOVA_AC_ADMIN_SECRET = 'test-admin';
 

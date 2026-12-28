@@ -3,18 +3,19 @@
 import { THREAD, OWN, OWNS } from './decode.mjs';
 import { Modules } from './modules.mjs';
 import { PAUSES } from './machine.mjs';
-import { FAULT, ODD, XMMS } from './translate.mjs';
-import { Ended, Threads, after } from './threads.mjs';
-import { MORE, ORDINALS, SYSTEM_WAITS, frame } from './system.mjs';
+import { FAULT, ODD, REGS, XMMS } from './translate.mjs';
+import { BEGAN, Ended, TURN, Threads, after } from './threads.mjs';
+import { F64 } from './wasm.mjs';
+import { MORE, ORDINALS, SCREEN, SYSTEM_WAITS, frame } from './system.mjs';
 import { NETWORK, NETWORK_WAITS } from './network.mjs';
 import { Space, whole } from './space.mjs';
 import { DRAWING } from './drawing.mjs';
-import { OBJECTS } from './objects.mjs';
+import { OBJECTS, at, back } from './objects.mjs';
 import { DIRECT3D, GRAPHICS_WAITS, bridge } from './direct3d.mjs';
 
 const dllName = (name) => name.toLowerCase().replace(/^.*[\\/]/, '').replace(/\.dll$/, '');
 const HARMLESS = new Set([0x406d1388, 0x40010006, 0x4001000a]); // these only tell a debugger something: the name of a thread, a line of text
-const SHARED = 0x7ffe0000, PROCESS = THREAD + 0x1000, GB4 = 4294967296;
+const SHARED = 0x7ffe0000, PROCESS = THREAD + 0x1000, GB4 = 4294967296, LAST = GB4 - 65536; // LAST: where the memory that a program can have ends
 const OUT = 0x14, ERR = 0x18, IN = 0x10; // the three standard handles
 const NOT_FOUND = 2, NO_MODULE = 126, NO_FUNCTION = 127, BAD_HANDLE = 6, BAD_ARGUMENT = 87, TOO_SMALL = 122, NO_MORE = 18;
 const WM = { CREATE: 1, DESTROY: 2, SIZE: 5, ACTIVATE: 6, ACTIVATEAPP: 0x1c, SETFOCUS: 7, KILLFOCUS: 8, PAINT: 0xf, CLOSE: 0x10, QUIT: 0x12, ERASE: 0x14, NCCREATE: 0x81, INPUT: 0xff, KEYDOWN: 0x100, KEYUP: 0x101, CHAR: 0x102, TIMER: 0x113, MOVE: 0x200, WHEEL: 0x20a };
@@ -25,7 +26,8 @@ export class Exit extends Error { constructor(code) { super('the program ended w
 // Files the program can see, by their full path in small letters. What it writes stays here until the page saves it.
 export class Disk {
   constructor() { this.files = new Map(); }
-  add(path, size, read) { this.files.set(path.toLowerCase(), { path, size, read }); } // read(from, bytes to fill) -> how many
+  // read(from, bytes to fill) -> how many. soon(from, how many) -> null when read() has it at hand, or a promise: of the bytes, or of nothing when read() has it then
+  add(path, size, read, soon) { this.files.set(path.toLowerCase(), { path, size, read, soon }); }
   keep(path, data = new Uint8Array(0)) {
     const f = { path, size: data.length, data, changed: true, read: (from, to) => { const part = f.data.subarray(from, Math.min(f.size, from + to.length)); to.set(part); return part.length; } };
     f.write = (from, bytes) => {
@@ -39,15 +41,18 @@ export class Disk {
 }
 
 // host: { print(text), wait(milliseconds), disk, screen } ; screen: { open, title, frame, next(milliseconds), hold }
+const FREE = 0; // see places()
 export class Windows {
   constructor(machine, host) {
+    if (host.size) [SCREEN[0], SCREEN[1]] = host.size;
     this.m = machine; this.host = host; this.disk = host.disk ?? new Disk();
     this.home = this.cwd = 'C:\\nova'; this.near = []; this.extra = ''; this.handles = new Map(); this.free = 0x100; this.slots = 1; this.cleaners = new Map(); this.sleepers = []; this.homes = []; this.known = new Map(); this.modules = new Modules(this, PROCESS); this.functions = FUNCTIONS;
     this.pools = new Map(); this.sizes = new Map(); this.space = new Space((size) => machine.reserve(size)); machine.left = (at, size) => this.space.put(at, size); this.variables = new Map([['SystemRoot', 'C:\\Windows'], ['TEMP', 'C:\\nova\\temp']]);
     this.classes = new Map(); this.windows = new Map(); this.queue = []; this.quits = new Map(); this.timers = new Map(); this.keys = new Uint8Array(256); this.pointer = [0, 0]; this.moves = new Map(); this.used = new Map();
     this.kin = (o, id) => bridge(this, o, id); this.libraries = new Map(); this.unstarted = []; // DLLs from the program's own folder
     this.began = performance.now();
-    this.threads = new Threads(machine, { idle: (ms) => this.idle(ms), due: () => { let soon = Infinity; for (const t of this.timers.values()) soon = Math.min(soon, t.next); return soon; } });
+    this.threads = new Threads(machine, { idle: (ms) => this.idle(ms), away: (ms) => this.away(ms), breathe: host.breathe, due: () => { let soon = Infinity; for (const t of this.timers.values()) soon = Math.min(soon, t.next); return soon; } });
+    this.threads.guest = () => (this.gpu?.compiling ?? 0) > 0;
     this.handlers = []; machine.raise = () => { const v = machine.view, [at, on, code] = [0, 8, 16].map((n) => Number(v.getBigUint64(FAULT + n, true))); return this.raise(code, at, on, Number(machine.regs[4]), 0, code !== 0x80000003 ? [] : [at === on ? 0 : machine.regs[0]]); };
     machine.spin = () => { this.clock(); return this.threads.yield(true); }; this.threads.turn = () => { this.clock(); this.net?.pull(); };
   }
@@ -60,15 +65,31 @@ export class Windows {
     this.host.wait(Math.min(ms, 1000)); return true;
   }
 
+  async away(ms) { // the same while the browser has something to finish for a thread, such as a picture. It can only do that when nothing holds it up
+    if (this.net?.pull()) return; const e = this.host.screen && this.windows.size ? this.host.screen.next(0) : null; if (e) { this.happened(e); return; }
+    await (this.host.rest ?? ((n) => new Promise((r) => { setTimeout(r, n); })))(Math.min(ms, 50));
+  }
+  readIn(f, o, to, n, done, bytes, h = -1) { // the end of ReadFile
+    let got = 0; const take = (from, size) => { if (!bytes) return f.file.read(from, this.m.bytes.subarray(to, to + size)); this.m.bytes.set(bytes, to); return bytes.length; };
+    if (o && f?.file) {
+      const from = this.u32(o + 16) + this.u32(o + 20) * GB4; got = from < f.file.size ? take(from, Math.min(n, f.file.size - from)) : 0;
+      const none = n > 0 && !got; this.set64(o, none ? 0xc0000011 : 0); this.set64(o + 8, got); const e = this.handles.get(this.u64(o + 24)); if (e) e.set = true;
+      if (done) this.set32(done, got); return none ? this.fail(38) : TRUE;
+    }
+    if (h === IN) got = 0; else if (!f?.file) return this.fail(BAD_HANDLE); else { got = take(f.at, Math.min(n, Math.max(0, f.file.size - f.at))); f.at += got; }
+    if (done) this.set32(done, got); return TRUE;
+  }
+  outside(value, why) { return value instanceof Promise ? this.threads.outside(value, why) : value; }
+
   // ---- memory, seen from the program's side
   u8(p) { return this.m.view.getUint8(p); }
   u16(p) { return this.m.view.getUint16(p, true); }
   u32(p) { return this.m.view.getUint32(p, true); }
   i32(p) { return this.m.view.getInt32(p, true); }
-  u64(p) { return Number(this.m.view.getBigUint64(p, true)); }
+  u64(p) { const v = this.m.view; return v.getUint32(p, true) + v.getUint32(p + 4, true) * GB4; }
   set16(p, v) { this.m.view.setUint16(p, v, true); }
   set32(p, v) { this.m.view.setUint32(p, v, true); }
-  set64(p, v) { this.m.view.setBigInt64(p, BigInt(v), true); }
+  set64(p, v) { const m = this.m.view; if (Number.isSafeInteger(v)) { m.setUint32(p, v, true); m.setInt32(p + 4, Math.floor(v / GB4), true); } else m.setBigInt64(p, BigInt(v), true); }
   wide(p, n = -1) { let s = ''; if (!p) return s; for (let k = 0; n < 0 || k < n; k++) { const c = this.u16(p + k * 2); if (!c && n < 0) break; s += String.fromCharCode(c); } return s; }
   narrow(p, n = -1) { if (!p) return ''; if (n < 0) for (n = 0; this.u8(p + n); n++); return latin.decode(this.m.bytes.slice(p, p + n)); }
   putWide(p, s, end = true) { for (let k = 0; k < s.length; k++) this.set16(p + k * 2, s.charCodeAt(k)); if (end) this.set16(p + s.length * 2, 0); }
@@ -77,9 +98,9 @@ export class Windows {
   zero(p, n) { this.m.bytes.fill(0, p, p + n); }
 
   // ---- what a function was called with, past the first four; and the exact bits where they matter
-  at(n) { return Number(this.m.regs[4]) + 8 + n * 8; }
+  at(n) { return this.m.words[(REGS >> 2) + 8] + 8 + n * 8; } // register 4 is the stack, which lies in the first 4 GB
   arg(n) { return this.i32(this.at(n)); }
-  ptr(n) { return Number(this.m.view.getBigInt64(this.at(n), true)); }
+  ptr(n) { const v = this.m.view, p = this.at(n); return v.getUint32(p, true) + v.getInt32(p + 4, true) * GB4; }
   raw(n) { return n < 4 ? this.m.regs[[1, 2, 8, 9][n]] : this.m.view.getBigInt64(this.at(n), true); }
   fail(code, result = 0) { this.set32(THREAD + 0x68, code); return result; }
 
@@ -117,10 +138,11 @@ export class Windows {
     }
     return a;
   }
-  entry(name, call, dll) { // an address that the program can call
+  entry(name, call, dll, quick = call && Object.hasOwn(QUICK, name) ? QUICK[name] : null) { // an address that the program can call
     const count = { calls: 0 };
     this.used.set(name, count);
-    return this.m.host(call ? (m, ...v) => { if (!(count.calls++ & 63)) this.clock(); if (this.trace) this.trace(name, v); return call.call(this, Number(v[0]), Number(v[1]), Number(v[2]), Number(v[3])) ?? 0; } : () => { throw new Error(`a Windows function this layer does not have yet: ${name} (${dll})`); }, WAITS.has(name), LEAPS.has(name), call && Object.hasOwn(QUICK, name) ? QUICK[name] : null);
+    const timed = call && this.meter ? (...v) => { const from = performance.now(); try { return call.call(this, ...v); } finally { count.ms = (count.ms ?? 0) + performance.now() - from; } } : call; // for finding waste
+    return this.m.host(call ? (a, b, c, d) => { if (!(count.calls++ & 63)) this.clock(); if (this.trace) this.trace(name, [a, b, c, d]); return timed.call(this, a, b, c, d) ?? 0; } : () => { throw new Error(`a Windows function this layer does not have yet: ${name} (${dll})`); }, WAITS.has(name), LEAPS.has(name), quick);
   }
   // A DLL that came with the program. Windows' own are never loaded, also where a program brings a copy: they talk to
   // the real Windows underneath. The C runtime is an ordinary DLL behind a dozen names.
@@ -159,6 +181,24 @@ export class Windows {
     put(8, low + room + 4096); put(0x10, low); put(0x30, THREAD); put(0x40, 4); put(0x48, h); put(0x58, t.list); put(0x60, PROCESS);
     this.homes.forEach((_, k) => this.block(t, k));
     return t;
+  }
+  // All of memory as a list of places, each up to the next: a block that was handed out, a gap, a program or DLL, or what
+  // the layer keeps for itself. Made anew only when something has changed, for programs walk through all of it.
+  places() {
+    const s = this.space, m = this.m, files = [this.exe, ...this.libraries.values()].filter((f) => f?.size), key = `${s.changes} ${files.length} ${m.top}`;
+    if (this.map?.key === key) return this.map;
+    const known = [[0, 65536, FREE], ...[...s.used].map(([at, n]) => [at, at + n, 0x20000]), ...[...s.starts].map(([at, n]) => [at, at + n, FREE]), ...files.map((f) => [f.base, f.base + whole(f.size), 0x1000000])];
+    if (m.fixed && m.fixed.from >= m.top) known.push([m.fixed.from, m.fixed.to, 0x20000]); known.sort((a, b) => a[0] - b[0]);
+    const list = []; let at = 0; const rest = (to) => { for (const [end, kind] of [[Math.min(to, m.top), 0x20000], [to, FREE]]) if (end > at) { list.push([at, end, kind]); at = end; } };
+    for (const [from, to, kind] of known) { rest(from); if (to > at) { list.push([at, to, kind]); at = to; } }
+    rest(LAST); return (this.map = { key, list });
+  }
+  query(p, to, n) { // VirtualQuery
+    if (n < 48) return this.fail(24); if (p >= LAST || p < 0) return this.fail(87);
+    const { list } = this.places(); let a = 0, b = list.length - 1; while (a < b) { const k = (a + b + 1) >> 1; if (list[k][0] <= p) a = k; else b = k - 1; }
+    const [at, end, kind] = list[a], page = p - (p % 4096), free = kind === FREE; this.zero(to, 48);
+    this.set64(to, page); this.set64(to + 24, end - page); this.set32(to + 32, free ? 0x10000 : 0x1000); this.set32(to + 36, free ? 1 : 4);
+    if (!free) { this.set64(to + 8, at); this.set32(to + 16, 4); this.set32(to + 40, kind); } return 48;
   }
   region(size) { return FUNCTIONS.VirtualAlloc.call(this, 0, size, 0x3000); }
   async told(why) { // tells the program's files that a thread begins (2) or ends (3), as Windows does
@@ -344,9 +384,7 @@ function waitMany(n, list, all, ms) {
 }
 // A lock lies in the program's memory: who has it at +16, how many times at +12, and at +8 what older code looks at.
 const slot = function () { return this.slots < OWNS ? this.slots++ : this.fail(1450, 0xffffffff); };
-// The functions that games call millions of times a second, as WebAssembly: the usual case of each. The rest goes to the
-// ordinary one below. Handed over: 0 the stack, 1 to 4 the first four numbers. Given back: where to go on, and the result.
-const back = (c, value) => { c.get(0).op('i32.wrap_i64').mem('i64.load'); value(c); return c.op('return'); }, at = (c, k) => c.get(k).op('i32.wrap_i64');
+// The functions that games call millions of times a second, as WebAssembly (see objects.mjs for how they are written).
 const owned = (c) => { // the thread's own value number rcx
   at(c, 1).i32(OWNS).op('i32.lt_u').if(); c.i32(0).i32(0).mem('i32.store', THREAD + 0x68); back(c, () => at(c, 1).i32(3).op('i32.shl').mem('i64.load', OWN)).end();
 };
@@ -354,7 +392,13 @@ const taken = (answer) => (c) => { // a lock that is free, or that this thread h
   at(c, 1).mem('i64.load', 16).op('i64.eqz'); at(c, 1).mem('i64.load', 16).i32(0).mem('i64.load', THREAD + 0x48).op('i64.eq', 'i32.or').if();
   at(c, 1).i32(0).mem('i64.load', THREAD + 0x48).mem('i64.store', 16); at(c, 1); at(c, 1).mem('i32.load', 12).i32(1).op('i32.add').mem('i32.store', 12); at(c, 1).i32(0).mem('i32.store', 8); back(c, () => c.i64(answer)).end();
 };
+const kept = (c) => { at(c, 1).i32(OWNS).op('i32.lt_u').if(); at(c, 1).i32(3).op('i32.shl').get(2).mem('i64.store', OWN); back(c, () => c.i64(1)).end(); }; // puts rdx there
 const QUICK = {
+  TlsSetValue: kept, FlsSetValue: kept,
+  QueryPerformanceCounter(c) { // unless the thread's turn is over
+    const t = c.local(F64); c.call(1).tee(t).i32(0).mem('f64.load', BEGAN).op('f64.sub').f64(TURN).op('f64.lt').if();
+    at(c, 1).get(t).f64(1e6).op('f64.add').f64(10000).op('f64.mul', 'i64.trunc_sat_f64_s').mem('i64.store'); back(c, () => c.i64(1)).end();
+  },
   TlsGetValue: owned, FlsGetValue: owned, EnterCriticalSection: taken(0), TryEnterCriticalSection: taken(1),
   LeaveCriticalSection(c) {
     at(c, 1).mem('i32.load', 12).i32(1).op('i32.gt_s').if(); at(c, 1); at(c, 1).mem('i32.load', 12).i32(1).op('i32.sub').mem('i32.store', 12); c.op('else'); // had it more than once
@@ -438,7 +482,7 @@ const className = (text, p) => (p < 65536 ? p : text(p).toLowerCase());
 
 // Functions during which others may go on, or that call the program back: these are the ones that may return a promise.
 const LEAPS = new Set(['RaiseException']);
-const WAITS = new Set(('ExitThread LoadLibraryA LoadLibraryW LoadLibraryExA LoadLibraryExW EnterCriticalSection TryEnterCriticalSection AcquireSRWLockExclusive AcquireSRWLockShared SleepConditionVariableCS SleepConditionVariableSRW WaitOnAddress WaitForThreadpoolWorkCallbacks '
+const WAITS = new Set(('ReadFile ExitThread LoadLibraryA LoadLibraryW LoadLibraryExA LoadLibraryExW EnterCriticalSection TryEnterCriticalSection AcquireSRWLockExclusive AcquireSRWLockShared SleepConditionVariableCS SleepConditionVariableSRW WaitOnAddress WaitForThreadpoolWorkCallbacks '
   + 'WaitForSingleObject WaitForSingleObjectEx WaitForMultipleObjects WaitForMultipleObjectsEx Sleep SleepEx SwitchToThread InitOnceExecuteOnce InitOnceBeginInitialize QueryPerformanceCounter CreateWindowExW CreateWindowExA DefWindowProcW DefWindowProcA DestroyWindow ShowWindow SetFocus SetForegroundWindow '
   + 'UpdateWindow GetMessageW GetMessageA PeekMessageW PeekMessageA DispatchMessageW DispatchMessageA SendMessageW').split(' '));
 export // How many processor cores a program is told of. Threads take turns on one, but with fewer than two Unreal makes no thread
@@ -501,9 +545,11 @@ const FUNCTIONS = {
     if (!this.handlers.length && HARMLESS.has(code)) { this.m.regs[4] = BigInt(sp + 8); this.set64(ODD, back); return; }
     return this.raise(code, back, back, sp + 8, (flags & 1) | 0x80, list ? Array.from({ length: Math.min(n, 15) }, (_, k) => this.m.view.getBigInt64(list + k * 8, true)) : []);
   },
-  GetSystemInfo(p) { this.zero(p, 48); this.set16(p, 9); this.set32(p + 4, 4096); this.set64(p + 8, 65536); this.set64(p + 16, 0x7ffeffff); this.set64(p + 24, 2 ** CORES - 1); this.set32(p + 32, CORES); this.set32(p + 36, 8664); this.set32(p + 40, 65536); },
+  GetSystemInfo(p) { this.zero(p, 48); this.set16(p, 9); this.set32(p + 4, 4096); this.set64(p + 8, 65536); this.set64(p + 16, LAST - 1); this.set64(p + 24, 2 ** CORES - 1); this.set32(p + 32, CORES); this.set32(p + 36, 8664); this.set32(p + 40, 65536); },
   GetNativeSystemInfo(p) { FUNCTIONS.GetSystemInfo.call(this, p); },
-  GlobalMemoryStatusEx(p) { this.zero(p + 4, 60); this.set32(p + 4, 25); [4, 3, 4, 3, 4, 3].forEach((gb, k) => this.set64(p + 8 + k * 8, gb * 2 ** 30)); return TRUE; },
+  GlobalMemoryStatusEx(p) { // what the device has, up to the 4 GB that a tab can give: a program with settings for less memory chooses them by this
+    const all = Math.max(1, Math.min(4, this.host.memory ?? 4)); this.zero(p + 4, 60); this.set32(p + 4, 25); [all, all * 0.75, 4, 3, 4, 3].forEach((gb, k) => this.set64(p + 8 + k * 8, gb * 2 ** 30)); return TRUE;
+  },
 
   // ---- memory
   GetProcessHeap: () => 1, HeapCreate: () => 1, HeapDestroy: yes, HeapSetInformation: yes, HeapValidate: yes,
@@ -521,7 +567,7 @@ const FUNCTIONS = {
   },
   VirtualFree(p, n, how) { if (how & 0x8000) this.space.give(p); return TRUE; },
   VirtualProtect(p, n, how, old) { this.set32(old, 4); this.m.forget(p - (p % 4096), Math.ceil((p + n) / 4096) * 4096); return TRUE; },
-  VirtualQuery(p, to, n) { this.zero(to, 48); this.set64(to, p - (p % 4096)); this.set64(to + 8, p - (p % 65536)); this.set32(to + 16, 4); this.set64(to + 24, 4096); this.set32(to + 32, 0x1000); this.set32(to + 36, 4); this.set32(to + 40, 0x20000); return 48; },
+  VirtualQuery(p, to, n) { return this.query(p, to, n); },
 
   // ---- threads, and waiting for each other
   CreateThread(attributes, size, start) {
@@ -581,15 +627,13 @@ const FUNCTIONS = {
     if (done) this.set32(done, n); return TRUE;
   },
   WriteConsoleW(h, from, n, done) { this.host.print(this.wide(from, n)); if (done) this.set32(done, n); return TRUE; },
-  ReadFile(h, to, n, done) {
-    const f = this.handles.get(h), o = this.ptr(4); n >>>= 0; let got = 0;
-    if (o && f?.file) {
-      const from = this.u32(o + 16) + this.u32(o + 20) * GB4; got = from < f.file.size ? f.file.read(from, this.m.bytes.subarray(to, to + Math.min(n, f.file.size - from))) : 0;
-      const none = n > 0 && !got; this.set64(o, none ? 0xc0000011 : 0); this.set64(o + 8, got); const e = this.handles.get(this.u64(o + 24)); if (e) e.set = true;
-      if (done) this.set32(done, got); return none ? this.fail(38) : TRUE;
+  ReadFile(h, to, n, done) { // only the thread that asked waits for the file
+    const f = this.handles.get(h), o = this.ptr(4), file = f?.file; n >>>= 0;
+    if (file?.soon) {
+      const from = o ? this.u32(o + 16) + this.u32(o + 20) * GB4 : f.at, size = Math.min(n, file.size - from), wait = size > 0 ? file.soon(from, size) : null;
+      if (wait) return this.outside(wait, 'reading a file').then((bytes) => this.readIn(f, o, to, n, done, bytes));
     }
-    if (h === IN) got = 0; else if (!f?.file) return this.fail(BAD_HANDLE); else { got = f.file.read(f.at, this.m.bytes.subarray(to, to + Math.min(n, Math.max(0, f.file.size - f.at)))); f.at += got; }
-    if (done) this.set32(done, got); return TRUE;
+    return this.readIn(f, o, to, n, done, null, h);
   },
   SetFilePointerEx(h, by, to, from) { const f = this.handles.get(h); if (!f?.file) return this.fail(BAD_HANDLE); const p = by + (from === 1 ? f.at : from === 2 ? f.file.size : 0); if (p < 0) return this.fail(131); f.at = p; if (to) this.set64(to, p); return TRUE; },
   GetFileSizeEx(h, to) { const f = this.handles.get(h); if (!f?.file) return this.fail(BAD_HANDLE); this.set64(to, f.file.size); return TRUE; },
@@ -647,7 +691,7 @@ const FUNCTIONS = {
   
   // 78 and 79 are the size of all screens together. Unreal lays its map for finding the button under the mouse over that:
   // with 0 by 0 every click misses.
-  GetSystemMetrics: (n) => ({ 0: 1920, 1: 1080, 4: 23, 5: 1, 6: 1, 7: 8, 8: 8, 11: 32, 12: 32, 13: 32, 14: 32, 19: 1, 36: 4, 37: 4, 43: 3, 49: 16, 50: 16, 68: 4, 69: 4, 75: 1, 78: 1920, 79: 1080, 80: 1, 81: 1 })[n] ?? 0, GetForegroundWindow() { return this.focus?.id ?? 0; }, GetFocus() { return this.focus?.id ?? 0; }, async SetFocus(id) { const old = this.focus?.id ?? 0, w = this.windows.get(id); if (w && w.id !== old) await front.call(this, w); return old; }, GetActiveWindow() { return this.focus?.id ?? 0; }, async SetForegroundWindow(id) { const w = this.windows.get(id); if (!w) return this.fail(1400); if (w !== this.focus) await front.call(this, w); return TRUE; },
+  GetSystemMetrics: (n) => ({ 0: SCREEN[0], 1: SCREEN[1], 4: 23, 5: 1, 6: 1, 7: 8, 8: 8, 11: 32, 12: 32, 13: 32, 14: 32, 19: 1, 36: 4, 37: 4, 43: 3, 49: 16, 50: 16, 68: 4, 69: 4, 75: 1, 78: SCREEN[0], 79: SCREEN[1], 80: 1, 81: 1 })[n] ?? 0, GetForegroundWindow() { return this.focus?.id ?? 0; }, GetFocus() { return this.focus?.id ?? 0; }, async SetFocus(id) { const old = this.focus?.id ?? 0, w = this.windows.get(id); if (w && w.id !== old) await front.call(this, w); return old; }, GetActiveWindow() { return this.focus?.id ?? 0; }, async SetForegroundWindow(id) { const w = this.windows.get(id); if (!w) return this.fail(1400); if (w !== this.focus) await front.call(this, w); return TRUE; },
   GetKeyState(n) { const k = this.keys[n & 255]; return (k & 0x80 ? 0xff80 : 0) | (k & 1); }, GetAsyncKeyState(n) { for (let e; (e = this.host.screen?.next(0));) this.happened(e); return this.keys[n & 255] & 0x80 ? 0x8000 : 0; },
   RegisterRawInputDevices(p, n) { for (let k = 0; k < n; k++) { const at = p + k * 16, what = this.u16(at + 2); if (this.u32(at + 4) & 1) this.moves.delete(what); else this.moves.set(what, true); } return TRUE; },
   GetRawInputData(h, what, to, size) {

@@ -10,6 +10,16 @@ export const GIVEN = 0x306; // rcx, rdx, r8, r9: a called function gets these di
 export const SCRATCH = 0x003f0f07; // what a Windows function may change without putting it back: rax rcx rdx r8-r11 xmm0-5
 // What is known about a function nobody has looked at, or that is reached through a pointer.
 export const UNKNOWN = { reads: EVERY, writes: SCRATCH, open: true };
+// What Windows' rules say about a function reached through a pointer. The program's own code keeps to them (a compiler can
+// only make other arrangements with functions it knows): it is given rcx, rdx, r8, r9 and xmm0-3, answers in rax or xmm0,
+// leaves rubbish in the other registers of SCRATCH, and hands the rest back as it was. With a fixed place in memory, rax can
+// say where to go: Microsoft's guard for such calls works like that. `open`: where it comes back to is still checked.
+export const RULED = { reads: 0x000f0306, writes: SCRATCH, open: true, ruled: true, far: true }, GUARDED = { ...RULED, reads: 0x000f0307 };
+export const ANSWER = 0x00010001; // rax and xmm0
+// Whether a jump goes to another function, as `return object->act(x)` does: through a place in a table of functions. A jump to an
+// address in a register is part of a switch that cases() did not recognize, and there every register can matter (memcpy has one).
+// A function that is nothing but such a jump is Microsoft's guard, which does hand over.
+export const handed = (i, f) => (i.a?.m ? i.a.x < 0 : f.blocks.length === 1 && f.first.list.length === 1);
 const X = (n) => (1 << (n + 16)) >>> 0, RSP = 1 << 4, RAX = 1, RCX = 2, RDX = 4, RBX = 8, RSI = 64, RDI = 128;
 
 const same = (i) => i.b && ((i.a.r !== undefined && i.a.r === i.b.r) || (i.a.x !== undefined && !i.a.m && i.a.x === i.b.x && !i.b.m));
@@ -265,6 +275,23 @@ function follow(i, s, about) {
   if (a?.m && i.op !== 'cmp' && i.op !== 'test' && place(a, s) !== undefined) kill(s, place(a, s), Math.max(i.w ?? 0, i.s ?? 0) || 16);
 }
 
+function aside(i, s) { // -> the registers whose stored copy this instruction really looks at
+  const { a, b } = i, has = (k) => s.slots.get(k), bit = (v) => (v >= 0 && v < 32 ? (1 << v) >>> 0 : 0); i.aside = i.again = -1;
+  if (i.op === 'leave') return 32;
+  if (i.op === 'pop') { const v = stack(s.v[4]) ? has(s.v[4]) ?? LOST : LOST; if (v === a.r) { i.again = v; return 0; } return bit(v); }
+  if (i.op === 'push' && a.r !== undefined && s.v[a.r] === a.r && stack(s.v[4])) { i.aside = a.r; return 0; }
+  if (!i.noted && ((i.op === 'mov' && i.s === 8) || (i.op === 'vmov' && i.w === 16))) {
+    const reg = (o) => (o.r !== undefined ? o.r : o.x !== undefined && !o.m ? 16 + o.x : -1);
+    if (a.m) { const r = reg(b); if (r >= 0 && s.v[r] === r && place(a, s) !== undefined) i.aside = r; return 0; }
+    if (b.m && place(b, s) !== undefined) { const v = has(place(b, s)); if (v !== undefined && v === reg(a)) { i.again = v; return 0; } }
+  }
+  let looks = 0; if (i.op !== 'lea') for (const o of [a, b, i.c]) {
+    const k = o?.m ? place(o, s) : undefined; if (k === undefined || (o === a && (i.op === 'mov' || i.op === 'vmov'))) continue;
+    for (const [at, v] of s.slots) if (at < k + 16 && k < at + (wide(v) ? 16 : 8)) looks |= bit(v);
+  }
+  return looks >>> 0;
+}
+
 // Follows the stack pointer and the registers a function puts aside, to prove that it hands them back. It believes
 // that a program does not overwrite its own saved registers through some other pointer; one that does is broken anyway.
 // i.own and i.after: registers that hold what they held at the start, before and after the instruction. i.good, where
@@ -294,18 +321,26 @@ export function frame(f, about) {
       }
     }
   }
+  // Registers put aside: which instructions only store what the caller had in a register, or only bring that back (i.aside,
+  // i.again), and f.keeps: the registers for which nothing else ever looks at the stored copy.
+  let real = 0; for (const b of f.blocks) if (b.enter) {
+    const s = { v: [...b.enter.v], own: b.enter.own, slots: new Map(b.enter.slots) };
+    for (const i of b.list) { real |= aside(i, s); follow(i, s, about); }
+  }
+  f.keeps = (SAVED & ~real) >>> 0;
   // What a caller finds changed afterwards. An `open` function may come back in an unusual way, or end in one that does.
-  let writes = 0, open = false;
+  let writes = 0, open = false, neat = true; // neat: it always ends the usual way, though perhaps in a function reached through a pointer
   for (const b of f.blocks) {
     const i = b.list.at(-1);
-    if (i.op === 'jmpr' || i.op === 'missing' || i.op === 'raise') open = true;
+    if (i.op === 'jmpr' || i.op === 'missing' || i.op === 'raise') { open = true; if (i.op !== 'jmpr' || !i.good || !handed(i, f)) neat = false; }
     else if (i.op === 'ret' || i.leaves) {
       const g = i.leaves ? about(i) : null;
-      if (!i.good || g?.open) open = true; else writes |= ~i.own | (g?.writes ?? 0);
+      if (!i.good || g?.open) { open = true; if (!i.good || !g.ruled) neat = false; } else writes |= ~i.own | (g?.writes ?? 0);
     }
     b.enter = null;
   }
-  return open ? UNKNOWN : { reads: 0, writes: (writes & SCRATCH) >>> 0, open: false };
+  f.trusts = !!f.usual && neat;
+  return open ? (f.trusts ? { reads: 0, writes: SCRATCH, open: true, ruled: true } : UNKNOWN) : { reads: 0, writes: (writes & SCRATCH) >>> 0, open: false };
 }
 
 const CALL = new Set(['call', 'callr']), LAST = new Set(['ret', 'jmpr', 'trap', 'missing', 'raise']);
@@ -315,37 +350,42 @@ const CALL = new Set(['call', 'callr']), LAST = new Set(['ret', 'jmpr', 'trap', 
 // `mine`: what frame() said about this function. Run frame() first. Every caller of an open function stores
 // everything before it calls; a caller of any other function stores only what that function reads or changes.
 export function analyse(f, about, mine) {
-  const given = mine.open ? 0 : GIVEN, back = ~(GIVEN & ~mine.writes); // back: not a given register that ends as it began
-  for (const b of f.blocks) { b.dirty = b.spoilt = b.early = 0; b.liveIn = 0; b.flagsIn = 0; }
+  const given = GIVEN, back = ~(GIVEN & ~mine.writes); // back: not a given register that ends as it began
+  for (const b of f.blocks) { b.dirty = b.spoilt = b.early = b.fresh = 0; b.liveIn = 0; b.flagsIn = 0; }
   // dirty: the copy in memory may be out of date. spoilt: this function stored something else over the caller's value.
-  // early: a given register the caller may not have stored.
+  // early: a given register the caller may not have stored. fresh: may still be what the caller had. When a function called
+  // from here reads such a register, it reads it from our caller: f.through.
+  f.through = 0;
   for (let again = true; again;) {
     again = false;
     for (const b of f.blocks) {
-      let d = 0, m = 0, e = 0;
-      if (b === f.first) d = e = given;
-      for (const p of b.pred) { d |= p.dirty; m |= p.spoilt; e |= p.early; }
+      let d = 0, m = 0, e = 0, o = 0;
+      if (b === f.first) { d = e = given; o = EVERY; }
+      for (const p of b.pred) { d |= p.dirty; m |= p.spoilt; e |= p.early; o |= p.fresh; }
       for (const i of b.list) {
         i.d = d;
         if (CALL.has(i.op)) {
-          const g = about(i), saves = g.open ? d : d & (g.reads | g.writes) & ~GIVEN;
-          i.saves = saves >>> 0;
+          const g = about(i), saves = g.ruled ? d & g.reads & ~GIVEN : g.open ? d : d & (g.reads | g.writes) & ~GIVEN;
+          i.saves = saves >>> 0; if (!g.open || g.ruled) f.through |= g.reads & o & ~d & ~GIVEN; else f.through |= g.reads & o & ~d & ~GIVEN & ~SAVED; o &= ~g.writes;
           m = ((m | saves) & ~(saves & i.own)) | (g.writes & ~i.after); e &= ~saves;
           d = (d & ~saves & ~g.writes) | (g.writes & RAXBIT);
         } else if (LAST.has(i.op) || i.leaves) {
-          const g = i.leaves ? about(i) : UNKNOWN;
+          const g = i.leaves || i.op === 'jmpr' ? about(i) : UNKNOWN;
           if (i.op === 'ret' && i.good) i.saves = (d & ~RAXBIT & (back | m)) >>> 0;
+          else if (i.good && g.ruled) i.saves = ((d & g.reads & ~GIVEN) | (d & ~g.writes & (back | m))) >>> 0;
           else if (i.good && !g.open) i.saves = ((d & (g.reads | g.writes) & ~GIVEN) | (d & ~g.writes & (back | m))) >>> 0;
           else i.saves = d >>> 0;
+          if (i.good && (!g.open || g.ruled) && i.op !== 'ret') f.through |= g.reads & o & ~d & ~GIVEN;
           i.held = !(i.own & RAXBIT) || !!(m & RAXBIT); // rax is here; otherwise its copy in memory is still the right one
         } else {
           const w = i.fx.d & ~RSP;
-          d = (d | w) & ~(w & i.after & ~(m | e));
+          d = (d | w) & ~(w & i.after & ~(m | e)); o &= ~w;
         }
       }
-      if (d !== b.dirty || m !== b.spoilt || e !== b.early) { b.dirty = d; b.spoilt = m; b.early = e; again = true; }
+      if (d !== b.dirty || m !== b.spoilt || e !== b.early || o !== b.fresh) { b.dirty = d; b.spoilt = m; b.early = e; b.fresh = o; again = true; }
     }
   }
+  let keeps = f.trusts ? f.keeps : 0; // registers that are neither stored nor brought back: nobody misses them
   for (let again = true; again;) {
     again = false;
     for (let n = f.blocks.length - 1; n >= 0; n--) {
@@ -354,12 +394,14 @@ export function analyse(f, about, mine) {
       for (const s of b.succ) { live |= s.liveIn; flags |= s.flagsIn; }
       b.liveOut = live >>> 0; b.flagsOut = flags; b.touch = 0;
       for (let k = b.list.length - 1; k >= 0; k--) {
-        const i = b.list[k], { r, w, d, fr, fw } = i.fx;
-        i.live = live >>> 0; i.flags = flags;
+        const i = b.list[k], { w, d, fr, fw } = i.fx; let { r } = i.fx;
+        i.live = live >>> 0; i.flags = flags; i.skip = false;
+        if (i.again >= 0 && keeps & (1 << i.again)) { if (live & (1 << i.again)) { keeps &= ~(1 << i.again); again = true; } else i.skip = true; }
+        if (i.aside >= 0 && keeps & (1 << i.aside)) { r &= ~(1 << i.aside); i.skip = true; }
         const call = CALL.has(i.op);
         if (call || LAST.has(i.op) || i.leaves) {
-          const g = call || i.leaves ? about(i) : UNKNOWN, ret = i.op === 'ret';
-          i.pass = (ret ? 0 : g.open ? i.saves & GIVEN : i.d & g.reads & GIVEN) >>> 0;
+          const g = call || i.leaves || i.op === 'jmpr' ? about(i) : UNKNOWN, ret = i.op === 'ret';
+          i.pass = (ret ? 0 : g.far ? (call || i.good ? GIVEN : i.saves & GIVEN) : g.open && !g.ruled ? i.saves & GIVEN : i.d & g.reads & GIVEN) >>> 0;
           live = (call ? live & ~g.writes : 0) | i.saves | i.pass | r | RSP | (ret && i.good && i.held ? RAXBIT : 0); flags = 0;
           b.touch |= live | (call ? g.writes : 0);
         } else { live = (live & ~w) | r; flags = (flags & ~fw) | fr; b.touch |= r | d; }

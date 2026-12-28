@@ -43,4 +43,4 @@ RWByteAddressBuffer told : register(u0); groupshared uint sum_, most_, way_, own
 struct Flat { float2 uv : TEXCOORD0; float4 at : SV_Position; uint layer : TEXCOORD1; }; struct Slice { float2 uv : TEXCOORD0; float4 at : SV_Position; uint layer : SV_RenderTargetArrayIndex; };
 Flat slice_vs(uint k : SV_VertexID, uint n : SV_InstanceID) { Flat o; o.uv = float2((k << 1) & 2, k & 2); o.at = float4(o.uv * float2(2, -2) + float2(-1, 1), 0, 1); o.layer = n; return o; }
 [maxvertexcount(3)] void slice_gs(triangle Flat i[3], inout TriangleStream<Slice> s) { for (int k = 0; k < 3; k++) { Slice o; o.uv = i[k].uv; o.at = i[k].at; o.layer = i[0].layer; s.Append(o); } }
-float4 slice_ps(float2 uv : TEXCOORD0, float4 at : SV_Position) : SV_Target { return float4(uv, frac(uv.x * 4), 1); }
+float4 slice_ps(Slice i) : SV_Target { return float4(i.uv, frac(i.uv.x * 4) / 4 + i.layer / 5., 1); } // the layer it is drawing on is something a shader can ask for

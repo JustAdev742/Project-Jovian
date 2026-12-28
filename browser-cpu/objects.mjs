@@ -5,6 +5,19 @@ import { bitmap } from './drawing.mjs';
 const NONE = 0x80004002, UNKNOWN = '00000000-0000-0000-c000-000000000046';
 export const guid = (w, p) => { const h = (n, s) => n.toString(16).padStart(s, '0'), b = [...w.m.bytes.subarray(p + 8, p + 16)].map((n) => h(n, 2)).join(''); return `${h(w.u32(p), 8)}-${h(w.u16(p + 4), 4)}-${h(w.u16(p + 6), 4)}-${b.slice(0, 4)}-${b.slice(4)}`; };
 
+// Functions that are called very often are also there as WebAssembly: the usual case of each, which returns. The rest goes on to
+// the ordinary one. Handed over: 0 the stack, 1 to 4 the first four numbers. Given back: where to go on, and the result.
+export const back = (c, value) => { c.get(0).op('i32.wrap_i64').mem('i64.load'); value(c); return c.op('return'); }, at = (c, k) => c.get(k).op('i32.wrap_i64');
+const COUNT = 8, QUICK = { // how many hold on to an object is written in the object itself, right after its list of functions
+  AddRef(c) { at(c, 1); at(c, 1).mem('i32.load', COUNT).i32(1).op('i32.add').mem('i32.store', COUNT); back(c, () => at(c, 1).mem('i32.load', COUNT).op('i64.extend_i32_u')); },
+  Release(c) { at(c, 1).mem('i32.load', COUNT).i32(1).op('i32.gt_s').if(); at(c, 1); at(c, 1).mem('i32.load', COUNT).i32(1).op('i32.sub').mem('i32.store', COUNT); back(c, () => at(c, 1).mem('i32.load', COUNT).op('i64.extend_i32_u')).end(); },
+};
+class Thing {
+  #w; #at;
+  constructor(w, p) { this.#w = w; this.#at = p + COUNT; }
+  get count() { return this.#w.i32(this.#at); } set count(n) { this.#w.set32(this.#at, n); }
+}
+
 const BASE = {
   QueryInterface(p, id, out) {
     const o = this.objects.get(p), g = guid(this, id), other = o.kind.ids.includes(g) ? null : this.kin?.(o, g);
@@ -13,14 +26,14 @@ const BASE = {
     o.count++; this.set64(out, p); return 0;
   },
   AddRef(p) { return ++this.objects.get(p).count; },
-  Release(p) { const o = this.objects.get(p); if (!o) return 0; if (!--o.count) { o.gone?.(); this.objects.delete(p); this.release(p); } return o.count; },
+  Release(p) { const o = this.objects.get(p); if (!o) return 0; const n = --o.count; if (!n) { o.gone?.(); this.objects.delete(p); this.release(p); } return n; },
 };
 // ids: which interfaces it answers to. list: its functions in order, after the three every object has.
 export const kind = (name, ids, list, functions) => ({ name, ids, list: ['QueryInterface', 'AddRef', 'Release', ...list.split(' ')], functions: { ...BASE, ...functions } });
 export function object(w, k, state = {}) { // -> its address in the program's memory
   w.lists ??= new Map(); w.objects ??= new Map();
-  if (!w.lists.has(k)) { const at = w.allocate(k.list.length * 8); k.list.forEach((n, i) => w.set64(at + i * 8, w.entry(`${k.name}::${n}`, k.functions[n], 'an object'))); w.lists.set(k, at); }
-  const p = w.allocate(16, true); w.set64(p, w.lists.get(k)); w.objects.set(p, { kind: k, count: 1, ...state }); return p;
+  if (!w.lists.has(k)) { const at = w.allocate(k.list.length * 8); k.list.forEach((n, i) => w.set64(at + i * 8, w.entry(`${k.name}::${n}`, k.functions[n], 'an object', QUICK[n] && k.functions[n] === BASE[n] ? QUICK[n] : null))); w.lists.set(k, at); }
+  const p = w.allocate(16, true); w.set64(p, w.lists.get(k)); const o = new Thing(w, p); o.count = 1; w.objects.set(p, Object.assign(o, { kind: k }, state)); return p;
 }
 const it = (w, p) => w.objects.get(p);
 

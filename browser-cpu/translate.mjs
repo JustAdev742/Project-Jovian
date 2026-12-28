@@ -5,7 +5,7 @@
 // register goes through a fixed place in memory, and only where another function might look. Flags are not computed at
 // all unless something reads them; a compare followed by a jump becomes a single WebAssembly compare.
 import { Body, EXACT, I32, I64, F32, F64, V128 } from './wasm.mjs';
-import { arrange, discover, prefer, shape, small, C, P, Z, S, O, ALL, SCRATCH, UNKNOWN, flagsOf } from './flow.mjs';
+import { arrange, discover, prefer, shape, small, C, P, Z, S, O, ALL, ANSWER, GUARDED, RULED, SCRATCH, UNKNOWN, flagsOf } from './flow.mjs';
 
 // Windows never maps the first 64 KB, so the layer keeps its own things there.
 export const REGS = 0x100, ODD = 0x180, SPARE = 0x188, XMMS = 0x200, LOOK = 0x300, FAULT = 0x3a0, RAISE = 0x7ff000010000, CACHE = 0x1000; // LOOK: only for finding faults, the last instruction and what the registers held. // CACHE: 1024 x { low half of an address, its table slot }
@@ -28,7 +28,8 @@ export function plan(view, entry, link) {
   const inside = (a) => { const g = room > 0 && link.known ? small(view, a, link.known) : null; if (g) room -= link.known.get(a); return g; };
   const f = shape(discover(view, entry, link.isFunction, link.image, undefined, inside, link.handled));
   f.address = entry; f.targets = [];
-  f.about = (i) => (typeof i.to === 'number' ? link.about(i.to) : UNKNOWN);
+  f.usual = !link.handled; // see `trusts` in flow.mjs
+  f.about = (i) => (typeof i.to === 'number' ? link.about(i.to) : f.trusts ? (!i.a?.m || (i.a.b < 0 && i.a.x < 0) ? GUARDED : RULED) : UNKNOWN);
   for (const b of f.blocks) for (const i of b.list) if (i.op === 'call' || (i.leaves && !i.long)) f.targets.push(i.to);
   return f;
 }
@@ -134,6 +135,7 @@ class Function_ {
     for (const i of b.list) {
       this.i = i;
       if (this.finish(b, i)) return;
+      if (i.skip) { if (i.op === 'push' || i.op === 'pop') c.get(this.R[RSP]).i64(i.op === 'push' ? -8 : 8).op('i64.add').set(this.R[RSP]); continue; } // a saved register nobody misses
       const name = i.op;
       if (this.link.look) { c.i32(0).i64(i.pc).mem('i64.store', LOOK); for (let r = 0; r < 16; r++) c.i32(0).get(this.R[r]).mem('i64.store', LOOK + 8 + r * 8); }
       if (!this[name + '_']) { c.i64(i.pc).i32(1).call(IMPORTS.stop).op('unreachable'); return; }
@@ -163,7 +165,7 @@ class Function_ {
       case 'jmpr': {
         this.push(i.a, 8); const t = this.keep(I64);
         this.save(i.saves);
-        if (i.good) { this.give(i, UNKNOWN, this.R[RSP]); this.slotOf(t); c.tailIndirect(0); } else this.away(t);
+        if (i.good) { this.give(i, this.f.about(i), this.R[RSP]); this.slotOf(t); c.tailIndirect(0); } else this.away(t);
         return true;
       }
       case 'switch': {
@@ -196,7 +198,7 @@ class Function_ {
     c.get(sp);
     for (const r of HANDED.slice(1)) {
       const bit = 1 << r;
-      if (!g.open && !(g.reads & bit)) c.i64(0); else if (i.pass & bit) c.get(this.R[r]); else c.i32(0).mem('i64.load', REGS + r * 8);
+      if ((!g.open || g.ruled) && !(g.reads & bit)) c.i64(0); else if (i.pass & bit) c.get(this.R[r]); else c.i32(0).mem('i64.load', REGS + r * 8);
     }
   }
   jump(i) { // to another function, which then returns to our caller
@@ -235,11 +237,11 @@ class Function_ {
       const back = this.temp(I64);
       c.set(rax).tee(back).i64(i.next).op('i64.ne').if();
       c.i64(i.next).get(back).get(rax).get(sp).call(HELPERS.odd).i32(0).mem('i64.load', REGS + RSP * 8).set(sp);
-      this.load(((i.live & ~SCRATCH & ~(1 << RSP)) | (1 << RAX)) >>> 0); c.end();
+      this.load(((g.ruled ? 0 : i.live & ~SCRATCH & ~(1 << RSP)) | (1 << RAX)) >>> 0); c.end();
     } else { if (g.writes & i.live & (1 << RAX)) c.set(rax); else c.op('drop'); c.op('drop'); }
     this.pending = null; this.top64 = null;
     for (let x = 0; x < 16; x++) if ((g.writes >>> 16) & (1 << x)) this.low[x] = null;
-    this.load((i.live & g.writes & ~(1 << RAX)) >>> 0);
+    this.load((i.live & g.writes & ~(1 << RAX) & (g.ruled ? ANSWER : -1)) >>> 0);
   }
 
   // ---- memory and operands

@@ -1,6 +1,6 @@
 // A 64-bit Windows program's memory and processor, inside a WebAssembly memory. Functions are translated the first
 // time they are called, together with the functions they call, and then stay translated.
-import { Body, module, move, packed } from './wasm.mjs';
+import { Body, F64, I32, I64, module, move, packed } from './wasm.mjs';
 import { decode } from './decode.mjs';
 import { analyse, frame, UNKNOWN } from './flow.mjs';
 import { plan, translate, helpers, CACHE, FIRST, ODD, REGS, SPARE, XMMS, TYPES, FAULT, RAISE } from './translate.mjs';
@@ -9,6 +9,8 @@ const RAX = 0, RCX = 1, RDX = 2, RSP = 4, GIVEN = [RCX, RDX, 8, 9];
 const HOST = RAISE; // addresses from here up stand for functions of the host. Their low half is never 0: that means an empty place in the cache
 const CELLS = 0x3000, LOW = 0x10000; // table slots of functions that do not start at a 16th byte
 const GB4 = 4294967296, MERGE = 256, LARGE = 32; // how many functions from small modules make one large module, and when a module is large enough by itself
+const NOW = performance.now.bind(performance);
+const STEP = 1024; // memory grows by at least this many pieces of 64 KB: one step takes the browser 2 to 50 milliseconds, however small it is
 export const PAUSES = typeof WebAssembly.Suspending === 'function'; // can a running program be paused? Threads need it
 const MEMORY = { module: 'nova', name: 'memory', memory: { min: 1, max: 65536 } }, TABLE = { module: 'nova', name: 'table', table: { min: 1 } };
 
@@ -28,6 +30,27 @@ function search(v, k, counted) {
   if (k & 16) hit = hit.map((h, j) => (k & 32 && j >= b ? h : !h));
   const at = k & 64 ? hit.lastIndexOf(true) : hit.indexOf(true);
   return [at < 0 ? n : at, a < n ? 0x80000001 : 1, b < n ? 1 : 0, at < 0 ? 0 : 1, hit[0] ? 1 : 0];
+}
+
+// The same as WebAssembly for the four kinds that Microsoft's C library uses to find a text or the last place of a letter;
+// everything else goes to `ask`. Takes the place of `ask` for translated code.
+function seek() {
+  const c = new Body(2), A = SPARE + 16, B = SPARE + 32, [a, b, hit, k] = [0, 0, 0, 0].map(() => c.local(I32));
+  for (const [kind, wide, any] of [[0x0c, 0, 0], [0x0d, 1, 0], [0x40, 0, 1], [0x41, 1, 1]]) {
+    const n = wide ? 8 : 16, t = wide ? 'i16x8.' : 'i8x16.', full = (1 << n) - 1, size = (at, to) => c.i32(0).mem('v128.load', at).i32(0).op(t + 'splat', t + 'eq', t + 'bitmask').i32(1 << n).op('i32.or', 'i32.ctz').set(to);
+    c.get(1).i32(3).op('i32.eq').get(0).i64(kind).op('i64.eq', 'i32.and').if();
+    size(A, a); size(B, b); c.i32(any ? 0 : full).set(hit).i32(0).set(k);
+    c.block(); const out = c.depth; c.loop(); const top = c.depth;
+    c.get(k).get(a).op('i32.ge_u').brIf(out);
+    if (any) c.get(hit); // equal any: a letter of the first text. Otherwise: the first text as a whole, which may go on after the end
+    c.i32(0).mem('v128.load', B).get(k); if (wide) c.i32(1).op('i32.shl'); c.mem(wide ? 'i32.load16_u' : 'i32.load8_u', A).op(t + 'splat', t + 'eq', t + 'bitmask').i32(1).get(b).op('i32.shl').i32(1).op('i32.sub', 'i32.and');
+    if (any) c.op('i32.or'); else c.i32(full << n).op('i32.or').get(k).op('i32.shr_u').get(hit).op('i32.and');
+    c.set(hit).get(k).i32(1).op('i32.add').set(k).br(top).end().end();
+    c.i32(0).get(hit); if (any) { const none = c.local(I32); c.op('i32.clz').set(none).i32(31).get(none).op('i32.sub').i32(n).get(hit).op('select'); } else c.i32(1 << n).op('i32.or', 'i32.ctz');
+    c.mem('i32.store', SPARE).i32(0).i32(0x80000001 | 0).i32(1).get(a).i32(n).op('i32.lt_u', 'select').mem('i32.store', SPARE + 4).i32(0).get(b).i32(n).op('i32.lt_u').mem('i32.store', SPARE + 8);
+    c.i32(0).get(hit).i32(0).op('i32.ne').mem('i32.store', SPARE + 12).i32(0).get(hit).i32(1).op('i32.and').mem('i32.store', SPARE + 16).op('return').end();
+  }
+  return c.get(0).get(1).call(0);
 }
 
 // A module with translated functions, which go into the table one after another.
@@ -72,12 +95,15 @@ export class Machine {
       spin: PAUSES ? new WebAssembly.Suspending(() => this.spin?.()) : () => {},
     };
     this.host(() => { if (!this.raise) throw new Error('the program stopped itself at 0x' + this.view.getBigUint64(FAULT, true).toString(16)); return this.raise(); }, true, true); // is at RAISE
+    { const s = this.slot(), code = module({ types: TYPES, imports: [{ module: 'nova', name: 'ask', func: 2 }, MEMORY, TABLE], functions: [{ type: 2, body: seek() }], elements: [[s, 1]] }); new WebAssembly.Instance(new WebAssembly.Module(code), { nova: this.nova }); this.nova.ask = this.table.get(s); }
     this.pausable = new Map(); // table slot -> the same function, called in a way that lets it be paused
   }
-  refresh() { this.view = new DataView(this.memory.buffer); this.bytes = new Uint8Array(this.memory.buffer); this.regs = new BigInt64Array(this.memory.buffer, REGS, 16); }
+  refresh() { this.view = new DataView(this.memory.buffer); this.bytes = new Uint8Array(this.memory.buffer); this.regs = new BigInt64Array(this.memory.buffer, REGS, 16); this.words = new Uint32Array(this.memory.buffer); }
   room(end) { // makes sure the memory reaches to `end`
     const missing = end - this.memory.buffer.byteLength;
-    if (missing > 0) { this.memory.grow(Math.ceil(missing / 65536)); this.refresh(); }
+    if (missing <= 0) return; const need = Math.ceil(missing / 65536), left = 65536 - this.memory.buffer.byteLength / 65536;
+    try { this.memory.grow(Math.min(left, Math.max(need, STEP))); } catch { this.memory.grow(need); }
+    this.refresh();
   }
   apart(size) { this.dlls = { at: this.reserve(size), end: this.top }; }
   place(size) { const d = this.dlls, n = Math.ceil(size / 65536) * 65536; if (!d || d.at + n > d.end) return this.reserve(size); d.at += n; return d.at - n; }
@@ -161,13 +187,13 @@ export class Machine {
     const until = (grew) => { const left = new Set([...plans].reverse()); for (const f of left) { left.delete(f); if (grew(f, facts.get(f.address))) for (const g of callers.get(f.address)) left.add(g); } };
     until((f, old) => {
       const k = frame(f, f.about);
-      if (k.open === old.open && k.writes === old.writes) return false;
+      if (k.open === old.open && k.writes === old.writes && !!k.ruled === !!old.ruled) return false;
       facts.set(f.address, k); return true;
     });
     until((f, old) => {
       analyse(f, f.about, old);
-      const reads = (old.reads | (f.first.liveIn & ~(1 << RSP))) >>> 0;
-      if (old.open || reads === old.reads) return false;
+      const reads = (old.reads | ((f.first.liveIn | f.through) & ~(1 << RSP))) >>> 0;
+      if ((old.open && !old.ruled) || reads === old.reads) return false;
       facts.set(f.address, { ...old, reads }); return true;
     });
 
@@ -231,7 +257,8 @@ export class Machine {
     else put(0, 0, 0, 0);
   }
 
-  // A function of the host that the program can call: gets (machine, rcx, rdx, r8, r9) and returns rax. One that `waits`
+  // A function of the host that the program can call: gets rcx, rdx, r8 and r9 as numbers and returns rax. A number that
+  // needs all its 64 bits is in `regs`, and is given back as a BigInt. Nothing given back leaves rax as it was. One that `waits`
   // may return a promise of it: the program is paused until then.
   // One that `leaps` does not return but says in memory, registers and all, where the program goes on.
   // quick(body): writes the usual case as WebAssembly, which returns; what it lets through goes to `call`.
@@ -239,13 +266,16 @@ export class Machine {
   wrap(a) {
     const call = this.hosts[(a - HOST) / 16];
     if (!call) throw new Error('call to unknown address 0x' + a.toString(16));
-    const leaps = this.leaps.has(call), put = (value) => { if (value !== undefined && !leaps) this.regs[RAX] = BigInt.asIntN(64, BigInt(value)); }, plain = () => put(call(this, ...GIVEN.map((r) => this.regs[r])));
-    const run = PAUSES && this.waits.has(call) ? new WebAssembly.Suspending(() => { const value = call(this, ...GIVEN.map((r) => this.regs[r])); if (value instanceof Promise) return value.then(put); put(value); }) : plain;
-    const c = new Body(5), s = this.slot(); this.quick.get(call)?.(c);
+    const leaps = this.leaps.has(call);
+    // Nearly every answer is a small whole number, which goes back as it is. NaN says: the answer is in `regs`.
+    const give = (value) => { if (typeof value === 'number' && value > -9e15 && value < 9e15) return value; if (value !== undefined && !leaps) this.regs[RAX] = BigInt.asIntN(64, BigInt(value)); return NaN; };
+    const run = PAUSES && this.waits.has(call) ? new WebAssembly.Suspending((a, b, c, d) => { const value = call(a, b, c, d); return value instanceof Promise ? value.then(give) : give(value); }) : (a, b, c, d) => give(call(a, b, c, d));
+    const c = new Body(5), s = this.slot(), quick = this.quick.get(call); quick?.(c); // a quick one may call function 1, the time in milliseconds
     [RSP, ...GIVEN].forEach((r, k) => c.i32(0).get(k).mem('i64.store', REGS + r * 8));
-    c.call(0); if (leaps) c.i64(-1).i64(0); else c.get(0).op('i32.wrap_i64').mem('i64.load').i32(0).mem('i64.load', REGS + RAX * 8);
-    const code = module({ types: TYPES, imports: [{ module: 'nova', name: 'run', func: 5 }, MEMORY, TABLE], functions: [{ type: 0, body: c }], elements: [[s, 1]] });
-    new WebAssembly.Instance(new WebAssembly.Module(code), { nova: { ...this.nova, run } });
+    const answer = c.local(F64); GIVEN.forEach((r, k) => c.get(k + 1).op('f64.convert_i64_s')); c.call(0).set(answer);
+    if (leaps) c.i64(-1).i64(0); else c.get(0).op('i32.wrap_i64').mem('i64.load').get(answer).get(answer).op('f64.eq').if(I64).get(answer).op('i64.trunc_sat_f64_s').op('else').i32(0).mem('i64.load', REGS + RAX * 8).end();
+    const code = module({ types: [...TYPES, [[F64, F64, F64, F64], [F64]], [[], [F64]]], imports: [{ module: 'nova', name: 'run', func: TYPES.length }, ...(quick ? [{ module: 'nova', name: 'now', func: TYPES.length + 1 }] : []), MEMORY, TABLE], functions: [{ type: 0, body: c }], elements: [[s, quick ? 2 : 1]] });
+    new WebAssembly.Instance(new WebAssembly.Module(code), { nova: { ...this.nova, run, now: NOW } });
     this.slots.set(a, s);
   }
 

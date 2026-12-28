@@ -6,10 +6,11 @@ export const whole = (n) => Math.ceil(n / PAGE) * PAGE;
 
 export class Space {
   constructor(more) { // more(size) -> address of new memory, which is always zero
-    this.more = more; this.used = new Map(); this.starts = new Map(); this.ends = new Map(); this.sizes = []; this.of = new Map(); this.free = 0; this.held = 0; this.most = 0;
+    this.more = more; this.used = new Map(); this.starts = new Map(); this.ends = new Map(); this.sizes = []; this.of = new Map(); this.free = 0; this.held = 0; this.most = 0; this.changes = 0;
   }
   rank(size) { let a = 0, b = this.sizes.length; while (a < b) { const k = (a + b) >> 1; if (this.sizes[k] < size) a = k + 1; else b = k; } return a; }
   put(at, size) {
+    this.changes++;
     this.starts.set(at, size); this.ends.set(at + size, at); this.free += size;
     let l = this.of.get(size); if (!l) { this.of.set(size, l = new Set()); this.sizes.splice(this.rank(size), 0, size); } l.add(at);
   }
@@ -23,7 +24,7 @@ export class Space {
       const found = this.sizes[k]; at = this.of.get(found).values().next().value; this.pull(at, found); used = true;
       if (found > size) this.put(at + size, found - size);
     } else at = this.more(size);
-    this.used.set(at, size); this.held += size; if (this.held > this.most) this.most = this.held;
+    this.changes++; this.used.set(at, size); this.held += size; if (this.held > this.most) this.most = this.held;
     return { at, used };
   }
   has(at) { return this.used.has(at); }

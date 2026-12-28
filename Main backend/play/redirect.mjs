@@ -61,8 +61,8 @@ export function redirect(w, nova) {
   const k = tables.findIndex((t, n) => t && places[n] - t >= 96); if (k < 0) return null;
 
   const texts_ = Array.from({ length: 16 }, () => w.region(20480)); let next = 0; // SetURL copies the text, so each is only needed for a moment
-  const look = w.m.host((m, self, text) => {
-    const s = Number(BigInt.asUintN(64, text)); // it may not be SetURL (see seturl.h), so only a text that starts with "http" is touched
+  const look = w.m.host(() => {
+    const text = w.raw(1), s = Number(BigInt.asUintN(64, text)); // it may not be SetURL (see seturl.h), so only a text that starts with "http" is touched
     try {
       const at = w.u64(s) % LOW, n = w.u32(s + 8), room = w.u32(s + 12); if (n <= 8 || n >= 8192 || room < n || w.wide(at, 4).toLowerCase() !== 'http') return text;
       const to = instead(w.wide(at, n - 1), nova); if (!to || to.length > 9000) return text;

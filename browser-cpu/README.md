@@ -5,8 +5,8 @@ first time each function is called. The browser's own compiler then turns that i
 that sits the part of Windows a program sees: memory, files, DLLs, a window, keyboard and mouse. It is written from
 scratch in plain JavaScript and uses nothing from other projects.
 
-**You cannot play a match in it yet.** The real 1.10 starts inside a browser tab, signs in to a Nova server and opens its
-Battle Royale lobby, which reacts to the mouse. It has joined a match once, and stopped just after the island opened. See [How far 1.10 gets](#how-far-110-gets).
+**The real 1.10 joins a match in it.** It starts inside a browser tab, signs in to a Nova server, opens its Battle Royale lobby
+and joins a match through the relay on a Nova server. The player walks and jumps on the island. There is no sound yet, and a whole match hasn't been played to its end. See [How far 1.10 gets](#how-far-110-gets).
 
 ## Where it stands (28 December 2026)
 
@@ -21,7 +21,7 @@ Windows: `probe` (the C++ library, files, maths), `crowd` (threads, locks and ev
 
 **3D graphics work.** A program's Direct3D 11 calls become WebGPU calls, and its compiled shaders are translated to the
 browser's own shader language. Nova Lanterns is a test program for that: shadows, fog, glass, several kinds of texture, compute
-and geometry shaders. It reads its pictures and buffers back and prints them as numbers. In the tab, all 185 lines of those
+and geometry shaders. It reads its pictures and buffers back and prints them as numbers. In the tab, all 230 lines of those
 match what the same program prints on Windows with Microsoft's own Direct3D.
 
 | Nova Lanterns, pictures a second | |
@@ -43,18 +43,31 @@ change, with one difference that is not a mistake (see "not a number" under the 
 
 | Test | What it does | Share of the PC's full speed |
 |---|---|---|
-| mixing | 64-bit multiplying | 110 % |
-| blocks | copying and comparing memory | 105 % |
-| physics | decimal numbers one at a time | 90 % |
-| primes | whole numbers and memory | 85 % |
-| sorting | branches that are hard to guess | 79 % |
-| calling | a function that calls itself | 78 % |
-| matrices | 4x4 matrices, a call for each | 49 % |
-| objects | calls through pointers, as Unreal's objects make | 37 % |
-| together | | 75 % |
+| mixing | 64-bit multiplying | 109 % |
+| blocks | copying and comparing memory | 98 % |
+| physics | decimal numbers one at a time | 93 % |
+| primes | whole numbers and memory | 79 % |
+| sorting | branches that are hard to guess | 87 % |
+| calling | a function that calls itself | 89 % |
+| matrices | 4x4 matrices, a call for each | 51 % |
+| objects | calls through pointers, as Unreal's objects make | 46 % |
+| together | | 79 % |
 
 These move by about 10 % from run to run. Above 100 % means that the browser's compiler did better on that loop than
 Microsoft's. The first call of a function is slower, because it is translated then.
+
+What keeps it quick:
+
+- **Calls follow Windows' own rules.** Through a pointer, a function gets four numbers and four decimals, and hands the other
+  registers back as they were. Code that keeps to this stores only what the rules say can be looked at, and saved registers that nobody
+  misses are never written to the stack. Code that was unpacked while running, or that ends in an unusual way, still stores everything.
+- **Graphics programs are compiled beside the game.** Only the thread that draws with a new one waits. The list of them stays in the
+  browser, and the next visit compiles them while the game loads.
+- **Files are brought beside the game.** Only the thread that reads waits, and the next piece is on its way already.
+- **Small buffers share pages.** The graphics card sets aside at least 64 KB for each buffer, and 1.10 makes about 38,000. Packed together they
+  took the graphics process from 3.2 to 1.3 GB at the same point of a match.
+- **Only the used part of a large buffer goes to the graphics card.** The lobby sends 355 KB for a picture, down from 2,446 KB.
+- **Text search is WebAssembly**, 80 times faster than before. Microsoft's C library uses it all the time.
 
 ## How far 1.10 gets
 
@@ -75,30 +88,43 @@ Nova account first, the same one as in the launcher. The password goes to Nova's
 10. shown a welcome message from Nova, at about 48 pictures a second,
 11. **reacted to the mouse**: its messages close, and its game select screen opens,
 12. **opened the Battle Royale lobby**, with the player's character, and its Locker tab,
-13. **joined a real match** on a hidden host on the same PC ("Join succeeded") and opened the island. Then it stopped, because the layer
-    didn't know two instructions (`rcl` and `rcr`). It knows them now, but the match hasn't been tried again since.
+13. **joined a real match** on a hidden host, through the relay of a test copy of Nova's server on the same PC. The island, the map, the timer,
+    health and items are drawn, and the player walks and jumps,
+14. **rode the bus, jumped out, opened its glider and landed** in that match: 17 to 24 pictures a second in the air and about 30 on the ground,
+    at 1920 × 1080.
 
 The first message took between one and a half and three and a half minutes to appear. The translated code stays in the browser,
 and is only used while both the layer and the game's code are unchanged.
 
 Still to build, roughly in this order:
 
-- **Staying in a match.** The next try starts from the island. Joining through the relay on Nova's server is only tested with small
-  programs so far, not with the game. The host needs a launcher newer than 2.2.1.
-- **Hosting in a tab.** Not started. The match server patches the game's code, and 1.10 closes when its code has changed.
+- **A whole match.** Nobody has played one to its end in the tab yet. The host needs launcher 2.3.0 or newer.
+- **Hosting in a tab.** Not started. The match server is a DLL that needs C++ exceptions and Windows' HTTP functions (WinHTTP). It also
+  patches the game's code while it runs, and in the layer 1.10 closes when its code has changed.
 - **Shadows of lamps.** Four of the lobby's geometry shaders draw all six sides of a lamp's shadow at once. The layer can't do that
   yet and leaves those shadows out.
 - **C++ exceptions** (`catch` and `__try`). Handlers that a program registers itself already work.
 - **Sound and controllers.** The game is told there are none.
-- **More than one processor core.** Threads take turns on one for now.
+- **More than one processor core.** Threads take turns on one for now. In a match that core is full, and the game's thread and its
+  drawing thread need about the same share of it. This is the largest gain left.
 - **Memory.** A tab gives a program 4 GB at most. The game's own blocks reached 1.5 GB while it loaded the island.
 
-**What it needs.** In the lobby, the tab held 0.8 GB of real memory and the browser's graphics process 2 GB. Small functions share
-WebAssembly modules, which cut the compiled code from 742 to 171 MB. Loading needs more for a while. On a PC that is short of it, Windows can be told to give the tab less, and the rest then goes to
-the SSD: the lobby also opened with the tab held to 2.6 GB. It drew about 8 pictures a second then. Its speed without that limit
-hasn't been measured.
+**What it needs.** Measured on a PC with 15 GB: in the lobby, the tab uses 2.2 GB and the browser's graphics process 1.0 GB. In a match it is
+3.3 GB and 1.8 GB. The game's own data is 1.85 GB of that, so a match can't get far below 2 GB. The lobby also opened with the tab held to
+2.6 GB of real memory and the rest on the SSD, but then it drew only about 8 pictures a second.
 
-Nobody knows yet how fast a match would be. A game spends much of its time on the two slowest rows of the table above.
+On a device with less than 4 GB, or with four processor threads or fewer, the game gets a 1280 × 720 screen. It is also told how little memory
+there is, and the layer keeps fewer pieces of files at hand. Played that way on the same PC, a match ran at 22 to 30 pictures a second in the air
+and 34 on the ground. The tab still asked for 3.6 GB and the graphics process for 1.8 GB, so this helps the speed and hardly the memory. No real
+phone or old laptop has been tried. The browser has to support pausing WebAssembly (JSPI) and WebGPU. Without them
+the page can't run the game.
+
+**How long it takes to load.** 110 seconds to the first window of the lobby on the first visit, and 58 seconds on the second.
+
+**How fast it is.** On a Ryzen 7 250 with its built-in graphics, at 1920 × 1080 with the lowest settings: about 54 pictures a second in the
+lobby, which has 225 draws in each, and 31 to 35 on the island before the bus, with 540 to 700 draws. In a match, one processor core is busy
+all the time, and two thirds of that is the game's own code. An older laptop's core is slower, and the speed falls with it. All of the game's
+threads share that one core. Giving each its own is the largest gain left.
 
 ## Trying it
 
@@ -180,6 +206,8 @@ what each thread is doing while a program runs, open the page with `#watch` at t
 - `rcpps` and `rsqrtps` give exact answers, where real processors give about 12 correct bits.
 - It notices changed code when a program asks Windows to make it writable, or runs code that could not be read before. A
   program that rewrites its code without either keeps running the old version.
+- A shader can't read the size and layer of a picture that is being drawn on, as in Direct3D. Other sizes and layers of the same
+  picture can be read: that is how games make smaller copies, and how 1.10 works out the light of its sky.
 - It trusts a program not to overwrite its own saved registers or return addresses through a stray pointer.
 - The network: only Nova's addresses and the match a player was given. The relay drops datagrams when it falls behind, and allows each
   player 96 KB a second and each match 100 players.

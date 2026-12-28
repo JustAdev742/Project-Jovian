@@ -12,10 +12,11 @@ import { Disk, Windows } from '../windows.mjs';
 if (typeof WebAssembly.Suspending !== 'function') process.exit(spawnSync(process.execPath, ['--experimental-wasm-jspi', ...process.argv.slice(1)], { stdio: 'inherit' }).status);
 const out = fileURLToPath(new URL('../bench/out/', import.meta.url)), sleeper = new Int32Array(new SharedArrayBuffer(4));
 async function layer(file, args) {
+  let turn = 0; const slow = (from, n) => [() => null, () => new Promise((r) => { setTimeout(r, 1, null); })][turn++ % 2]();
   let text = ''; const disk = new Disk(), folder = path.dirname(path.resolve(file));
   if (process.argv[2]) for (const name of fs.readdirSync(folder).filter((n) => /\.dll$/i.test(n))) {
     const at = path.join(folder, name);
-    disk.add('C:\\nova\\' + name, fs.statSync(at).size, (from, to) => { const h = fs.openSync(at, 'r'); try { return fs.readSync(h, to, 0, to.length, from); } finally { fs.closeSync(h); } });
+    disk.add('C:\\nova\\' + name, fs.statSync(at).size, (from, to) => { const h = fs.openSync(at, 'r'); try { return fs.readSync(h, to, 0, to.length, from); } finally { fs.closeSync(h); } }, slow); // as in the browser: sometimes at hand, sometimes on its way, sometimes the bytes themselves
   }
   const m = new Machine({ megabytes: 64 }), w = new Windows(m, { disk, print: (s) => { text += s; }, wait: (ms) => { Atomics.wait(sleeper, 0, 0, ms); } });
   const t = performance.now(); let code, error;
@@ -30,8 +31,8 @@ if (process.argv[2]) {
   console.log(r.text); console.log(r.error ? `STOPPED: ${r.error.stack.split('\n').slice(0, 6).join('\n')}` : `ended with ${r.code}`, `after ${r.ms.toFixed(0)} ms | ${about(r)}`);
 } else {
   let wrong = 0;
-  const strip = { probe: (s) => s, crowd: (s) => s, faults: (s) => s, places: (s) => s, hills: (s) => s.replace(/[\d.]+ ms|[\d.]+ a second/g, '#') };
-  for (const [name, args] of [['probe', ['one', 'two']], ['crowd', []], ['faults', []], ['places', []], ['hills', ['--bench', '120']]]) {
+  const strip = { probe: (s) => s, crowd: (s) => s, faults: (s) => s, places: (s) => s, regions: (s) => s, hills: (s) => s.replace(/[\d.]+ ms|[\d.]+ a second/g, '#') };
+  for (const [name, args] of [['probe', ['one', 'two']], ['crowd', []], ['faults', []], ['places', []], ['regions', []], ['hills', ['--bench', '120']]]) {
     const file = path.join(out, name + '.exe'), a = real(file, args), b = await layer(file, args), same = !b.error && a.code === b.code && strip[name](a.text) === strip[name](b.text);
     console.log(`${name}: ${same ? 'the same as on Windows' : 'DIFFERENT'} | ${about(b)}`);
     if (name === 'hills') console.log(`  Windows: ${a.text.trim()}\n  layer:   ${b.text.trim()}`);

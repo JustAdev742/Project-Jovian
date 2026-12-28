@@ -6,16 +6,20 @@
 import { THREAD, OWN, OWNS } from './decode.mjs';
 import { REGS, XMMS } from './translate.mjs';
 
+export const BEGAN = 0x3c0; // when the running thread got its turn, in milliseconds: for functions in WebAssembly that look at the clock
 const SAVED = [[REGS, XMMS + 256 - REGS], [THREAD, 0x100], [OWN, OWNS * 8]]; // [where, how many bytes]
-const TURN = 8; // milliseconds after which a thread that only looks at the clock or spins must let others go first
+const AIR = 2; // milliseconds after which the browser gets a moment, when it has something to finish for a thread
+export const TURN = 8; // milliseconds after which a thread that only looks at the clock or spins must let others go first
 
 export class Ended extends Error { constructor(code) { super('the thread ended with ' + code); this.code = code; } }
 
 export class Threads {
   // idle(milliseconds): called when every thread waits; returns when that time has passed or when something happened.
   // due(): when the program expects something by itself (a timer), as a time of performance.now(), or Infinity.
-  constructor(machine, { idle, due = () => Infinity }) {
-    this.m = machine; this.idle = idle; this.due = due;
+  // away(milliseconds): the same as a promise, for when the browser itself has something to finish. breathe(): lets it do so.
+  constructor(machine, { idle, due = () => Infinity, away = (ms) => new Promise((r) => { setTimeout(r, ms); }), breathe = () => new Promise((r) => { setTimeout(r); }) }) {
+    this.m = machine; this.idle = idle; this.due = due; this.away = away; this.breathe = breathe; this.out = 0; this.aired = 0; this.heard = null; this.waited = new Map(); // waited: milliseconds, by reason, that threads waited for the browser
+    this.guest = () => false; // whether the browser does something beside the program that needs it to breathe
     this.all = []; this.now = null; this.last = -1; this.began = 0; this.turns = 0; this.idled = 0; // idled: milliseconds in which no thread could go on
   }
 
@@ -29,9 +33,10 @@ export class Threads {
   async run() {
     const first = this.all[0];
     while (!first.over) {
+      if ((this.out || this.guest()) && performance.now() - this.aired > AIR) { await this.breathe(); this.aired = performance.now(); }
       const t = this.pick();
       if (!t) { await this.rest(); continue; }
-      this.enter(t); this.turn?.(); this.began = performance.now(); this.turns++;
+      this.enter(t); this.turn?.(); this.began = performance.now(); this.m.view.setFloat64(BEGAN, this.began, true); this.turns++;
       const paused = new Promise((go) => { this.paused = go; });
       if (t.body) this.begin(t); else { const go = t.resume, value = t.value; t.resume = t.ready = null; t.value = undefined; go(value); }
       await paused;
@@ -67,7 +72,9 @@ export class Threads {
   async rest() {
     let until = this.due();
     for (const t of this.all) if (!t.over && t.held <= 0) until = Math.min(until, t.until);
-    const from = performance.now(), slept = this.idle(Math.max(0, until - from)); this.idled += performance.now() - from;
+    const from = performance.now(), ms = Math.max(0, until - from); let slept;
+    if (this.out || this.guest()) { await Promise.race([this.away(ms), new Promise((r) => { this.heard = r; })]); this.aired = performance.now(); } else slept = this.idle(ms);
+    this.idled += performance.now() - from;
     if (slept === false) throw new Error('every thread waits for another one:\n' + this.all.filter((t) => !t.over).map((t) => `  thread ${t.id}: ${t.held > 0 ? 'not started' : t.why || 'waiting'}`).join('\n'));
   }
 
@@ -81,6 +88,13 @@ export class Threads {
   leave(ready, ms, why) {
     const t = this.now; t.ready = ready; t.until = ms === Infinity ? Infinity : performance.now() + ms; t.why = why;
     return new Promise((go) => { t.resume = go; this.paused(); });
+  }
+  // For what the browser does by itself, such as the end of a picture: only the thread that asked waits, the others go on.
+  outside(promise, why = '') {
+    let got; const from = performance.now(); this.out++;
+    const done = (v) => { got = v; this.out--; this.waited.set(why, (this.waited.get(why) ?? 0) + performance.now() - from); this.heard?.(); };
+    promise.then((value) => done({ value }), (error) => done({ error }));
+    return this.leave(() => got, Infinity, why).then((r) => { if (r.error) throw r.error; return r.value; });
   }
   // Lets the others go first, if there are any and this one has had its turn.
   yield(always = false) { return this.all.length > 1 && (always || performance.now() - this.began > TURN) ? this.leave(() => 0, 0, 'its turn') : 0; }

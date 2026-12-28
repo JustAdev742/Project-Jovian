@@ -95,7 +95,17 @@ struct World {
         show("added", a);
         // how many dots were drawn
         D3D11_QUERY_DESC qd = { D3D11_QUERY_OCCLUSION, 0 }; ID3D11Query* q; OK(dev->CreateQuery(&qd, &q)); D3D11_RECT box = { 10, 10, 30, 20 }; ctx->RSSetScissorRects(1, &box); ctx->RSSetState(cut); for (int k = 0; k < 2; k++) { ctx->Begin(q); if (!k) whole(pLast); ctx->End(q); UINT64 n = 0; while (ctx->GetData(q, &n, sizeof n, 0) == S_FALSE) {} printf("seen %s\n", n ? "yes" : "no"); }
-        compute(); deep_();
+        for (int k = 0; k < 6; k++) { for (int j = 0; j < 3; j++) { ctx->Begin(q); if ((k + j) & 1) whole(pLast); ctx->End(q); ctx->Flush(); } UINT64 n = 0; while (ctx->GetData(q, &n, sizeof n, 0) == S_FALSE) {} printf("seen again %s\n", n ? "yes" : "no"); } // asked anew before the last answer has come
+        compute(); deep_(); smaller();
+    }
+    void smaller() { // a picture made smaller and smaller, each size out of the one before it; then one that reads what it draws on
+        ID3D11Texture2D* t = sheet(32, 32, 4, 1, DXGI_FORMAT_R8G8B8A8_UNORM, D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE); ID3D11RenderTargetView* on[4]; ID3D11ShaderResourceView* of[4]; const float first[4] = { .9f, .5f, .2f, 1 }, other[4] = { .1f, .1f, .1f, 1 };
+        for (UINT k = 0; k < 4; k++) { D3D11_RENDER_TARGET_VIEW_DESC a = {}; a.Format = DXGI_FORMAT_R8G8B8A8_UNORM; a.ViewDimension = D3D11_RTV_DIMENSION_TEXTURE2D; a.Texture2D.MipSlice = k; OK(dev->CreateRenderTargetView(t, &a, &on[k])); D3D11_SHADER_RESOURCE_VIEW_DESC b = {}; b.Format = a.Format; b.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D; b.Texture2D.MostDetailedMip = k; b.Texture2D.MipLevels = 1; of[k] = seen(t, &b); ctx->ClearRenderTargetView(on[k], k ? other : first); }
+        ID3D11ShaderResourceView* none[4] = {}; ID3D11SamplerState* s[] = { smooth_, nearer, dots }; ctx->ClearState(); ctx->PSSetSamplers(0, 3, s);
+        for (int again = 0; again < 2; again++) {
+            for (UINT k = 1; k < 4; k++) { D3D11_VIEWPORT p = { 0, 0, (float)(32 >> k), (float)(32 >> k), 0, 1 }; ID3D11ShaderResourceView* r[4] = { of[again ? k : k - 1], nullptr, nullptr, fog }; ctx->PSSetShaderResources(0, 4, none); ctx->OMSetRenderTargets(1, &on[k], nullptr); ctx->RSSetViewports(1, &p); ctx->PSSetShaderResources(0, 4, r); whole(pLast); }
+            for (UINT k = 0; k < 4; k++) { ID3D11Texture2D* c = sheet(32 >> k, 32 >> k, 1, 1, DXGI_FORMAT_R8G8B8A8_UNORM, 0); ctx->CopySubresourceRegion(c, 0, 0, 0, 0, t, k, nullptr); char name[40]; sprintf(name, "%s, size %u", again ? "reads itself" : "smaller", k); show(name, c, 4 >> (k > 2)); c->Release(); }
+        }
     }
     void deep_() { // one draw that fills every layer of a deep picture, and one that only fills two of them
         D3D11_TEXTURE3D_DESC d = { 8, 8, 4, 1, DXGI_FORMAT_R8G8B8A8_UNORM, D3D11_USAGE_DEFAULT, D3D11_BIND_RENDER_TARGET, 0, 0 }; ID3D11Texture3D* t; OK(dev->CreateTexture3D(&d, nullptr, &t)); ID3D11RenderTargetView* v = drawn(t); const float grey[4] = { .25f, .25f, .25f, 1 }; ID3D11VertexShader* a; ID3D11GeometryShader* g; ID3D11PixelShader* b;

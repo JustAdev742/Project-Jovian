@@ -31,7 +31,7 @@ export class Saved {
     const o = { list, first, map: this.same }; this.put(o);
     if (!this.box) return;
     const cells = [...this.m.cells].slice(this.cells); this.cells += cells.length;
-    const head = new TextEncoder().encode(JSON.stringify({ cells, map: o.map, list: list.map((f) => [f.address, f.parts.flatMap(([a, b]) => [a - f.address, b - a]), f.sum, f.facts?.reads, f.facts?.writes, f.facts?.open ? 1 : 0, f.group]) }));
+    const head = new TextEncoder().encode(JSON.stringify({ cells, map: o.map, list: list.map((f) => [f.address, f.parts.flatMap(([a, b]) => [a - f.address, b - a]), f.sum, f.facts?.reads, f.facts?.writes, f.facts?.open ? (f.facts.ruled ? 2 : 1) : 0, f.group]) }));
     const n = 12 + head.length + code.length, out = new Uint8Array(n), v = new DataView(out.buffer);
     v.setUint32(0, n, true); v.setUint32(4, head.length, true); out.set(head, 8); out.set(code, 8 + head.length); v.setUint32(n - 4, n, true);
     try { this.box.write(this.end, out); this.end += n; this.pieces++; } catch { this.box = null; } // no room: it works without

@@ -4,11 +4,12 @@ import { INTERFACES } from './interfaces.mjs';
 import { depthOf, format, level } from './formats.mjs';
 import { kind, object } from './objects.mjs';
 import { XMMS } from './translate.mjs';
+import { SCREEN } from './system.mjs';
 
 const BAD = 0x80070057, NOT_FOUND = 0x887a0002, BUSY = 0x887a000a, NO = 0x80004001, SAME = 1;
 const DEFAULT = 0, IMMUTABLE = 1, DYNAMIC = 2, STAGING = 3, BIND = { VERTEX: 1, INDEX: 2, CONSTANT: 4, SHADER: 8, TARGET: 0x20, DEPTH: 0x40, ANY: 0x80 };
 const BUFFER = 1, T1 = 2, T2 = 3, T3 = 4; // what a resource says it is
-const SCREEN = [1920, 1080], NAME = 'WebGPU';
+const NAME = 'WebGPU';
 
 const it = (w, p) => (p ? w.objects.get(p) : null);
 const words = (w, p, n) => Array.from({ length: n }, (_, k) => w.u32(p + k * 4));
@@ -78,6 +79,7 @@ Object.assign(MAKE, {
 });
 
 // ---- shaders and states
+const paint = (w, wait) => { if (wait) return w.outside(wait, 'waiting for a graphics program'); }; // a new one is compiled first
 const shader = (name, stage, place = 4) => function (p, at, size) { const out = this.ptr(place), bytes = this.m.bytes.slice(at % 4294967296, at % 4294967296 + size); if (!out) return SAME; born(this, name, { stage, bytes }, out); this.gpu.shader(it(this, this.u64(out))); return 0; };
 for (const [n, s] of [['Vertex', 'vs'], ['Pixel', 'ps'], ['Geometry', 'gs'], ['Hull', 'hs'], ['Domain', 'ds'], ['Compute', 'cs']]) MAKE[`Create${n}Shader`] = shader(n + 'Shader', s);
 MAKE.CreateGeometryShaderWithStreamOutput = shader('GeometryShader', 'gs', 9);
@@ -112,19 +114,19 @@ const DRAW = {
   ...CHILD, GetType: () => 0, GetContextFlags: () => 0, FinishCommandList: () => NO, ExecuteCommandList: () => 0, SetResourceMinLOD: () => 0, GetResourceMinLOD: () => 0, SOSetTargets: () => 0, SetPredication: () => 0,
   IASetInputLayout(p, l) { this.set.layout = it(this, l); }, IASetPrimitiveTopology(p, n) { this.set.shape = n; }, IASetIndexBuffer(p, b, code, offset) { this.set.index = { buffer: it(this, b), code, offset }; },
   IASetVertexBuffers(p, from, n, buffers) { const strides = this.ptr(4), offsets = this.ptr(5); for (let k = 0; k < n; k++) this.set.vertices[from + k] = { buffer: buffers ? it(this, this.u64(buffers + k * 8)) : null, stride: this.u32(strides + k * 4), offset: this.u32(offsets + k * 4) }; },
-  OMSetRenderTargets(p, n, targets, depth) { const s = this.set; for (let k = 0; k < 8; k++) s.targets[k] = k < n && targets ? it(this, this.u64(targets + k * 8)) ?? null : null; s.depth = it(this, depth); s.any.fill(null); this.gpu.aim?.(); },
+  OMSetRenderTargets(p, n, targets, depth) { const s = this.set; for (let k = 0; k < 8; k++) s.targets[k] = k < n && targets ? it(this, this.u64(targets + k * 8)) ?? null : null; s.depth = it(this, depth); s.any.fill(null); this.gpu.aim?.(this.set); },
   OMSetRenderTargetsAndUnorderedAccessViews(p, n, targets, depth) {
     const s = this.set, from = this.arg(4), many = this.arg(5), l = this.ptr(6);
     if (n !== -1 && n !== 0xffffffff) { for (let k = 0; k < 8; k++) s.targets[k] = k < n && targets ? it(this, this.u64(targets + k * 8)) ?? null : null; s.depth = it(this, depth); }
-    if (many !== -1) { s.any.fill(null); list(this, l, many).forEach((v, k) => { s.any[from + k] = v; }); } this.gpu.aim?.();
+    if (many !== -1) { s.any.fill(null); list(this, l, many).forEach((v, k) => { s.any[from + k] = v; }); } this.gpu.aim?.(this.set);
   },
   OMSetBlendState(p, b, factor, mask) { const s = this.set; s.blend = it(this, b); s.factor = factor ? floats(this, factor, 4) : [1, 1, 1, 1]; s.samples = mask >>> 0; }, OMSetDepthStencilState(p, d, ref) { this.set.test = it(this, d); this.set.ref = ref & 255; }, RSSetState(p, r) { this.set.raster = it(this, r); },
   RSSetViewports(p, n, at) { this.set.viewports = Array.from({ length: n }, (_, k) => floats(this, at + k * 24, 6)); }, RSSetScissorRects(p, n, at) { this.set.scissors = Array.from({ length: n }, (_, k) => words(this, at + k * 16, 4).map((v) => v | 0)); },
   CSSetUnorderedAccessViews(p, from, n, l) { const counts = this.ptr(4); list(this, l, n).forEach((v, k) => { this.set.csAny[from + k] = v; if (v && counts && this.i32(counts + k * 4) !== -1) this.gpu.count?.(v, this.u32(counts + k * 4)); }); },
-  Draw(p, count, start) { this.gpu.draw(this.set, { count, start, instances: 1, first: 0 }); }, DrawInstanced(p, count, instances, start) { this.gpu.draw(this.set, { count, start, instances, first: this.arg(4) }); },
-  DrawIndexed(p, count, start, base) { this.gpu.draw(this.set, { indexed: true, count, start, base: base | 0, instances: 1, first: 0 }); }, DrawIndexedInstanced(p, count, instances, start) { this.gpu.draw(this.set, { indexed: true, count, start, instances, base: this.arg(4), first: this.arg(5) }); },
-  DrawInstancedIndirect(p, b, at) { this.gpu.draw(this.set, { indirect: it(this, b), at }); }, DrawIndexedInstancedIndirect(p, b, at) { this.gpu.draw(this.set, { indexed: true, indirect: it(this, b), at }); }, DrawAuto: () => 0,
-  Dispatch(p, x, y, z) { this.gpu.compute(this.set, { x, y, z }); }, DispatchIndirect(p, b, at) { this.gpu.compute(this.set, { indirect: it(this, b), at }); },
+  Draw(p, count, start) { return paint(this, this.gpu.draw(this.set, { count, start, instances: 1, first: 0 })); }, DrawInstanced(p, count, instances, start) { return paint(this, this.gpu.draw(this.set, { count, start, instances, first: this.arg(4) })); },
+  DrawIndexed(p, count, start, base) { return paint(this, this.gpu.draw(this.set, { indexed: true, count, start, base: base | 0, instances: 1, first: 0 })); }, DrawIndexedInstanced(p, count, instances, start) { return paint(this, this.gpu.draw(this.set, { indexed: true, count, start, instances, base: this.arg(4), first: this.arg(5) })); },
+  DrawInstancedIndirect(p, b, at) { return paint(this, this.gpu.draw(this.set, { indirect: it(this, b), at })); }, DrawIndexedInstancedIndirect(p, b, at) { return paint(this, this.gpu.draw(this.set, { indexed: true, indirect: it(this, b), at })); }, DrawAuto: () => 0,
+  Dispatch(p, x, y, z) { return paint(this, this.gpu.compute(this.set, { x, y, z })); }, DispatchIndirect(p, b, at) { return paint(this, this.gpu.compute(this.set, { indirect: it(this, b), at })); },
   ClearRenderTargetView(p, v, color) { const o = it(this, v); if (o) this.gpu.clear(o, floats(this, color, 4)); }, ClearDepthStencilView(p, v, what) { const o = it(this, v); if (o) this.gpu.clearDepth(o, what & 1 ? this.m.view.getFloat32(XMMS + 48, true) : null, what & 2 ? this.arg(4) & 255 : null); },
   ClearUnorderedAccessViewUint(p, v, q) { const o = it(this, v); if (o) this.gpu.clearAny(o, words(this, q, 4), false); }, ClearUnorderedAccessViewFloat(p, v, q) { const o = it(this, v); if (o) this.gpu.clearAny(o, floats(this, q, 4), true); },
   GenerateMips(p, v) { const o = it(this, v); if (o) this.gpu.smaller(o); }, CopyStructureCount(p, b, at, v) { this.gpu.copyCount?.(it(this, b), at, it(this, v)); },
@@ -142,10 +144,11 @@ const DRAW = {
     r.maps ??= new Map(); let m = r.maps.get(k); const l = r.type === BUFFER ? { line: r.size, size: r.size, depth: 1 } : level(r, k % r.mips);
     const line = r.type === BUFFER ? l.line : Math.ceil(l.line / 256) * 256, layer = r.type === BUFFER ? l.size : line * l.rows;
     if (!m) { m = { size: layer * l.depth, line, layer }; m.at = this.allocate(m.size + 256); r.maps.set(k, m); const old = r.gone; r.gone = () => { this.release(m.at); old?.(); }; }
+    if (r.type === BUFFER && how !== 1 && how !== 5) this.gpu.renew(r);
     m.how = how; const done = () => { if (out) { this.set64(out, m.at); this.set32(out + 8, m.line); this.set32(out + 12, m.layer); } return 0; };
     if (how !== 1 && how !== 3) return done();
     const bytes = this.gpu.read(r, k, m, !!(flags & 0x100000)); if (bytes === null) return BUSY; // it asked not to wait
-    return bytes instanceof Promise ? bytes.then((b) => { this.m.bytes.set(b, m.at % 4294967296); return done(); }) : (bytes && this.m.bytes.set(bytes, m.at % 4294967296), done());
+    return bytes instanceof Promise ? this.outside(bytes, 'waiting for the graphics card to give something back').then((b) => { this.m.bytes.set(b, m.at % 4294967296); return done(); }) : (bytes && this.m.bytes.set(bytes, m.at % 4294967296), done());
   },
   Unmap(p, what, k) {
     const r = it(this, what), m = r?.maps?.get(k); if (!m || m.how === 1) return;
@@ -153,9 +156,9 @@ const DRAW = {
   },
   Begin(p, q) { this.gpu.begin?.(it(this, q)); }, End(p, q) { const o = it(this, q); o.ended = this.now(); this.gpu.end?.(o); },
   GetData(p, q, out, size) { // timers count the way the program expects: a number of billionths of a second
-    const o = it(this, q), flags = this.arg(4), ready = this.gpu.answer?.(o, flags); if (ready instanceof Promise) return ready.then((v) => tell(this, o, v, out)); return ready === null ? SAME : tell(this, o, ready, out);
+    const o = it(this, q), flags = this.arg(4), ready = this.gpu.answer?.(o, flags); if (ready instanceof Promise) return this.outside(ready, 'waiting for an answer of the graphics card').then((v) => tell(this, o, v, out)); return ready === null ? SAME : tell(this, o, ready, out);
   },
-  Flush() { this.gpu.flush?.(); }, ClearState() { this.set = blank(); },
+  Flush() { this.gpu.flush?.(); }, ClearState() { this.set = blank(); this.gpu.aim?.(this.set); },
 };
 function tell(w, o, v, out) {
   if (!out) return 0; const big = (n) => w.set64(out, BigInt(Math.round(n)));
@@ -183,13 +186,13 @@ KINDS.Context = make('ID3D11DeviceContext', DRAW);
 
 // ---- DXGI: which card and screen there are, and the pictures that go to the screen
 const mode = (w, p, width, height, code) => [width, height, 60, 1, code, 1, 0].forEach((v, k) => w.set32(p + k * 4, v));
-const SIZES = [[1280, 720], [1366, 768], [1600, 900], SCREEN];
-const describe = (w, p, more) => { w.zero(p, more ? 312 : 304); w.putWide(p, NAME); w.set32(p + 256, 0x4e4f); w.set32(p + 260, 1); w.set64(p + 272, 1073741824); w.set64(p + 288, 1073741824); /* what it may use on the card, and beside it: a tab gets less than a program of its own */ w.set32(p + 296, 1); return 0; };
+const sizes = () => [...[[1280, 720], [1366, 768], [1600, 900]].filter(([a]) => a < SCREEN[0]), SCREEN];
+const describe = (w, p, more) => { w.zero(p, more ? 312 : 304); w.putWide(p, NAME); w.set32(p + 256, 0x4e4f); w.set32(p + 260, 1); { const n = (w.host.memory ?? 4) < 4 ? 2 ** 29 : 2 ** 30; w.set64(p + 272, n); w.set64(p + 288, n); } /* what it may use on the card, and beside it: a tab gets less than a program of its own */ w.set32(p + 296, 1); return 0; };
 KINDS.Output = make('IDXGIOutput', {
   ...PRIVATE, GetParent(p, id, out) { give(this, out, this.adapter); return 0; }, WaitForVBlank: () => 0, TakeOwnership: () => 0, ReleaseOwnership: () => 0, SetGammaControl: () => 0, GetGammaControlCapabilities(p, out) { this.zero(out, 20); return 0; }, GetFrameStatistics: () => NOT_FOUND,
   GetDesc(p, out) { this.zero(out, 96); this.putWide(out, '\\\\.\\DISPLAY1'); this.set32(out + 72, SCREEN[0]); this.set32(out + 76, SCREEN[1]); this.set32(out + 80, 1); this.set32(out + 84, 1); this.set64(out + 88, 0x90); return 0; },
-  GetDisplayModeList(p, code, flags, count) { const out = this.ptr(4), room = this.u32(count); this.set32(count, SIZES.length); if (!out) return 0; if (room < SIZES.length) return 0x887a0003; SIZES.forEach(([a, b], k) => mode(this, out + k * 28, a, b, code)); return 0; },
-  FindClosestMatchingMode(p, wanted, out) { const [a, b, , , code] = words(this, wanted, 5), best = SIZES.reduce((x, y) => (Math.abs(y[0] - a) + Math.abs(y[1] - b) < Math.abs(x[0] - a) + Math.abs(x[1] - b) ? y : x), SCREEN); mode(this, out, ...(a ? best : SCREEN), code || 28); return 0; },
+  GetDisplayModeList(p, code, flags, count) { const out = this.ptr(4), room = this.u32(count), all = sizes(); this.set32(count, all.length); if (!out) return 0; if (room < all.length) return 0x887a0003; all.forEach(([a, b], k) => mode(this, out + k * 28, a, b, code)); return 0; },
+  FindClosestMatchingMode(p, wanted, out) { const [a, b, , , code] = words(this, wanted, 5), best = sizes().reduce((x, y) => (Math.abs(y[0] - a) + Math.abs(y[1] - b) < Math.abs(x[0] - a) + Math.abs(x[1] - b) ? y : x), SCREEN); mode(this, out, ...(a ? best : SCREEN), code || 28); return 0; },
 });
 KINDS.Adapter = make('IDXGIAdapter1', {
   ...PRIVATE, GetParent(p, id, out) { give(this, out, this.factory); return 0; }, GetDesc(p, out) { return describe(this, out); }, GetDesc1(p, out) { return describe(this, out, true); }, CheckInterfaceSupport(p, id, out) { if (out) this.set64(out, 0x1f0000000000n); return 0; },
@@ -205,7 +208,7 @@ KINDS.SwapChain = make('IDXGISwapChain', {
   GetBuffer(p, n, id, out) { if (n) return BAD; give(this, out, it(this, p).back); return 0; }, SetFullscreenState: () => 0, GetFullscreenState(p, on, out) { if (on) this.set32(on, 0); if (out) this.set64(out, 0); return 0; }, ResizeTarget: () => 0, GetLastPresentCount(p, out) { this.set32(out, it(this, p).shown); return 0; },
   GetDesc(p, out) { const s = it(this, p); this.m.bytes.set(s.given, out); this.set32(out, s.width); this.set32(out + 4, s.height); this.set32(out + 16, s.code); return 0; },
   ResizeBuffers(p, n, width, height) { const s = it(this, p), win = this.windows.get(s.window), code = this.arg(4); Object.assign(s, { width: width || win?.width || s.width, height: height || win?.height || s.height, code: code || s.code }); if (!--s.back.count) { s.back.gone?.(); this.objects.delete(s.back.p); } remake(this, s); return 0; },
-  Present(p, wait, flags) { const s = it(this, p); if (flags & 1) return 0; s.shown++; return after(this.gpu.present(s.back, this.windows.get(s.window), wait), () => 0); },
+  Present(p, wait, flags) { const s = it(this, p); if (flags & 1) return 0; s.shown++; return after(this.outside(this.gpu.present(s.back, this.windows.get(s.window), wait), 'waiting for the screen'), () => 0); },
 });
 const after = (v, then) => (v instanceof Promise ? v.then(then) : then(v));
 function chain(w, d, out) {
@@ -237,4 +240,4 @@ export const DIRECT3D = {
   },
 };
 export const bridge = (w, o, id) => { const n = o.kin?.[id]; return n ? (o[n] ??= one(w, n)) : null; }; // the same thing seen through another interface
-export const GRAPHICS_WAITS = 'ID3D11DeviceContext::Map ID3D11DeviceContext::GetData IDXGISwapChain::Present'.split(' ');
+export const GRAPHICS_WAITS = ['IDXGISwapChain::Present', ...'Map GetData Draw DrawIndexed DrawInstanced DrawIndexedInstanced DrawInstancedIndirect DrawIndexedInstancedIndirect Dispatch DispatchIndirect'.split(' ').map((n) => 'ID3D11DeviceContext::' + n)];

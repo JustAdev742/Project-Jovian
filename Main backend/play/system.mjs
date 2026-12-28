@@ -7,7 +7,10 @@ import { guid } from './objects.mjs';
 // What a window's frame takes: all round, and above that for its title. A plain border is one dot wide.
 export const frame = (style) => ((style & 0x00c00000) === 0x00c00000 ? { side: 8, top: 31 } : style & 0x00800000 ? { side: 1, top: 1 } : { side: 0, top: 0 });
 
-const TRUE = 1, nothing = () => 0, yes = () => TRUE, SCREEN = [1920, 1080], MONITOR = 0x90, DOWN = 10050; // DOWN: "the network is down"
+// The one screen there is. A device with little memory or few processor cores gets a smaller one (see page/worker.mjs), so that the
+// program draws fewer dots by itself. Set before the program starts.
+export const SCREEN = [1920, 1080];
+const TRUE = 1, nothing = () => 0, yes = () => TRUE, MONITOR = 0x90, DOWN = 10050; // DOWN: "the network is down"
 const all = (names, what) => Object.fromEntries(names.split(' ').map((n) => [n, what]));
 const both = (name, call) => ({ [name + 'W']: function (...a) { return call.call(this, true, ...a); }, [name + 'A']: function (...a) { return call.call(this, false, ...a); } });
 const read = (w, wide, p, n) => (wide ? w.wide(p, n) : w.narrow(p, n)), put = (w, wide, p, s) => (wide ? w.putWide(p, s) : w.putNarrow(p, s));
@@ -64,7 +67,7 @@ export const MORE = {
   QueryFullProcessImageNameA(h, flags, to, size) { this.putNarrow(to, this.file); this.set32(size, this.file.length); return TRUE; }, ShellExecuteW: () => 5, ShellExecuteExW() { return this.fail(5); },
   TerminateThread(h, code) { const t = this.handles.get(h)?.thread; if (!t || t === this.me) return this.fail(6); t.over = true; t.code = code; return TRUE; }, GetThreadContext(h, p) { const t = this.handles.get(h)?.thread; if (h !== -2 && t !== this.me) return this.fail(5); const sp = Number(this.m.regs[4]), flags = this.u32(p + 0x30); this.context(p, this.u64(sp), sp + 8); this.set32(p + 0x30, flags); return TRUE; }, DisableProcessWindowsGhosting: nothing,
   ...all('StackWalk64 SymFunctionTableAccess64 SymGetLineFromAddr64 SymGetModuleBase64 SymGetModuleInfo64 SymGetOptions SymGetSymFromAddr64 SymRefreshModuleList SymSetOptions RtlCaptureStackBackTrace RtlLookupFunctionEntry RtlVirtualUnwind MiniDumpWriteDump', nothing), SymInitializeW: yes,
-  VirtualQueryEx(h, p, to, n) { this.zero(to, 48); this.set64(to, p - (p % 4096)); this.set64(to + 8, p - (p % 65536)); this.set32(to + 16, 4); this.set64(to + 24, 4096); this.set32(to + 32, 0x1000); this.set32(to + 36, 4); this.set32(to + 40, 0x20000); return 48; },
+  VirtualQueryEx(h, p, to, n) { return this.query(p, to, n); },
   FindResourceW(h, name, kind) { return resource(this, h || this.exe.base, named(this, name), named(this, kind)) || this.fail(1814); }, SizeofResource(h, r) { return this.u32(r + 4); }, LoadResource(h, r) { return (h || this.exe.base) + this.u32(r); }, LockResource(p) { return p; },
   RegisterEventSourceW: nothing, DeregisterEventSource: yes, ReportEventW: yes, CallNtPowerInformation: () => 0xc0000002, D3DPERF_BeginEvent: nothing, D3DPERF_EndEvent: nothing,
 

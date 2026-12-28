@@ -302,7 +302,7 @@ export function write(s, options = {}) {
   if (/^\s*return;$/.test(code.at(-1))) code.pop();
 
   // ---- what is outside
-  const at = (kind, k) => `@group(${g}) @binding(${kind + k})`, count = (k) => 1 + n.buffers.indexOf(k) + 'u', body = code.join('\n'), first = s.stage === 'vs' && [...n.builtins.values()].flat().some((b) => b.what === 6 || b.what === 8); n.info = !!(n.buffers.length || first || options.after);
+  const at = (kind, k) => `@group(${g}) @binding(${kind + k})`, count = (k) => 1 + n.buffers.indexOf(k) + 'u', body = code.join('\n'), first = [...n.builtins.values()].flat().some((b) => (s.stage === 'vs' ? b.what === 6 || b.what === 8 : b.what === 4)); n.info = !!(n.buffers.length || first || options.after);
   for (const [k, m] of n.constants) out.push(`${at(0, k)} var<uniform> cb${g}_${k}: array<vec4<u32>, ${m}>;`);
   if (n.info) out.push(`${at(PLACES.info, 0)} var<uniform> ${info}: array<vec4<u32>, ${1 + n.buffers.length}>;`);
   for (const [k, m] of n.samplers) out.push(`${at(PLACES.sampler, k)} var s${g}_${k}: sampler${m.compare ? '_comparison' : ''};`);
@@ -335,7 +335,7 @@ export function write(s, options = {}) {
   if (s.stage === 'ps') for (const [k, i] of n.inputs) { const flat = i.how === 'flat'; ins.push(`@location(${k}) @interpolate(${i.how}) in_${k}: vec4<${flat ? 'u32' : 'f32'}>`); set.push(`${V(k)} = ${flat ? `in_${k}` : bits(4, 'f', `in_${k}`)};`); }
   const BUILT = { 1: ['position', 'vec4<f32>', (x) => `bitcast<vec4<u32>>(vec4<f32>(${x}.xyz, 1f / ${x}.w))`], 6: ['vertex_index', 'u32', (x) => `(${x} - ${info}[0].x)`], 8: ['instance_index', 'u32', (x) => `(${x} - ${info}[0].y)`], 7: ['primitive_index', 'u32', (x) => x], 9: ['front_facing', 'bool', (x) => `select(0u, 0xffffffffu, ${x})`], 10: ['sample_index', 'u32', (x) => x] };
   for (const [k, l] of n.builtins) for (const { what, mask } of l) {
-    if (what === 4 || what === 5) { set.push(...letters(mask).map((q) => `${V(k)}.${L[q]} = 0u;`)); continue; } const b = BUILT[what]; if (!b) throw new Error('shader input ' + what); if (what === 7) turnOn.add('primitive_index');
+    if (what === 4 || what === 5) { set.push(...letters(mask).map((q) => `${V(k)}.${L[q]} = ${what === 4 && s.stage === 'ps' ? `${info}[0].z` : '0u'};`)); continue; } const b = BUILT[what]; if (!b) throw new Error('shader input ' + what); if (what === 7) turnOn.add('primitive_index');
     if (!DONE[what]) { DONE[what] = true; ins.push(`@builtin(${b[0]}) in_b${what}: ${b[1]}`); } set.push(what === 1 ? `${V(k)} = ${b[2]('in_b1')};` : `${letters(mask).map((q) => `${V(k)}.${L[q]} = ${b[2](`in_b${what}`)};`).join(' ')}`);
   }
   if (s.stage === 'vs') {

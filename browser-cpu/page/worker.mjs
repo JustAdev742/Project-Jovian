@@ -7,6 +7,9 @@ import { Disk, Windows } from '../windows.mjs';
 import { Card } from '../gpu.mjs';
 import { WRITTEN, READ, SHOWN, BELL, FIRST, EACH, PLACES } from './ring.mjs';
 
+// Lets the browser do its own work for a moment: finish a picture, bring an answer of the graphics card.
+const door = new MessageChannel(), through = []; door.port1.onmessage = () => through.shift()(); const breathe = () => new Promise((r) => { through.push(r); door.port2.postMessage(0); });
+
 const KINDS = ['key', 'move', 'button', 'wheel', 'focus', 'size', 'close'];
 
 function events(ring, heard) {
@@ -28,36 +31,53 @@ function events(ring, heard) {
 }
 
 // ---- files: the ones the player chose, or a folder that the server on this PC reads. Only the pieces a program asks for.
-const PIECE = 1 << 18, MANY = 256; // pieces of 256 KB, and how many stay in memory
+const PIECE = 1 << 18; let most = 256; // pieces of 256 KB, and how many stay in memory
 const nears = [], reads = { times: 0, mb: 0, ms: 0 }; // how much was read from the player's files, and how long that took
-function reader(fetch) { // fetch(file, from, to) -> bytes
-  const get = (f, from, to) => { const t = performance.now(), b = fetch(f, from, to); reads.times++; reads.mb += (to - from) / 2 ** 20; reads.ms += performance.now() - t; return b; };
-  const near = new Map(); nears.push(near);
-  return (f, id) => (from, out) => {
-    const end = Math.min(f.size, from + out.length); let at = from;
-    if (out.length >= PIECE * 4) { if (end > from) out.set(get(f, from, end)); return Math.max(0, end - from); }
-    while (at < end) {
-      const n = Math.floor(at / PIECE), key = id * 1e7 + n; let b = near.get(key);
-      if (b) near.delete(key); else { b = get(f, n * PIECE, Math.min(f.size, (n + 1) * PIECE)); if (near.size >= MANY) near.delete(near.keys().next().value); }
-      near.set(key, b); const part = b.subarray(at - n * PIECE, end - n * PIECE); out.set(part, at - from); at += part.length;
-    }
-    return Math.max(0, end - from);
+// fetch(file, from, to) -> bytes, now; and bring(file, from, to) -> a promise of them. What a thread asks for with ReadFile is
+// brought while the others go on, and when a file is read from front to back, the next piece is on its way already.
+function reader(fetch, bring) {
+  const noted = (from, to, t) => { reads.times++; reads.mb += (to - from) / 2 ** 20; reads.ms += performance.now() - t; };
+  const get = (f, from, to) => { const t = performance.now(), b = fetch(f, from, to); noted(from, to, t); return b; }, later = async (f, from, to) => { const t = performance.now(), b = await bring(f, from, to); noted(from, to, t); return b; };
+  const near = new Map(), coming = new Map(); nears.push(near);
+  const put = (key, b) => { near.delete(key); if (near.size >= most) near.delete(near.keys().next().value); near.set(key, b); };
+  return (f, id) => {
+    let last = -1; const piece = (n) => {
+      const key = id * 1e7 + n; if (near.has(key) || n * PIECE >= f.size) return null; let p = coming.get(key);
+      if (!p) { p = later(f, n * PIECE, Math.min(f.size, (n + 1) * PIECE)).then((b) => { put(key, b); }).finally(() => coming.delete(key)); p.catch(() => {}); coming.set(key, p); } return p; // one that fails is read again by read()
+    };
+    return {
+      read(from, out) {
+        const end = Math.min(f.size, from + out.length); let at = from;
+        if (out.length >= PIECE * 4) { if (end > from) out.set(get(f, from, end)); return Math.max(0, end - from); }
+        while (at < end) {
+          const n = Math.floor(at / PIECE), key = id * 1e7 + n, b = near.get(key) ?? get(f, n * PIECE, Math.min(f.size, (n + 1) * PIECE)); put(key, b);
+          const part = b.subarray(at - n * PIECE, end - n * PIECE); out.set(part, at - from); at += part.length;
+        }
+        return Math.max(0, end - from);
+      },
+      soon(from, size) {
+        if (size >= PIECE * 4) return later(f, from, Math.min(f.size, from + size));
+        const first = Math.floor(from / PIECE), end = Math.floor((from + size - 1) / PIECE), all = []; for (let n = first; n <= end; n++) { const p = piece(n); if (p) all.push(p); }
+        if (first === last || first === last + 1) piece(end + 1); last = end;
+        return all.length ? Promise.allSettled(all).then(() => null) : null;
+      },
+    };
   };
 }
-const slices = new FileReaderSync(), chosen = reader((f, from, to) => new Uint8Array(slices.readAsArrayBuffer(f.slice(from, to))));
+const slices = new FileReaderSync(), chosen = reader((f, from, to) => new Uint8Array(slices.readAsArrayBuffer(f.slice(from, to))), async (f, from, to) => new Uint8Array(await f.slice(from, to).arrayBuffer()));
+const whole = (b, f, from, to) => { if (b?.byteLength !== to - from) throw new Error('a file of the program could not be read: ' + f.path); return new Uint8Array(b); }, part = (from, to) => `bytes=${from}-${to - 1}`;
 const served = reader((f, from, to) => {
-  const q = new XMLHttpRequest(); q.open('GET', f.url, false); q.responseType = 'arraybuffer'; q.setRequestHeader('range', `bytes=${from}-${to - 1}`); q.send();
-  if (q.status !== 206 || q.response.byteLength !== to - from) throw new Error('a file of the program could not be read: ' + f.path);
-  return new Uint8Array(q.response);
-});
+  const q = new XMLHttpRequest(); q.open('GET', f.url, false); q.responseType = 'arraybuffer'; q.setRequestHeader('range', part(from, to)); q.send();
+  return whole(q.status === 206 ? q.response : null, f, from, to);
+}, async (f, from, to) => { const r = await fetch(f.url, { headers: { range: part(from, to) } }); return whole(r.status === 206 ? await r.arrayBuffer() : null, f, from, to); });
 
 // ---- translated code stays in this browser, so that a program starts faster the next time. It is only used by the same
 // version of this layer, and only where the program's own code is still the same (see saved.mjs).
-async function shelf(program, size) {
+async function shelf(program, size, kind = 'code', files = ['decode', 'flow', 'translate', 'wasm', 'machine', 'windows', 'saved']) {
   try {
-    const parts = await Promise.all(['decode', 'flow', 'translate', 'wasm', 'machine', 'windows', 'saved'].map(async (n) => (await fetch(`../${n}.mjs`)).text()));
+    const parts = await Promise.all(files.map(async (n) => (await fetch(`../${n}.mjs`)).text()));
     const sum = [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(parts.join('\n'))))].slice(0, 8).map((n) => n.toString(16).padStart(2, '0')).join('');
-    const folder = await (await navigator.storage.getDirectory()).getDirectoryHandle('code', { create: true }), start = `${program.toLowerCase()}-${size}-`, name = start + sum;
+    const folder = await (await navigator.storage.getDirectory()).getDirectoryHandle(kind, { create: true }), start = `${program.toLowerCase()}-${size}-`, name = start + sum;
     for await (const old of folder.keys()) if (old.startsWith(start) && old !== name) await folder.removeEntry(old).catch(() => {});
     return await (await folder.getFileHandle(name, { create: true })).createSyncAccessHandle();
   } catch { return null; } // private windows, a full disk, or the same program in another tab: it works without
@@ -86,7 +106,17 @@ function weigh(windows, machine) {
 // files: [{ path, size, file } or { path, size, url }] ; program: the path of the one to run
 // For finding faults: every few seconds, how often each thread had its turn, what it waits for, and where in the program it is.
 function watchThreads(windows, machine) {
-  const threads = windows.threads, before = threads.turn, turns = new Map(); let next = performance.now() + 5000;
+  const threads = windows.threads, before = threads.turn, turns = new Map(), ran = new Map(); let next = performance.now() + 5000, who = null, since = performance.now(), idled = 0, was = {}, stuck = 0;
+  // Where the time of the last five seconds went, in milliseconds: calls of Windows functions by name, the card, new code.
+  const spent = () => {
+    const { gpu } = windows;
+    const now = { idle: threads.idled, code: machine.stats.ms, pipes: gpu?.stats.ms ?? 0, pipelines: gpu?.stats.pipelines ?? 0, draws: gpu?.stats.draws ?? 0, passes: gpu?.stats.passes ?? 0, frames: gpu?.stats.frames ?? 0, sets: gpu?.stats.sets ?? 0, fresh: gpu?.stats.fresh ?? 0, functions: machine.stats.functions, sent: gpu?.stats.sent ?? 0, ...Object.fromEntries([...threads.waited].map(([k, v]) => [k, v])) }, calls = {}, out = { of: Math.round(performance.now() - (was.at ?? 0)) };
+    for (const [n, c] of windows.used) calls[n] = [c.calls, c.ms ?? 0]; for (const k in now) out[k] = Math.round(now[k] - (was.now?.[k] ?? 0));
+    const l = Object.entries(calls).map(([n, [a, b]]) => [n, a - (was.calls?.[n]?.[0] ?? 0), Math.round((b - (was.calls?.[n]?.[1] ?? 0)) * 10) / 10]); out.windows = Math.round(l.reduce((n, x) => n + x[2], 0)); out.calls = l.reduce((n, x) => n + x[1], 0);
+    if (gpu) { out.sizes = [...(gpu.sizes ?? [])].sort((a, b) => b[1] - a[1]).slice(0, 8).map(([k, v]) => `${k} ${Math.round(v / 1024)} kB`); gpu.sizes = new Map(); }
+    out.top = l.sort((a, b) => b[2] - a[2]).slice(0, 24).map((x) => x.join(' ')); out.often = l.sort((a, b) => b[1] - a[1]).slice(0, 16).map((x) => x.join(' ')); was = { at: performance.now(), now, calls }; return out;
+  };
+  setInterval(() => { const n = threads.turns; if (n === stuck) postMessage({ note: `nothing has run for a while: thread ${threads.now?.id} ${threads.now?.why || 'waits for something of the browser'}` }); stuck = n; }, 5000);
   const where = (t) => {
     const { view, bytes } = machine, { base, size } = windows.exe, out = [], from = t === threads.now ? Number(machine.regs[4]) : Number(new DataView(t.saved[0].buffer).getBigUint64(32, true));
     for (let p = from - (from % 8); p < Math.min(from + 0x4000, t.stack ?? 0) && out.length < 16; p += 8) {
@@ -96,14 +126,15 @@ function watchThreads(windows, machine) {
     return out.join(' ');
   };
   threads.turn = () => {
-    before?.call(threads); const id = threads.now.id, now = performance.now(); turns.set(id, (turns.get(id) ?? 0) + 1);
-    if (now < next) return; next = now + 5000; postMessage({ memory: weigh(windows, machine) });
+    before?.call(threads); const id = threads.now.id, now = performance.now(); turns.set(id, (turns.get(id) ?? 0) + 1); if (who !== null) ran.set(who, (ran.get(who) ?? 0) + now - since - (threads.idled - idled)); who = id; since = now; idled = threads.idled;
+    if (now < next) return; next = now + 5000; postMessage({ memory: { ...weigh(windows, machine), spent: spent(), ran: [...ran].map(([k, v]) => [k, Math.round(v)]).filter((x) => x[1]).sort((a, b) => b[1] - a[1]).slice(0, 12) } }); ran.clear();
     postMessage({ threads: threads.all.filter((t) => !t.over).map((t) => ({ id: t.id, turns: turns.get(t.id) ?? 0, why: t.held > 0 ? 'not started' : t.why, at: where(t) })) }); turns.clear();
   };
 }
-self.onmessage = async ({ data: { files, program, args = '', megabytes = 64, shared, canvas, watch, reports, wire, nova, settings } }) => {
+self.onmessage = async ({ data: { files, program, args = '', megabytes = 64, shared, canvas, watch, reports, wire, nova, settings, memory = navigator.deviceMemory ?? 4 } }) => {
+  const small = memory < 4 || navigator.hardwareConcurrency <= 4; if (memory < 4) most = 64; // an old laptop or a phone
   const ring = new Int32Array(shared), heard = () => windows?.net?.heard ?? Atomics.load(ring, BELL), disk = new Disk();
-  files.forEach((f, id) => disk.add('C:\\nova\\' + f.path.replaceAll('/', '\\'), f.size, f.url ? served(f, id) : chosen(f.file, id)));
+  files.forEach((f, id) => { const { read, soon } = f.url ? served(f, id) : chosen(f.file, id); disk.add('C:\\nova\\' + f.path.replaceAll('/', '\\'), f.size, read, soon); });
   // The program's settings files: the page keeps them, so that what the player chose is still there the next time.
   const changed = new Set(), words = new TextDecoder(), plain = (f) => { const b = f.data.subarray(0, f.size); return b[0] === 0xff && b[1] === 0xfe ? new TextDecoder('utf-16le').decode(b) : words.decode(b); };
   for (const [path, text] of Object.entries(settings ?? {})) disk.keep(path, new TextEncoder().encode(text));
@@ -116,15 +147,17 @@ self.onmessage = async ({ data: { files, program, args = '', megabytes = 64, sha
     return f;
   };
   const own = files.find((f) => f.path === program), name = program.split('/').pop(), folder = program.split('/').slice(0, -1);
-  let windows, sent = 0, machine, file = null;
-  const remember = (all) => { for (const f of changed) postMessage({ settings: { [f.path]: plain(f) } }); changed.clear(); if (file) { if (all || machine.many >= 64) machine.gather(); file.flush(); } };
+  let windows, sent = 0, machine, file = null, drawn = null;
+  const remember = (all) => { for (const f of changed) postMessage({ settings: { [f.path]: plain(f) } }); changed.clear(); if (file) { if (all || machine.many >= 64) machine.gather(); file.flush(); } drawn?.flush(); };
   try {
     file = await shelf(name, own.size);
     machine = new Machine({ megabytes }); new Saved(machine, file && box(file));
     // 3D pictures go from the card straight to their own canvas. Without WebGPU, a program is told that there is no card.
     const card = canvas && await Card.open(canvas, { log: (s) => postMessage({ note: s }), shown: (width, height) => { sent = (sent + 1) | 0; if (sent % 600 === 1) remember(); if (width) postMessage({ drawn: sent, width, height }); } }).catch((e) => { postMessage({ note: e.message }); return null; });
+    drawn = card && await shelf(name, own.size, 'pictures', ['shaders', 'gpu', 'formats']); if (drawn) card.remember(box(drawn)); // the graphics programs of earlier visits
     const host = {
-      disk, letters, gpu: card ?? null, print: (text) => postMessage({ print: text }), wait: (ms) => { Atomics.wait(ring, BELL, heard(), ms); },
+      disk, letters, memory, size: small ? [1280, 720] : null, gpu: card ?? null, print: (text) => postMessage({ print: text }), wait: (ms) => { Atomics.wait(ring, BELL, heard(), ms); }, breathe,
+      rest: (ms) => { const r = Atomics.waitAsync(ring, BELL, heard(), ms); return r.async ? r.value : null; },
       wire: wire && { ...wire, bell: { cells: ring, at: BELL } }, nova, note: (s) => postMessage({ note: s }),
       screen: {
         open: (title, width, height, bare) => postMessage({ open: { title, width, height, bare } }), title: (title) => postMessage({ title }), hold: (on) => postMessage({ hold: on }), next: events(ring, heard),
@@ -136,11 +169,12 @@ self.onmessage = async ({ data: { files, program, args = '', megabytes = 64, sha
         },
       },
     };
-    windows = new Windows(machine, host); windows.home = ['C:', 'nova', ...folder].join('\\');
+    windows = new Windows(machine, host); windows.home = ['C:', 'nova', ...folder].join('\\'); windows.meter = !!watch;
     if (watch) watchThreads(windows, machine);
+    if (watch === 'names') machine.naming = (a) => { const l = [windows.exe, ...windows.libraries.values()].find((x) => x && a >= x.base && a < x.base + x.size); return l ? `${l === windows.exe ? 'exe' : l.path.split('\\').pop()}+${(a - l.base).toString(16)}` : a.toString(16); }; // for profiles: functions by their place in the program
     const bytes = new Uint8Array(own.size); disk.files.get(`${windows.home}\\${name}`.toLowerCase()).read(0, bytes);
     const code = await windows.run(bytes, { name, args });
     remember(true); postMessage({ ended: code, stats: machine.stats });
   } catch (e) { try { remember(true); } catch { /* what stopped it matters more */ } postMessage({ stopped: e.message, where: String(e.stack), stats: machine?.stats }); }
-  file?.close();
+  file?.close(); drawn?.close();
 };
