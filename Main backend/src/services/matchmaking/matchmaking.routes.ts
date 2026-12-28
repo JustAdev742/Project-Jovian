@@ -312,10 +312,11 @@ function isLive(e: GameServerEntry): boolean {
 //  right answer is for a new host to spin up a fresh match instead.
 // ───────────────────────────────────────────────────────────────────────────
 
-/** serverKey → when the first player was routed to it (i.e. when its match effectively began). */
+/** serverKey → when a player was first given its address, so when its match effectively began. Not when they pressed Play:
+ *  one who drops out in between never arrives, and the match they were meant for would be closed with nobody in it. */
 const matchOpenedAt = new Map<string, number>();
 
-/** Stamp the join window the first time a player is routed to this server. */
+/** Start the join window the first time a player is given this server's address. */
 function markMatchOpened(e?: GameServerEntry): void {
   if (!e) return;
   const key = serverKey(e.address, e.port, e.playlist);
@@ -1119,9 +1120,6 @@ export async function matchmakingRoutes(fastify: FastifyInstance): Promise<void>
     if (!session.players.includes(accountId)) session.players.push(accountId);
     playerSessionMap.set(accountId, session.sessionId);
 
-    // First player routed here starts this match's join window; later arrivals are only accepted
-    // while it's still open (see matchInProgress).
-    markMatchOpened(gs.entry);
     if (gs.entry) gs.entry.used = true;
 
     console.log(`[Matchmaking] ${displayName} → ${gs.address}:${gs.port} (${playlistId}/${region}) via ${gs.entry ? gs.entry.source : 'config-fallback'}`);
@@ -1779,6 +1777,7 @@ function buildSessionResponse(sessionId: string, s: GameSession | undefined, bui
   const gs = resolveGameServer(mode, s?.region, false, false, relay);
   const at = relay && gs.entry?.relayKey ? placeOf(gs.entry.relayKey, gs.port) : gs;
   // The client asks this immediately before it connects, so from here on somebody may be inside.
+  markMatchOpened(gs.entry); // later arrivals are only accepted while its window is open (see matchInProgress)
   if (gs.entry) gs.entry.used = true;
   const max = gs.entry?.maxPlayers || 100;
   const count = s?.players?.length ?? gs.entry?.players ?? 0;

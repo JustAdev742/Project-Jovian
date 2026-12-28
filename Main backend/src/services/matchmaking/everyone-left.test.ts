@@ -110,6 +110,16 @@ describe('a match everybody has left', () => {
     await play('ann');
     assert.equal((await ask('99999')).switchMode, undefined);
   });
+  test('a player who presses Play and never arrives closes nothing for the next one', async () => {
+    await server('register');
+    await play('ann'); // her game closes before it is told where the match is
+    await pause(350);
+    const go = await play('ben');
+    assert.equal(mm.hasLiveGameServer(OLD), true, 'nobody is in it, so it still takes players');
+    assert.equal((await ask()).switchMode, undefined, 'and nothing has to be started again');
+    await go(); await pause(350);
+    assert.equal(mm.hasLiveGameServer(OLD), false, 'its minute counts from the first player who is told');
+  });
   test('the new server starts with a clean slate', async () => {
     await server('register');
     await (await play('ann'))();
