@@ -1,5 +1,6 @@
 // Runs one Windows program, away from the page so that the page never freezes. A Windows program expects to wait inside
 // a function until something happens, and only a worker may do that. Input comes through shared memory; pictures go back as messages.
+import { PROBLEM } from '../report.mjs';
 import { Machine } from '../machine.mjs';
 import { Saved } from '../saved.mjs';
 import { Disk, Windows } from '../windows.mjs';
@@ -100,7 +101,7 @@ function watchThreads(windows, machine) {
     postMessage({ threads: threads.all.filter((t) => !t.over).map((t) => ({ id: t.id, turns: turns.get(t.id) ?? 0, why: t.held > 0 ? 'not started' : t.why, at: where(t) })) }); turns.clear();
   };
 }
-self.onmessage = async ({ data: { files, program, args = '', megabytes = 64, shared, canvas, watch, wire, nova, settings } }) => {
+self.onmessage = async ({ data: { files, program, args = '', megabytes = 64, shared, canvas, watch, reports, wire, nova, settings } }) => {
   const ring = new Int32Array(shared), heard = () => windows?.net?.heard ?? Atomics.load(ring, BELL), disk = new Disk();
   files.forEach((f, id) => disk.add('C:\\nova\\' + f.path.replaceAll('/', '\\'), f.size, f.url ? served(f, id) : chosen(f.file, id)));
   // The program's settings files: the page keeps them, so that what the player chose is still there the next time.
@@ -109,7 +110,9 @@ self.onmessage = async ({ data: { files, program, args = '', megabytes = 64, sha
   const make = disk.keep; disk.keep = (path, data) => {
     const f = make.call(disk, path, data), write = f.write;
     if (/\\config\\windows[^\\]*\\.*\.ini$/i.test(path)) f.write = (from, bytes) => { write(from, bytes); changed.add(f); };
-    else if (watch && /\.log$/i.test(path)) f.write = (from, bytes) => { write(from, bytes); postMessage({ log: words.decode(bytes.slice()) }); }; // for finding faults: what the program writes to its log
+    else if ((watch || reports) && /\.log$/i.test(path)) f.write = (from, bytes) => { // what the program writes to its log: all of it for finding faults, or only the problems, for the live reports
+      write(from, bytes); const text = words.decode(bytes.slice()); if (watch || PROBLEM.test(text)) postMessage({ log: text });
+    };
     return f;
   };
   const own = files.find((f) => f.path === program), name = program.split('/').pop(), folder = program.split('/').slice(0, -1);

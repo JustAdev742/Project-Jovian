@@ -6,7 +6,7 @@ that sits the part of Windows a program sees: memory, files, DLLs, a window, key
 scratch in plain JavaScript and uses nothing from other projects.
 
 **You cannot play a match in it yet.** The real 1.10 starts inside a browser tab, signs in to a Nova server and opens its
-Battle Royale lobby, which reacts to the mouse. See [How far 1.10 gets](#how-far-110-gets).
+Battle Royale lobby, which reacts to the mouse. It has joined a match once, and stopped just after the island opened. See [How far 1.10 gets](#how-far-110-gets).
 
 ## Where it stands (28 December 2026)
 
@@ -29,9 +29,12 @@ match what the same program prints on Windows with Microsoft's own Direct3D.
 | On Windows | 3,660 to 3,994 |
 | In the tab | 1,917 |
 
-**Connections work.** A tab can't open ordinary connections, so a second worker carries them to a small go-between on the player's own
-PC, which only passes on what is meant for Nova. A test program that opens, refuses, waits for and closes connections prints the
-same 43 lines as on Windows.
+**Connections work**, and so do the datagrams (UDP) that a match sends. A tab can't open either itself, so a second worker carries
+them. A test program that uses both prints the same 49 lines as on Windows. There are two ways out of the tab:
+
+- **From Nova's server, with nothing else on the PC.** The part of the launcher's proxy that 1.10 needs runs inside the tab
+  (`door.mjs`) and talks to Nova directly. A match's datagrams go through a relay on Nova's server to the PC that hosts it.
+- **From `serve.mjs` on the player's own PC.** A small go-between there passes on what is meant for Nova, and nothing else.
 
 **It gives the same answers as the real processor.** More than 100,000 random pieces of machine code since the last large
 change, with one difference that is not a mistake (see "not a number" under the limits).
@@ -56,7 +59,8 @@ Microsoft's. The first call of a function is slower, because it is translated th
 ## How far 1.10 gets
 
 `node serve.mjs 3572 <your 1.10 folder>` offers the player's own copy on the page. It stays on their PC: the tab reads the pieces it
-needs, and no file of the game is in this repository. Without that, the page asks for the folder, and the game has no network. The page asks for a
+needs, and no file of the game is in this repository. Nova's server has the same page at `/play`. There the player chooses the folder
+of their own copy, and the browser remembers which one it was. It asks for permission to read it, and nothing is uploaded. The page asks for a
 Nova account first, the same one as in the launcher. The password goes to Nova's server and is not kept. In the tab, 1.10 has:
 
 1. unpacked its own code and passed its own checks,
@@ -71,22 +75,26 @@ Nova account first, the same one as in the launcher. The password goes to Nova's
 10. shown a welcome message from Nova, at about 48 pictures a second,
 11. **reacted to the mouse**: its messages close, and its game select screen opens,
 12. **opened the Battle Royale lobby**, with the player's character, and its Locker tab,
-13. started looking for a match after a press on Play. It can't join one yet.
+13. **joined a real match** on a hidden host on the same PC ("Join succeeded") and opened the island. Then it stopped, because the layer
+    didn't know two instructions (`rcl` and `rcr`). It knows them now, but the match hasn't been tried again since.
 
 The first message took between one and a half and three and a half minutes to appear. The translated code stays in the browser,
 and is only used while both the layer and the game's code are unchanged.
 
 Still to build, roughly in this order:
 
-- **Joining a match.** A match sends datagrams (UDP), which the go-between doesn't carry yet.
+- **Staying in a match.** The next try starts from the island. Joining through the relay on Nova's server is only tested with small
+  programs so far, not with the game. The host needs a launcher newer than 2.2.1.
+- **Hosting in a tab.** Not started. The match server patches the game's code, and 1.10 closes when its code has changed.
 - **Shadows of lamps.** Four of the lobby's geometry shaders draw all six sides of a lamp's shadow at once. The layer can't do that
   yet and leaves those shadows out.
 - **C++ exceptions** (`catch` and `__try`). Handlers that a program registers itself already work.
 - **Sound and controllers.** The game is told there are none.
 - **More than one processor core.** Threads take turns on one for now.
-- **Memory.** A tab gives a program 4 GB at most, and nobody knows yet whether a match fits.
+- **Memory.** A tab gives a program 4 GB at most. The game's own blocks reached 1.5 GB while it loaded the island.
 
-Loading needs about 5 GB of memory. On a PC that is short of it, Windows can be told to give the tab less, and the rest then goes to
+**What it needs.** In the lobby, the tab held 0.8 GB of real memory and the browser's graphics process 2 GB. Small functions share
+WebAssembly modules, which cut the compiled code from 742 to 171 MB. Loading needs more for a while. On a PC that is short of it, Windows can be told to give the tab less, and the rest then goes to
 the SSD: the lobby also opened with the tab held to 2.6 GB. It drew about 8 pictures a second then. Its speed without that limit
 hasn't been measured.
 
@@ -102,6 +110,8 @@ programs\build.cmd
 node test/prove.mjs
 node test/windows.mjs
 node test/network.mjs
+node test/door.mjs
+node test/fort.mjs
 node bench/run.mjs
 node serve.mjs
 ```
@@ -113,6 +123,11 @@ choose the files it needs at the same time. The browser must be able to pause We
 defined flag and byte of memory. When something differs it names the instruction. Run it before believing any speed.
 
 `network.mjs` runs a small program that opens connections, on Windows and through the layer, against the same small server on this PC.
+
+`missing.mjs` finds the instructions in a program that the layer doesn't know, without running it. A program that is packed on disk,
+as 1.10 is, needs a copy of its unpacked memory (`--memory <file>`).
+
+After a change to the page or the layer, `node ../tools/stage-play.mjs` copies them into the server. A server test fails if they differ.
 
 Node has no WebGPU, so the graphics test runs in the browser. Open the page and enter this in its console:
 
@@ -144,6 +159,10 @@ what each thread is doing while a program runs, open the page with `#watch` at t
 | `drawing.mjs` | drawing without a graphics card (GDI), for start-up windows |
 | `network.mjs` | Windows' network functions (Winsock) |
 | `wire.mjs`, `carrier.mjs`, `between.mjs` | how a connection leaves the tab: shared memory, a worker with a WebSocket, and the go-between on the PC |
+| `door.mjs`, `chat.mjs` | the launcher's proxy, inside the tab: Nova's server is reached with nothing else on the PC |
+| `fort.mjs` | which Fortnite a folder holds, by the launcher's rules, and what Nova knows about it |
+| `report.mjs` | sends what goes wrong to Nova while it happens, as the launcher does, without logins or names |
+| `space.mjs` | hands out the program's memory |
 | `redirect.mjs` | sends the game's requests to Nova, as the launcher does on a PC |
 | `saved.mjs` | remembers translated code for the next start |
 | `page/`, `serve.mjs` | the web page, and a small server to try it |
@@ -162,6 +181,6 @@ what each thread is doing while a program runs, open the page with `#watch` at t
 - It notices changed code when a program asks Windows to make it writable, or runs code that could not be read before. A
   program that rewrites its code without either keeps running the old version.
 - It trusts a program not to overwrite its own saved registers or return addresses through a stray pointer.
-- The network: ordinary connections (TCP), and only to the addresses the go-between allows. What a program sends as datagrams
-  (UDP) to another computer is lost, and a match needs those.
+- The network: only Nova's addresses and the match a player was given. The relay drops datagrams when it falls behind, and allows each
+  player 96 KB a second and each match 100 players.
 - Where a browser won't give a program the mouse, dragging looks around instead.

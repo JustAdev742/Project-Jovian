@@ -3,7 +3,8 @@
  *
  * Every rule for another version is a chance to break one that works. If a line here changes on purpose, check it in the
  * real game first, then put the new value in. Recorded 2026-12-26, before the rules for Chapters 1 to 4 went in.
- * Changed since: 1.10's locker says season 1 instead of 7 (the game signed in with it the same day).
+ * Changed since: 1.10's locker says season 1 instead of 7 (the game signed in with it the same day). 2026-12-28: 1.10's
+ * settings give a player 240 seconds to load the island (a real match took a player in with them the same day).
  */
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
@@ -27,7 +28,7 @@ const PINNED: Record<string, string> = {
   '1.10 common_public': 'fa46fcc695f9',
   '1.10 content page': 'e269cb31a1d2',
   '1.10 profile0': 'aa33e6939680',
-  '1.10 settings list': '4a263e1b9991',
+  '1.10 settings list': '64c5cccbc1ec',
   '1.10 timeline': 'ef61a7d29a81',
   '7.40 athena': '69c6fecbc4fe',
   '7.40 campaign': '1fa963e65084',

@@ -1,0 +1,61 @@
+import { createHash } from 'crypto';
+import fs from 'fs';
+import path from 'path';
+import zlib from 'zlib';
+import { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
+
+// THE BROWSER VERSION, at /play. This server hands out the page and the layer that runs a game in the tab; it never
+// has or sends a game. The player picks the folder of their own copy, and the browser reads it on their PC.
+//
+// The files are a copy of browser-cpu/, made by tools/stage-play.mjs, because Render only sees "Main backend".
+
+const FOLDER = path.join(__dirname, '../../../play');
+const TYPES: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.woff2': 'font/woff2' };
+// Shared memory, which the layer cannot do without, is only given to a page that shuts itself off from other sites.
+const ALONE = { 'cross-origin-opener-policy': 'same-origin', 'cross-origin-embedder-policy': 'require-corp', 'cross-origin-resource-policy': 'same-origin' };
+// This page handles a login, so it may load and reach nothing but this server.
+const ONLY_US = "default-src 'none'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; font-src 'self'; img-src 'self' data:; connect-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+
+interface Part { body: Buffer; packed: Buffer; tag: string; type: string }
+
+/** Read once, when the server starts: nothing outside this list can be asked for. */
+function load(folder: string): Map<string, Part> {
+  const parts = new Map<string, Part>();
+  const walk = (dir: string, at: string) => {
+    for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+      const type = TYPES[path.extname(e.name)];
+      if (e.isDirectory()) walk(path.join(dir, e.name), `${at}${e.name}/`);
+      else if (type) {
+        const body = fs.readFileSync(path.join(dir, e.name));
+        const packed = type.startsWith('font') ? body : zlib.gzipSync(body, { level: 9 });
+        parts.set(at + e.name, { body, packed, tag: `"${createHash('sha256').update(body).digest('base64url').slice(0, 22)}"`, type });
+      }
+    }
+  };
+  if (fs.existsSync(folder)) walk(folder, '');
+  return parts;
+}
+
+export async function playRoutes(fastify: FastifyInstance): Promise<void> {
+  const parts = load(FOLDER);
+  if (!parts.has('page/index.html')) return; // a host's agent, which ships without it
+
+  // The address as it was asked for: this server ignores a slash at the end when it picks a route, but a browser does not
+  // when it works out where "../machine.mjs" is.
+  const answer = async (request: FastifyRequest, reply: FastifyReply) => {
+    const asked = request.url.split('?')[0].slice('/play/'.length);
+    if (asked === '' || asked === 'page') return reply.redirect('/play/page/');
+    // The page's first question: does its server offer a game? This one never does, and the tab does everything itself.
+    if (asked === 'game/') return reply.headers({ ...ALONE, 'cache-control': 'no-store' }).send({ direct: true });
+    const part = parts.get(asked === 'page/' ? 'page/index.html' : asked);
+    if (!part) return reply.status(404).send({ error: 'not found' });
+    // Always asked again, and almost always answered "you have it": a new version reaches everyone at once.
+    reply.headers({ ...ALONE, 'cache-control': 'no-cache', etag: part.tag, 'content-type': part.type, 'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer', vary: 'accept-encoding' });
+    if (part.type.startsWith('text/html')) reply.header('content-security-policy', ONLY_US);
+    if (String(request.headers['if-none-match'] || '').replace(/W\//g, '').includes(part.tag)) return reply.status(304).send();
+    if (part.packed !== part.body && /\bgzip\b/.test(String(request.headers['accept-encoding'] || ''))) return reply.header('content-encoding', 'gzip').send(part.packed);
+    return reply.header('content-encoding', 'identity').send(part.body);
+  };
+  fastify.get('/play', answer);
+  fastify.get('/play/*', answer);
+}
