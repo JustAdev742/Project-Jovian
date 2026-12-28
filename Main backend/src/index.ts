@@ -25,6 +25,7 @@ import { entitlementRoutes } from './services/entitlement/entitlement.routes';
 import { statsRoutes } from './services/stats/stats.routes';
 import { eosRoutes } from './services/eos/eos.routes';
 import { startXmppServer, attachXmppWebSocket } from './services/xmpp/xmpp.server';
+import { restoreAgent } from './middleware/tab';
 import { novaRoutes } from './services/nova/nova.routes';
 import { diagnosticsRoutes } from './services/nova/diagnostics.routes';
 import { doctorRoutes } from './services/doctor/doctor.routes';
@@ -132,6 +133,7 @@ async function main() {
     // maxAge: without it the launcher's webview asks permission again before nearly every call.
     await app.register(cors, { origin: true, credentials: true, maxAge: 86400 });
     await app.register(formbody);
+    app.addHook('onRequest', async (request) => { restoreAgent(request.raw.headers); }); // before anything asks which version this is
     app.addHook('onRequest', versionRouter);
     leanResponses(app);
 

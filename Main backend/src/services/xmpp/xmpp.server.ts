@@ -5,6 +5,8 @@ import { verifyToken } from '../auth/token.service';
 import { validateToken, getAccount } from '../../database';
 import { claimTicket, hasLiveGameServer, matchmakingStarted, matchmakingEnded } from '../matchmaking/matchmaking.routes';
 import { recordDiagnostic } from '../nova/diagnostics';
+import { chooseProtocol, isTab, readHello } from '../../middleware/tab';
+import { relayUpgrade } from '../relay/relay';
 
 /**
  * XMPP Server — WebSocket on port 80.
@@ -257,7 +259,7 @@ function handleXmppConnection(ws: WebSocket, req: http.IncomingMessage): void {
         detail: `WebSocket upgrade on a non-root path was routed to the matchmaker and registered a waiter (subprotocol "${rawHeader || negotiated || 'none'}"). Real matchmaking connects to the root path, so this is fabricated demand.`,
       });
     }
-    handleMatchmaker(ws, String(req.headers.authorization || ''));
+    handleMatchmaker(ws, String(req.headers.authorization || ''), isTab(req.headers));
     return;
   }
 
@@ -592,13 +594,13 @@ export function attachXmppWebSocket(server: http.Server, label: string): void {
     // selects a subprotocol and ws.protocol is '' for everyone — which is why XMPP was misrouted to
     // the matchmaker. The MMS matchmaker offers no 'xmpp' subprotocol, so it gets `false` here and
     // stays '', still routing to the matchmaker. `protocols` is a Set (newer ws) or array (older).
-    handleProtocols: (protocols: Set<string> | string[]) => {
-      const list = Array.isArray(protocols) ? protocols : Array.from(protocols);
-      return list.map(p => p.toLowerCase()).includes('xmpp') ? 'xmpp' : false;
-    },
+    // A game in a browser tab also offers 'nova', because a browser needs one to be chosen (see tab.ts).
+    handleProtocols: chooseProtocol,
   });
 
   server.on('upgrade', (request: http.IncomingMessage, socket: any, head: Buffer) => {
+    readHello(request); // first: what it takes out holds a login, and the next line is a log
+    if (relayUpgrade(request, socket, head)) return;
     console.log(`[XMPP-WS] ${label} upgrade: url=${request.url} subprotocol="${request.headers['sec-websocket-protocol'] || ''}"`);
     wss.handleUpgrade(request, socket, head, (ws) => {
       wss.emit('connection', ws, request);
@@ -705,14 +707,15 @@ function removeClient(ws: WebSocket, accountId: string, joinedMUCs: string[]): v
   console.log(`[XMPP] Client disconnected: ${client.displayName} (${client.accountId})`);
 }
 
-function handleMatchmaker(ws: WebSocket, ticket: string): void {
+/** `relay`: this player's game runs in a browser tab, and can only be sent to a host the relay reaches. */
+function handleMatchmaker(ws: WebSocket, ticket: string, relay = false): void {
 
   // This socket opening IS the in-game Play press, and it closing is the player leaving
   // matchmaking. Recording both is what lets the launcher start a gameserver on demand and shut it
   // down again, instead of running one for the launcher's entire lifetime.
   const sessionId = makeID();
   const mode = claimTicket(ticket, sessionId);
-  const waiterId = matchmakingStarted(mode);
+  const waiterId = matchmakingStarted(mode, undefined, relay);
   console.log(`[Matchmaker] WebSocket client connected (${mode})`);
 
   // State machine: Connecting → Waiting → Queued → SessionAssignment → Play
@@ -766,7 +769,7 @@ function handleMatchmaker(ws: WebSocket, ticket: string): void {
     poll = setInterval(() => {
       if (done) { if (poll) clearInterval(poll); return; }
       ticks++;
-      if (hasLiveGameServer(mode)) {
+      if (hasLiveGameServer(mode, undefined, relay)) {
         if (poll) clearInterval(poll);
         console.log(`[Matchmaker] Live gameserver detected — proceeding to Play`);
         sendPlay();

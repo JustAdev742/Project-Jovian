@@ -5,6 +5,10 @@
 //! nobody sees it, stood still for 5 to 9 seconds at a time, and once for good (2026-12-26, a simulation using
 //! every core). Windows only rescues a starved thread every four seconds or so. Players are pulled back after every pause.
 //!
+//! A PC that is short of memory gets back what the game no longer uses. After loading, a 1.10 match server holds 2.2 to
+//! 2.6 GB, of which it needs about 0.2 GB while it waits for players (measured 2026-12-28). Windows would only take that back
+//! once memory has run out, and then from every program alike, the player's own game included.
+//!
 //! The game itself is also put a step above ordinary programs, and Windows is told not to slow it down for having no
 //! visible window.
 
@@ -25,11 +29,40 @@ extern "system" {
     fn SetThreadPriority(t: H, priority: i32) -> i32;
     fn WaitForSingleObject(h: H, ms: u32) -> u32;
     fn CloseHandle(h: H) -> i32;
+    fn GlobalMemoryStatusEx(m: *mut Memory) -> i32;
+    fn SetProcessWorkingSetSize(p: H, min: usize, max: usize) -> i32;
+    fn K32GetProcessMemoryInfo(p: H, m: *mut Use, len: u32) -> i32;
 }
+#[repr(C)]
+#[derive(Default)]
+struct Memory { len: u32, load: u32, total: u64, free: u64, rest: [u64; 5] }
+#[repr(C)]
+#[derive(Default)]
+struct Use { len: u32, faults: u32, most: usize, now: usize, rest: [usize; 6] }
+
+/// Real memory a program has now, in bytes.
+fn held(p: H) -> usize {
+    let mut u = Use { len: std::mem::size_of::<Use>() as u32, ..Default::default() };
+    unsafe { if K32GetProcessMemoryInfo(p, &mut u, u.len) == 0 { 0 } else { u.now } }
+}
+/// Whether this PC is short of memory: less than a quarter of it is free.
+fn short() -> bool {
+    let mut m = Memory { len: std::mem::size_of::<Memory>() as u32, ..Default::default() };
+    unsafe { GlobalMemoryStatusEx(&mut m) != 0 && m.free < m.total / 4 }
+}
+/// Hand back everything a program holds; what it really uses it takes again at once, mostly without reading from the
+/// disk. Returns whether that was done: not for a program that holds little anyway.
+fn hand_back(p: H, more_than: usize) -> bool { held(p) > more_than && unsafe { SetProcessWorkingSetSize(p, usize::MAX, usize::MAX) != 0 } }
 
 /// Ordinary programs run at 8, so a thread at 8 or lower waits its turn behind whatever keeps the PC busy. The driver's
 /// are at 1; the game puts some of its own workers at 8, and waits for those too (measured 2026-12-26, 1.10).
 const STARVED: i32 = 8;
+
+/// Seconds: a match server loads for about a minute, and needs everything it reads then; and never too often after that.
+const LOADING: u32 = 75;
+const AGAIN: u32 = 60;
+/// Bytes. In a match it needs less than this (0.6 GB with one player, measured 2026-12-28).
+const MUCH: usize = 1 << 30;
 
 /// Lift every starved thread of a program to 9: above ordinary programs, below the program's own normal threads (10).
 /// Returns how many there were.
@@ -56,15 +89,19 @@ fn lift(pid: u32) -> u32 {
 }
 
 /// Look after a program until it closes. Blocks; the driver adds threads as it goes, so it looks once a second.
-pub fn until_closed(pid: u32) {
+/// `host`: it is a match nobody looks at, so it gives up memory first. Never for the game the player is playing.
+pub fn until_closed(pid: u32, host: bool) {
     unsafe {
-        let p = OpenProcess(0x0010_0200, 0, pid); // SYNCHRONIZE | PROCESS_SET_INFORMATION
+        let p = OpenProcess(0x0010_1300, 0, pid); // SYNCHRONIZE | PROCESS_SET_INFORMATION | PROCESS_SET_QUOTA | PROCESS_QUERY_LIMITED_INFORMATION
         if p.is_null() { return }
         SetPriorityClass(p, 0x8000); // ABOVE_NORMAL_PRIORITY_CLASS
         // ProcessPowerThrottling: version 1; take charge of execution speed (1) and timer resolution (4); both off.
         SetProcessInformation(p, 4, &[1, 5, 0], 12);
+        let mut wait = LOADING;
         loop {
             lift(pid); // after the class is raised, or its normal threads would still be at 8
+            wait = wait.saturating_sub(1);
+            if host && wait == 0 && short() && hand_back(p, MUCH) { wait = AGAIN }
             if WaitForSingleObject(p, 1000) != 0x102 { break } // anything but "still running"
         }
         CloseHandle(p);
@@ -75,7 +112,7 @@ pub fn until_closed(pid: u32) {
 pub fn watch(pid: u32) {
     std::thread::spawn(move || {
         std::thread::sleep(Duration::from_millis(500));
-        until_closed(pid);
+        until_closed(pid, false);
     });
 }
 
@@ -116,18 +153,32 @@ mod tests {
     }
 
     #[test]
+    fn hands_back_memory_that_is_not_used() {
+        let mut child = std::process::Command::new("cmd").args(["/c", "ping -n 3 127.0.0.1 >nul"]).spawn().unwrap();
+        let h = child.as_raw_handle() as H;
+        std::thread::sleep(Duration::from_millis(400));
+        let before = held(h);
+        assert!(before > 1 << 20, "{}", before);
+        assert!(!hand_back(h, usize::MAX)); // holds little: left alone
+        assert!(hand_back(h, 0));
+        assert!(held(h) < before, "{} then {}", before, held(h));
+        child.wait().unwrap();
+        let _ = short(); // depends on the PC, but must not fail
+    }
+
+    #[test]
     fn looks_after_a_program_until_it_closes() {
         let _turn = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
         let mut child = std::process::Command::new("cmd").args(["/c", "ping -n 3 127.0.0.1 >nul"]).spawn().unwrap();
         let class_before = unsafe { GetPriorityClass(GetCurrentProcess()) };
         let h = child.as_raw_handle() as H;
         let pid = child.id();
-        let t = std::thread::spawn(move || until_closed(pid));
+        let t = std::thread::spawn(move || until_closed(pid, true));
         std::thread::sleep(Duration::from_millis(400));
         assert_eq!(unsafe { GetPriorityClass(h) }, 0x8000);
         child.wait().unwrap();
         t.join().unwrap(); // returns once it is gone
         assert_eq!(unsafe { GetPriorityClass(GetCurrentProcess()) }, class_before);
-        until_closed(u32::MAX - 1); // no such program: nothing happens
+        until_closed(u32::MAX - 1, true); // no such program: nothing happens
     }
 }

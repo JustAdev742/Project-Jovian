@@ -55,6 +55,11 @@ describe('sign-in settings per version', () => {
     for (const who of ['7.40', '19.40', '24.20', 'nobody'] as const) assert.match((await settings(who))['DefaultEngine.ini'], /ServerAddr="ws:\/\/127\.0\.0\.1:\d+"/, who);
   });
 
+  test('1.10 gets more time to load the island, and nobody else does', async () => {
+    assert.match((await settings('1.10'))['DefaultEngine.ini'], /\[\/Script\/OnlineSubsystemUtils\.IpNetDriver\]\nInitialConnectTimeout=240\nConnectionTimeout=240\n/);
+    for (const who of ['4.5', '7.40', '19.40', '24.20', 'nobody'] as const) assert.doesNotMatch((await settings(who))['DefaultEngine.ini'], /ConnectTimeout/, who);
+  });
+
   test('7.40 and an unknown client get exactly what is on disk', async () => {
     for (const who of ['7.40', 'nobody'] as const) {
       const got = await settings(who);

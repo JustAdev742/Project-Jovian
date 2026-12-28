@@ -4,6 +4,7 @@ import path from 'path';
 import { Config } from '../../config';
 import { buildOf, forBuild, getHostDemand, registerDynamicServer, unregisterDynamicServer } from './matchmaking.routes';
 import { modeOf } from '../community/store';
+import { RelayHost } from './relayHost';
 
 //==================================================================================================
 //  HOST RUNNER — the backend owns the gameserver process.
@@ -196,6 +197,8 @@ const ALLOWED_EXE = 'fortniteclient-win64-shipping.exe';
 /** Set when NOVA_COORDINATOR points us at a shared coordinator (see the header). */
 const COORDINATOR = Config.COORDINATOR_URL;
 const AGENT_MODE = !!COORDINATOR;
+/** How players whose game runs in a browser tab get into this machine's match. */
+const relay = AGENT_MODE ? new RelayHost(COORDINATOR) : null;
 
 export function setHostSpec(next: HostSpec | null): { ok: boolean; error?: string } {
   if (next === null) {
@@ -250,8 +253,9 @@ export function isHosting(): boolean {
  * 4 = starts the server in the mode the coordinator names, and restarts an empty one in another.
  * 5 = starts a version that draws where nobody sees it (`hidden`).
  * 6 = loads Cobalt into a version whose folder is left alone (`inject`). An older agent would start it without.
+ * 7 = takes players whose game runs in a browser tab (relayHost.ts).
  */
-export const AGENT_PROTOCOL = 6;
+export const AGENT_PROTOCOL = 7;
 
 export function hostStatus() {
   return {
@@ -403,6 +407,7 @@ async function register(): Promise<boolean> {
         name,
         status,
         secret: coordinatorSecret(),
+        relay: relay?.key,
       }),
       signal: AbortSignal.timeout(8000),
     });
@@ -516,7 +521,7 @@ async function askCoordinator(): Promise<void> {
     `&playlist=${encodeURIComponent(asked.playlist)}` +
     `&region=${encodeURIComponent(asked.region)}` +
     `&address=${encodeURIComponent(publicAddress())}` +
-    `&port=${asked.port}&wait=${wait}&seen=${encodeURIComponent(seenKey)}&modes=1` +
+    `&port=${asked.port}&wait=${wait}&seen=${encodeURIComponent(seenKey)}&modes=1&relay=1` +
     (hosting ? `&up=${Math.round((Date.now() - startedAt) / 1000)}` : '') +
     (lobby ? '&lobby=1' : '');
 
@@ -572,7 +577,8 @@ let beatAt = 0;
 
 /** AGENT, hosting: keep the registration alive, and publish a status change at once. */
 function beat(): void {
-  if (!spec || !isHosting()) { beatStatus = ''; return; }
+  if (!spec || !isHosting()) { beatStatus = ''; relay?.stop(); return; }
+  relay?.start(spec.port);
   checkReadyFallback();
   const status = serverReady ? 'ready' : 'starting';
   if (status !== beatStatus || Date.now() - beatAt >= HEARTBEAT_MS) {

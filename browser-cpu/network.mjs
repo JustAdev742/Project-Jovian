@@ -1,11 +1,13 @@
 // The network a program sees: WinSock's functions. Connections go through the carrier (wire.mjs) to the doors that the
-// go-between has, and nowhere else. What a program sends to itself never leaves its memory.
+// go-between has, and nowhere else. Datagrams go the same way, to the matches it knows. What a program sends to itself
+// never leaves its memory.
 import { redirect } from './redirect.mjs';
-import { CLOSE, DATA, END, FAILED, OPEN, PIECE, Ring } from './wire.mjs';
+import { CLOSE, DATA, END, FAILED, OPEN, PIECE, Ring, UDP, datagram, place } from './wire.mjs';
 
 const ERROR = 0xffffffff, NONE = -1, INET = 2, STREAM = 1, DGRAM = 2, HOME = 0x0100007f; // HOME: 127.0.0.1
 const E = { BAD: 10022, WAIT: 10035, BUSY: 10036, NOT: 10038, LONG: 10040, OPTION: 10042, FAMILY: 10047, USED: 10048, NOWHERE: 10051, RESET: 10054, ALREADY: 10056, OPEN: 10057, SHUT: 10058, LATE: 10060, REFUSED: 10061, HOST: 11001 };
 const READ = 1, WRITE = 2, ACCEPT = 8, CONNECT = 16, OVER = 32; // what a program can ask to be told of
+const ROOM = 1 << 20; // so many bytes of datagrams wait for a program that is busy, and no more
 const NOTHING = new Uint8Array(0), text = new TextEncoder(), swap = (n) => ((n & 255) << 8) | ((n >> 8) & 255);
 
 export class Net {
@@ -31,6 +33,7 @@ export class Net {
     this.heard = Atomics.load(this.bell.cells, this.bell.at); let any = false, r;
     while ((r = this.back.take())) {
       any = true; const s = this.open.get(r.id); if (!s) continue;
+      if (s.kind === DGRAM) { if (r.kind === DATA) { const { ip, port, data } = place(r.data); if (s.size + data.length <= ROOM) this.came(s, data, [ip, port]); } else if (r.kind !== OPEN) { this.open.delete(r.id); s.id = 0; } continue; }
       if (r.kind === OPEN) { s.state = 'open'; this.tell(s, CONNECT); this.tell(s, WRITE); }
       else if (r.kind === DATA) this.came(s, r.data);
       else if (r.kind === END || r.kind === CLOSE) { this.end(s); if (r.kind === CLOSE) this.open.delete(r.id); }
@@ -53,6 +56,11 @@ export class Net {
   send(s, data) {
     if (s.other) { if (!s.other.gone) this.came(s.other, data.slice()); return; }
     for (let k = 0; k < data.length; k += PIECE) this.out.push(s.id, DATA, data.subarray(k, k + PIECE));
+  }
+  // A datagram that leaves the program. When there is no room it is lost, which may happen to any datagram.
+  away(s, [ip, port], data) {
+    if (!s.id) { s.id = this.next++; this.open.set(s.id, s); this.out.push(s.id, OPEN, text.encode(UDP)); }
+    this.out.put(s.id, DATA, datagram(ip, port, data));
   }
   finish(s) { if (s.shut) return; s.shut = true; if (s.other) this.end(s.other); else if (s.id && s.state === 'open') this.out.push(s.id, END); }
   close(s) {
@@ -101,8 +109,9 @@ function receive(n, s, p, room, flags, from, length) {
 function sendTo(n, s, p, length, flags, to, size) {
   const at = to ? address(this, to, size) : s.peer; if (!at) return this.fail(to ? E.BAD : 10039, ERROR);
   if (!s.bound) { n.take(s); n.ports.set('u' + s.port, s); }
-  const o = n.ports.get('u' + at[1]); if (o && (at[0] === HOME || !at[0])) n.came(o, this.m.bytes.slice(p, p + length), [HOME, s.port]);
-  return length; // anywhere else it is lost on the way, which may happen to any datagram
+  if (length > 65507) return this.fail(E.LONG, ERROR);
+  const o = n.ports.get('u' + at[1]), home = at[0] === HOME || !at[0]; if (o && home) n.came(o, this.m.bytes.slice(p, p + length), [HOME, s.port]); else n.away(s, [home ? HOME : at[0], at[1]], this.m.bytes.subarray(p, p + length));
+  return length;
 }
 const size = (w, p, length, v) => { w.set32(p, v); w.set32(length, 4); return 0; };
 

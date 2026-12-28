@@ -184,7 +184,7 @@ KINDS.Context = make('ID3D11DeviceContext', DRAW);
 // ---- DXGI: which card and screen there are, and the pictures that go to the screen
 const mode = (w, p, width, height, code) => [width, height, 60, 1, code, 1, 0].forEach((v, k) => w.set32(p + k * 4, v));
 const SIZES = [[1280, 720], [1366, 768], [1600, 900], SCREEN];
-const describe = (w, p, more) => { w.zero(p, more ? 312 : 304); w.putWide(p, NAME); w.set32(p + 256, 0x4e4f); w.set32(p + 260, 1); w.set64(p + 272, 2147483648); w.set64(p + 288, 2147483648); w.set32(p + 296, 1); return 0; };
+const describe = (w, p, more) => { w.zero(p, more ? 312 : 304); w.putWide(p, NAME); w.set32(p + 256, 0x4e4f); w.set32(p + 260, 1); w.set64(p + 272, 1073741824); w.set64(p + 288, 1073741824); /* what it may use on the card, and beside it: a tab gets less than a program of its own */ w.set32(p + 296, 1); return 0; };
 KINDS.Output = make('IDXGIOutput', {
   ...PRIVATE, GetParent(p, id, out) { give(this, out, this.adapter); return 0; }, WaitForVBlank: () => 0, TakeOwnership: () => 0, ReleaseOwnership: () => 0, SetGammaControl: () => 0, GetGammaControlCapabilities(p, out) { this.zero(out, 20); return 0; }, GetFrameStatistics: () => NOT_FOUND,
   GetDesc(p, out) { this.zero(out, 96); this.putWide(out, '\\\\.\\DISPLAY1'); this.set32(out + 72, SCREEN[0]); this.set32(out + 76, SCREEN[1]); this.set32(out + 80, 1); this.set32(out + 84, 1); this.set64(out + 88, 0x90); return 0; },

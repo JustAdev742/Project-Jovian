@@ -1,12 +1,13 @@
 // node test/network.mjs : the network, on Windows and through the layer. The same program talks to the same small server,
 // here through the carrier and the go-between, and must print the same.
+import udp from 'node:dgram';
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { Worker } from 'node:worker_threads';
-import { between } from '../between.mjs';
+import { between, direct } from '../between.mjs';
 import { Machine } from '../machine.mjs';
 import { Windows } from '../windows.mjs';
 import { Ring } from '../wire.mjs';
@@ -17,17 +18,18 @@ const here = fileURLToPath(new URL('.', import.meta.url)), file = path.join(here
 // The server and the go-between live in a process of their own, because the layer keeps this one busy.
 if (process.argv[2] === '--server') {
   process.on('disconnect', () => process.exit());
+  const match = udp.createSocket('udp4'); match.on('message', (d, r) => match.send(Buffer.from(d).reverse(), r.port, r.address)); await new Promise((r) => match.bind(0, '127.0.0.1', r)); const there = match.address().port;
   const web = http.createServer((q, r) => {
     if (q.url === '/slow') { setTimeout(() => r.end('slow'), 300); return; }
     if (q.url === '/back') { r.setHeader('content-length', q.headers['content-length']); q.pipe(r); return; }
     r.end('hello from the server');
   }).listen(0, '127.0.0.1', () => {
-    const port = web.address().port, line = http.createServer((q, r) => r.writeHead(404).end()).listen(0, '127.0.0.1', () => process.send({ port, line: line.address().port }));
-    between(line, { origins: [undefined], doors: new Map([[port, { host: '127.0.0.1', port }]]) }); // Node's own WebSocket names no page
+    const port = web.address().port, line = http.createServer((q, r) => r.writeHead(404).end()).listen(0, '127.0.0.1', () => process.send({ port, there, line: line.address().port }));
+    between(line, { origins: [undefined], doors: new Map([[port, { host: '127.0.0.1', port }]]), datagrams: direct((ip, p) => ip === '127.0.0.1' && p === there) }); // Node's own WebSocket names no page
   });
 } else {
-  const server = spawn(process.execPath, [fileURLToPath(import.meta.url), '--server'], { stdio: ['ignore', 'inherit', 'inherit', 'ipc'] }), { port, line } = await new Promise((r) => server.once('message', r));
-  const args = [String(port), '1']; // port 1: nobody is there
+  const server = spawn(process.execPath, [fileURLToPath(import.meta.url), '--server'], { stdio: ['ignore', 'inherit', 'inherit', 'ipc'] }), { port, there, line } = await new Promise((r) => server.once('message', r));
+  const args = [String(port), '1', String(there)]; // port 1: nobody is there
   const real = await new Promise((r) => { let text = ''; const p = spawn(file, args); p.stdout.on('data', (d) => { text += d; }); p.on('exit', (code) => r({ code, text })); });
 
   const bell = new Int32Array(new SharedArrayBuffer(4)), out = Ring.make(), back = Ring.make(), carrier = new Worker(new URL('../carrier.mjs', import.meta.url));

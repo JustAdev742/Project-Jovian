@@ -66,7 +66,7 @@ pub fn run(args: &[OsString], dll: Option<&std::path::Path>) -> i32 {
             TerminateProcess(p[0] as H, 1);
             return 1;
         }
-        crate::keep_up::until_closed(p[2] as u32);
+        crate::keep_up::until_closed(p[2] as u32, true);
         WaitForSingleObject(p[0] as H, u32::MAX);
         let mut code = 0;
         GetExitCodeProcess(p[0] as H, &mut code);

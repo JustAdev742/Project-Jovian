@@ -1,5 +1,7 @@
 // A program that uses the network in the ways games do: waiting, not waiting, select, events, and talking to itself.
-// Needs test/network.mjs, whose server it talks to: wire.exe <port of the server> <a port where nobody is>
+// Needs test/network.mjs, whose server it talks to: wire.exe <port of the server> <a port where nobody is> <port of a match>
+// The "match" sends every datagram back with its bytes turned round.
+#define _WINSOCK_DEPRECATED_NO_WARNINGS
 #include <winsock2.h>
 #include <ws2tcpip.h>
 #include <cstdio>
@@ -23,7 +25,7 @@ static int look(SOCKET s, bool reading, bool writing, int ms) {
 static int fault(SOCKET s) { int e = -1, n = sizeof e; getsockopt(s, SOL_SOCKET, SO_ERROR, (char*)&e, &n); return e; }
 
 int main(int count, char** args) {
-    const int port = count > 1 ? atoi(args[1]) : 0, nobody = count > 2 ? atoi(args[2]) : 0;
+    const int port = count > 1 ? atoi(args[1]) : 0, nobody = count > 2 ? atoi(args[2]) : 0, match = count > 3 ? atoi(args[3]) : 0;
     printf("before starting: %d\n", socket(AF_INET, SOCK_STREAM, 0) == INVALID_SOCKET ? 1 : 0);
     WSADATA d{}; const int started = WSAStartup(MAKEWORD(2, 2), &d); printf("start %d, version %x\n", started, d.wVersion);
 
@@ -64,6 +66,15 @@ int main(int count, char** args) {
       SOCKET s = accept(l, nullptr, nullptr); const std::string t = all(s); printf("  the callee got \"%s\"\n", t.c_str()); send(s, "three", 5, 0); closesocket(s); other.join(); closesocket(l); }
     { SOCKET x = socket(AF_INET, SOCK_DGRAM, 0), y = socket(AF_INET, SOCK_DGRAM, 0); sockaddr_in a = home(0); int n = sizeof a; bind(x, (sockaddr*)&a, sizeof a); getsockname(x, (sockaddr*)&a, &n); sendto(y, "first", 5, 0, (sockaddr*)&a, sizeof a); sendto(y, "second", 6, 0, (sockaddr*)&a, sizeof a);
       char b[20] = ""; sockaddr_in f{}; n = sizeof f; int k = recvfrom(x, b, 20, 0, (sockaddr*)&f, &n); printf("  datagram %d %.*s from a port %d\n", k, k, b, f.sin_port != 0); k = recvfrom(x, b, 3, 0, nullptr, nullptr); printf("  too long for the room: %d %d %.3s\n", k, WSAGetLastError(), b); quiet(x); printf("  none left: %d", recvfrom(x, b, 20, 0, nullptr, nullptr)); printf(" %d\n", WSAGetLastError()); closesocket(x); closesocket(y); }
+
+    printf("a match\n");
+    { SOCKET s = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP); quiet(s); sockaddr_in a = home(0), to = home(match), from{}; a.sin_addr.s_addr = 0; int v = 0x8000; printf("  bind %d", bind(s, (sockaddr*)&a, sizeof a)); printf(", room %d", setsockopt(s, SOL_SOCKET, SO_RCVBUF, (char*)&v, sizeof v));
+      char b[2000]; int n = sizeof from; printf(", nothing yet %d", recvfrom(s, b, sizeof b, 0, (sockaddr*)&from, &n)); printf(" %d\n", WSAGetLastError()); printf("  sent %d", sendto(s, "hello", 5, 0, (sockaddr*)&to, sizeof to)); printf(", heard %x", look(s, true, false, 5000));
+      n = sizeof from; memset(b, 0, sizeof b); int k = recvfrom(s, b, sizeof b, 0, (sockaddr*)&from, &n); printf(", %d \"%s\" from %s, the right port %d\n", k, b, inet_ntoa(from.sin_addr), from.sin_port == to.sin_port);
+      int good = 0, bad = 0; for (int round = 0; round < 300; round++) { const int size = 1 + round * 97 % 1400; for (int j = 0; j < size; j++) b[j] = (char)(round + j * 3); sendto(s, b, size, 0, (sockaddr*)&to, sizeof to);
+        if (!(look(s, true, false, 5000) & 1)) { bad++; continue; } char c[2000]; k = recvfrom(s, c, sizeof c, 0, nullptr, nullptr); bool same = k == size; for (int j = 0; same && j < size; j++) same = c[j] == b[size - 1 - j]; same ? good++ : bad++; }
+      printf("  back and forth: %d right, %d wrong\n", good, bad); for (int j = 0; j < 40; j++) { b[0] = (char)j; sendto(s, b, 1200, 0, (sockaddr*)&to, sizeof to); } int come = 0; while (come < 40 && look(s, true, false, 3000) & 1) if (recvfrom(s, b, sizeof b, 0, nullptr, nullptr) == 1200) come++; printf("  40 at once: %d came back\n", come);
+      printf("  connected %d", connect(s, (sockaddr*)&to, sizeof to)); send(s, "abc", 3, 0); look(s, true, false, 5000); k = recv(s, b, sizeof b, 0); printf(", %d %.*s\n", k, k > 0 ? k : 0, b); closesocket(s); }
 
     printf("options\n");
     { SOCKET s = tcp(); int v = 1, n = sizeof v; printf("  set %d", setsockopt(s, IPPROTO_TCP, TCP_NODELAY, (char*)&v, sizeof v)); v = 0; printf(", get %d", getsockopt(s, IPPROTO_TCP, TCP_NODELAY, (char*)&v, &n)); printf(" %d", v != 0); n = sizeof v; getsockopt(s, SOL_SOCKET, SO_TYPE, (char*)&v, &n); printf(", kind %d\n", v);

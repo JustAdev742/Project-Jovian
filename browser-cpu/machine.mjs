@@ -1,6 +1,6 @@
 // A 64-bit Windows program's memory and processor, inside a WebAssembly memory. Functions are translated the first
 // time they are called, together with the functions they call, and then stay translated.
-import { Body, module } from './wasm.mjs';
+import { Body, module, move, packed } from './wasm.mjs';
 import { decode } from './decode.mjs';
 import { analyse, frame, UNKNOWN } from './flow.mjs';
 import { plan, translate, helpers, CACHE, FIRST, ODD, REGS, SPARE, XMMS, TYPES, FAULT, RAISE } from './translate.mjs';
@@ -8,7 +8,7 @@ import { plan, translate, helpers, CACHE, FIRST, ODD, REGS, SPARE, XMMS, TYPES, 
 const RAX = 0, RCX = 1, RDX = 2, RSP = 4, GIVEN = [RCX, RDX, 8, 9];
 const HOST = RAISE; // addresses from here up stand for functions of the host. Their low half is never 0: that means an empty place in the cache
 const CELLS = 0x3000, LOW = 0x10000; // table slots of functions that do not start at a 16th byte
-const GB4 = 4294967296;
+const GB4 = 4294967296, MERGE = 256, LARGE = 32; // how many functions from small modules make one large module, and when a module is large enough by itself
 export const PAUSES = typeof WebAssembly.Suspending === 'function'; // can a running program be paused? Threads need it
 const MEMORY = { module: 'nova', name: 'memory', memory: { min: 1, max: 65536 } }, TABLE = { module: 'nova', name: 'table', table: { min: 1 } };
 
@@ -54,7 +54,7 @@ export class Machine {
     this.facts = new Map(); // address -> what a caller must know about that function
     this.known = new Map(); // address -> how many instructions, for functions small enough to put inside their callers
     this.called = new Set(); this.cells = new Map(); this.hosts = []; this.waits = new Set(); this.leaps = new Set(); this.quick = new Map();
-    this.spans = new Map(); this.wary = []; this.images = []; // address -> [first, last] byte of its code; places whose code changes while the program runs
+    this.loose = []; this.many = 0; this.spans = new Map(); this.wary = []; this.images = []; // address -> [first, last] byte of its code; places whose code changes while the program runs
     this.image = this.map = null; this.top = 0x100000; // the first megabyte: the layer's own things, then a stack
     this.stack = 0x0f0000;
     this.stats = { modules: 0, functions: 0, bytes: 0, instructions: 0, ms: 0 };
@@ -81,7 +81,12 @@ export class Machine {
   }
   apart(size) { this.dlls = { at: this.reserve(size), end: this.top }; }
   place(size) { const d = this.dlls, n = Math.ceil(size / 65536) * 65536; if (!d || d.at + n > d.end) return this.reserve(size); d.at += n; return d.at - n; }
-  reserve(size) { const at = this.top; this.top += Math.ceil(size / 65536) * 65536; this.room(this.top); return at; }
+  reserve(size) { // new memory, all zero. Goes around the one page that Windows keeps at a fixed place (see page() in windows.mjs)
+    const n = Math.ceil(size / 65536) * 65536, f = this.fixed; let at = this.top;
+    if (f && at < f.to && at + n > f.from) { if (f.from > at) this.left?.(at, f.from - at); at = f.to; }
+    if (at + n > GB4) throw new RangeError('the program needs more than the 4 GB it can have in a tab');
+    this.room(at + n); this.top = at + n; return at;
+  }
   why(pc) { try { return plan(this.view, Number(pc), this.link(new Map(), new Map())).first.list[0].why ?? 'no translation'; } catch (e) { return e.message; } }
 
   // Programs that unpack themselves write code and then run it. Whoever makes code writable, or runs what could not be
@@ -166,10 +171,11 @@ export class Machine {
       facts.set(f.address, { ...old, reads }); return true;
     });
 
-    const bodies = plans.map((f) => ({ type: 0, body: translate(f, link) })), slots = plans.map(() => this.slot()), code = pack(bodies);
+    const bodies = plans.map((f) => ({ type: 0, ...packed(translate(f, link)) })), slots = plans.map(() => this.slot()), code = pack(bodies);
     this.last = code;
     this.instantiate(code, slots[0], plans);
-    this.saved?.keep(plans, bodies, code, wary, facts, slots[0]);
+    const kept = this.saved && plans.map((f) => this.saved.about(f, facts.get(f.address)));
+    if (plans.length >= LARGE) this.saved?.keep(kept, code, slots[0]); else { this.loose.push(bodies.map((b, n) => ({ ...b, address: plans[n].address, slot: slots[n], kept: kept?.[n] }))); this.many += plans.length; }
     plans.forEach((f, n) => {
       this.slots.set(f.address, slots[n]); this.facts.set(f.address, facts.get(f.address));
       this.spans.set(f.address, f.blocks.reduce(([low, high], b) => [Math.min(low, b.pc), Math.max(high, b.list.at(-1).next)], [Infinity, 0]));
@@ -177,7 +183,25 @@ export class Machine {
       if (cell) this.view.setUint32(cell, slots[n], true);
       this.stats.instructions += f.blocks.reduce((sum, b) => sum + b.list.length, 0);
     });
+    if (this.many >= MERGE) this.gather();
     this.stats.modules++; this.stats.functions += plans.length; this.stats.bytes += code.length; this.stats.ms += performance.now() - t;
+  }
+
+  // A function is translated when it is first called, together with those it calls that are new. That is often only one, and
+  // the browser needs 25 KB and more around every module: 1.10 made 70,000 of them. So the functions of small modules are
+  // put into a large one from time to time. Nothing leads to the small ones any more then, and the browser clears them away.
+  gather() {
+    const groups = this.loose; this.loose = []; this.many = 0; if (!groups.length) return;
+    const list = groups.flatMap((g, n) => { if (this.saved) for (const f of g) f.kept.group = n; return g; }); let at = 0;
+    for (const g of groups) { for (const f of g) move(f, at); at += g.length; }
+    const code = pack(list), first = this.slot(); for (let k = 1; k < list.length; k++) this.slot();
+    this.instantiate(code, first, list);
+    list.forEach((f, k) => {
+      const old = this.slots.get(f.address); if (old === undefined || old !== f.slot) return; // changed meanwhile: what is there now stays
+      this.slots.set(f.address, first + k); this.table.set(old, null); this.pausable.delete(old);
+      const cell = this.cell(f.address); if (cell) this.view.setUint32(cell, first + k, true);
+    });
+    this.bytes.fill(0, CACHE, CACHE + 8192); this.stats.modules -= groups.length - 1; this.saved?.keep(list.map((f) => f.kept), code, first);
   }
 
   instantiate(code, first, list) { new WebAssembly.Instance(new WebAssembly.Module(this.naming ? called(code, list.map((f, n) => [FIRST + n, this.naming(f.address)])) : code), { nova: { ...this.nova, first } }); }

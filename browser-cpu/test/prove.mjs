@@ -58,6 +58,11 @@ const KINDS = {
     if (!upTo(3)) return { bytes: enc([sized(0xd2, s)], k, where, opts(s)), spoils: turn ? C | O : s < 4 ? C | O : O }; // by cl: with zero nothing changes
     return { bytes: enc([sized(0xc0, s)], k, where, opts(s, { imm: [by] })), does: turn ? C | (by === 1 ? O : 0) : P | Z | S | C | (by === 1 ? O : 0), spoils: (by === 1 ? 0 : O) | (late && !turn && k !== 7 ? C : 0) };
   },
+  through() { // rotates that take the carry flag along
+    const s = size(), k = 2 + upTo(2), where = place(), way = upTo(3), by = 1 + upTo(s === 8 ? 63 : 31);
+    if (way === 0) return { needs: C, bytes: enc([sized(0xd2, s)], k, where, opts(s)), spoils: O }; // by cl
+    return way === 1 ? { needs: C, does: C | O, bytes: enc([sized(0xd0, s)], k, where, opts(s)) } : { needs: C, does: C | (by === 1 ? O : 0), spoils: by === 1 ? 0 : O, bytes: enc([sized(0xc0, s)], k, where, opts(s, { imm: [by] })) };
+  },
   double() { const s = pick([4, 8]), by = 1 + upTo(s * 8 - 1); if (!upTo(3)) return { bytes: enc([0x0f, pick([0xa5, 0xad])], reg(), place(), { s }), spoils: O }; return { bytes: enc([0x0f, pick([0xa4, 0xac])], reg(), place(), { s, imm: [by] }), does: P | Z | S | C | (by === 1 ? O : 0), spoils: by === 1 ? 0 : O }; },
   times() { const s = pick([2, 4, 8]), way = upTo(3); return { does: C | O, spoils: P | Z | S, bytes: way === 0 ? enc([0x0f, 0xaf], reg(), place(), { s }) : way === 1 ? enc([0x6b], reg(), place(), { s, imm: [upTo(256)] }) : enc([0x69], reg(), place(), { s, imm: imms(s) }) }; },
   product() { const s = size(); return { does: C | O, spoils: P | Z | S, bytes: enc([sized(0xf6, s)], 4 + upTo(2), place(), opts(s)) }; },

@@ -12,6 +12,8 @@ import { getCurrency } from '../../database';
 import { getAthenaLevel } from '../mcp/profiles/athena';
 import { SOLO, hostSwitches, modeOf, notePlayed, offeredModes } from '../community/store';
 import { identifyVersion } from '../../version/identify';
+import { isTab } from '../../middleware/tab';
+import { KEY, placeOf, reachable } from '../relay/relay';
 
 // ═══════════════════════════════════════════════════════════════════════════
 //  NOVA MATCHMAKING  —  gameserver routing table + P2P host registry
@@ -42,6 +44,8 @@ interface GameServerEntry {
   maxPlayers: number;
   status: 'ready' | 'starting';
   lastSeen: number;             // ms epoch of last heartbeat/registration
+  /** Its agent's key for the relay. A secret between that agent and this server: never listed anywhere. */
+  relayKey?: string;
 }
 
 /** Registered gameservers, keyed by `address:port:playlist`. */
@@ -328,9 +332,9 @@ function markMatchOpened(e?: GameServerEntry): void {
 const sentTo = new Map<string, Set<string>>();
 const emptied = new Set<string>();
 
-function noteSent(sessionId: string, accountId: string): void {
+function noteSent(sessionId: string, accountId: string, relay: boolean): void {
   const mode = queueModes.get(sessionId);
-  const e = mode && accountId ? resolveGameServer(mode).entry : undefined;
+  const e = mode && accountId ? resolveGameServer(mode, undefined, false, false, relay).entry : undefined;
   if (!e) return;
   const key = serverKey(e.address, e.port, e.playlist);
   if (!sentTo.has(key)) sentTo.set(key, new Set());
@@ -401,6 +405,7 @@ function resolveGameServer(
   region?: string,
   requireJoinable = false,
   regionStrict = false,
+  relay = false, // the player's game runs in a browser tab: only a host the relay reaches will do
 ): { address: string; port: number; entry?: GameServerEntry } {
   const pl = (playlist || '').toLowerCase();
   const rg = (region || '').toUpperCase();
@@ -410,7 +415,7 @@ function resolveGameServer(
   const ready = (requireJoinable
     ? [...gameServers.values()].filter(isJoinable)
     : [...gameServers.values()].filter(isLive).filter(e => e.status === 'ready')
-  ).filter(e => (want ? modeKey(e.playlist) === want : !buildOf(e.playlist)));
+  ).filter(e => (want ? modeKey(e.playlist) === want : !buildOf(e.playlist)) && (!relay || reachable(e.relayKey)));
 
   const regionOk = (e: GameServerEntry) => e.region === '*' || !rg || e.region === rg;
   const byPlaylist = pl ? ready.filter(e => e.playlist === pl && regionOk(e)) : [];
@@ -494,17 +499,18 @@ function playlistKey(playlist: string, region: string): string {
 //  launcher-Play time and keeping it alive for the launcher's whole lifetime.
 // ───────────────────────────────────────────────────────────────────────────
 
-interface Waiter { since: number; playlist: string; region: string; }
+interface Waiter { since: number; playlist: string; region: string; relay: boolean; }
 const waitingPlayers = new Map<number, Waiter>();
 let waiterSeq = 0;
 
 /** A client entered matchmaking (MMS websocket opened). Returns a handle for matchmakingEnded(). */
-export function matchmakingStarted(playlist?: string, region?: string): number {
+export function matchmakingStarted(playlist?: string, region?: string, relay = false): number {
   const id = ++waiterSeq;
   waitingPlayers.set(id, {
     since: Date.now(),
     playlist: modeKey(playlist),
     region: (region || '').toUpperCase(),
+    relay,
   });
   console.log(`[Matchmaking] player entered matchmaking (${waitingPlayers.size} waiting)`);
   return id;
@@ -542,14 +548,17 @@ setInterval(reapStaleWaiters, 30 * 1000).unref?.();
 /**
  * What the launcher polls. `needsHost` is the actionable bit: somebody is waiting to play and there
  * is no live server for them, so this machine should start one.
+ *
+ * `relay`: can the machine that asks take players from a browser tab? One that cannot is not told about them,
+ * and for one that can, a match those players cannot reach is no match.
  */
-export function getHostDemand(playlist?: string, region?: string): {
+export function getHostDemand(playlist?: string, region?: string, relay = true): {
   waiting: number; needsHost: boolean; oldestWaitMs: number; hasServer: boolean;
 } {
   const now = Date.now();
-  const waiters = [...waitingPlayers.values()].filter((w) => (playlist ? w.playlist === modeKey(playlist) : !buildOf(w.playlist)));
+  const waiters = [...waitingPlayers.values()].filter((w) => (relay || !w.relay) && (playlist ? w.playlist === modeKey(playlist) : !buildOf(w.playlist)));
   const oldest = waiters.reduce((acc, w) => Math.min(acc, w.since), now);
-  const hasServer = hasLiveGameServer(playlist, region);
+  const hasServer = hasLiveGameServer(playlist, region, waiters.some((w) => w.relay));
   return {
     waiting: waiters.length,
     hasServer,
@@ -559,10 +568,13 @@ export function getHostDemand(playlist?: string, region?: string): {
 }
 
 /** Modes people are queued for with no server to join in this region, longest wait first. */
-function unservedModes(region: string): string[] {
+function unservedModes(region: string, relay: boolean): string[] {
   const oldest = new Map<string, number>();
-  for (const w of waitingPlayers.values()) oldest.set(w.playlist, Math.min(w.since, oldest.get(w.playlist) ?? Infinity));
-  return [...oldest].sort((a, b) => a[1] - b[1]).map(([m]) => m).filter((m) => !hasLiveGameServer(m, region));
+  for (const w of waitingPlayers.values()) {
+    if ((w.relay && !relay) || hasLiveGameServer(w.playlist, region, w.relay)) continue;
+    oldest.set(w.playlist, Math.min(w.since, oldest.get(w.playlist) ?? Infinity));
+  }
+  return [...oldest].sort((a, b) => a[1] - b[1]).map(([m]) => m);
 }
 
 /**
@@ -580,7 +592,7 @@ function findServerAt(address: string, port: number): GameServerEntry | undefine
   return undefined;
 }
 
-export function hasLiveGameServer(playlist?: string, region?: string): boolean {
+export function hasLiveGameServer(playlist?: string, region?: string, relay = false): boolean {
   // Deliberately JOINABLE, not merely live. The MMS handler uses this to decide when to release a
   // waiting player into the match — releasing them into a full or already-started server is exactly
   // the case we're trying to avoid. When this is false, decideHost() elects a new host instead.
@@ -589,7 +601,7 @@ export function hasLiveGameServer(playlist?: string, region?: string): boolean {
   // another continent must not answer it. See the fallback note in resolveGameServer. A caller that
   // passes no region is unaffected — regionOk waves everything through when there is nothing to
   // match against, which is exactly what older launchers send.
-  return !!resolveGameServer(playlist, region, true, true).entry;
+  return !!resolveGameServer(playlist, region, true, true, relay).entry;
 }
 
 // ───────────────────────────────────────────────────────────────────────────
@@ -813,9 +825,11 @@ export function meshIpFor(accountId: string): string | null {
 function decideHost(
   accountId: string,
   playlist: string,
-  region: string
+  region: string,
+  relay = false, // this machine can take players from a browser tab
 ): { host: boolean; reason: string; betterHost?: string; retryMs?: number; score?: number } {
-  if (hasLiveGameServer(playlist, region)) return { host: false, reason: 'live-server-exists' };
+  const forTabs = relay && [...waitingPlayers.values()].some((w) => w.relay && w.playlist === modeKey(playlist));
+  if (hasLiveGameServer(playlist, region, forTabs)) return { host: false, reason: 'live-server-exists' };
 
   const key = playlistKey(playlist, region);
   const pending = pendingHosts.get(key);
@@ -876,6 +890,7 @@ function decideHost(
     (e) =>
       isLive(e) &&
       e.status === 'starting' &&
+      (!forTabs || !!e.relayKey) &&
       modeKey(e.playlist) === pl &&
       (e.region === '*' || !rg || e.region === rg),
   );
@@ -1090,7 +1105,7 @@ export async function matchmakingRoutes(fastify: FastifyInstance): Promise<void>
     }
 
     // Resolve which gameserver this player will be sent to.
-    const gs = resolveGameServer(playlistId, region);
+    const gs = resolveGameServer(playlistId, region, false, false, isTab(request.headers));
 
     // Track the session (grouped by playlist/region) for the admin list & counts.
     let session = findSessionForPlaylist(playlistId, region);
@@ -1139,7 +1154,7 @@ export async function matchmakingRoutes(fastify: FastifyInstance): Promise<void>
   // it expects exactly { accountId, sessionId, key }.
   fastify.get('/fortnite/api/game/v2/matchmaking/account/:accountId/session/:sessionId', async (request, reply) => {
     const { accountId, sessionId } = request.params as { accountId: string; sessionId: string };
-    noteSent(sessionId, accountId); // asked just before connecting
+    noteSent(sessionId, accountId, isTab(request.headers)); // asked just before connecting
     return reply.send({ accountId, sessionId, key: 'none' });
   });
 
@@ -1149,7 +1164,7 @@ export async function matchmakingRoutes(fastify: FastifyInstance): Promise<void>
   fastify.get('/fortnite/api/matchmaking/session/:sessionId', async (request, reply) => {
     const { sessionId } = request.params as { sessionId: string };
     const s = activeSessions.get(sessionId);
-    return reply.send(buildSessionResponse(sessionId, s, buildOfRequest(request), changelistId(request.headers)));
+    return reply.send(buildSessionResponse(sessionId, s, buildOfRequest(request), changelistId(request.headers), isTab(request.headers)));
   });
 
   fastify.post('/fortnite/api/matchmaking/session/:sessionId/join', async (_req, reply) => {
@@ -1203,6 +1218,7 @@ export async function matchmakingRoutes(fastify: FastifyInstance): Promise<void>
       used: existing?.used,
       status: b.status === 'starting' ? 'starting' : 'ready',
       lastSeen: Date.now(),
+      relayKey: KEY.test(String(b.relay || '')) ? String(b.relay) : undefined,
     };
     gameServers.set(key, entry);
     // Only a READY server releases the host reservation.
@@ -1269,7 +1285,7 @@ export async function matchmakingRoutes(fastify: FastifyInstance): Promise<void>
       .filter(isLive)
       .map(e => ({
         address: e.address, port: e.port, playlist: e.playlist, region: e.region,
-        source: e.source, name: e.name, players: e.players, maxPlayers: e.maxPlayers,
+        source: e.source, name: e.name, players: e.players, maxPlayers: e.maxPlayers, relay: reachable(e.relayKey),
         status: e.status, ageSec: Math.round((Date.now() - e.lastSeen) / 1000),
       }));
     const active = resolveGameServer();
@@ -1382,6 +1398,7 @@ export async function matchmakingRoutes(fastify: FastifyInstance): Promise<void>
     // An agent that says modes=1 can start a server in any mode; an older one only in Solo, so it is
     // only ever told about people waiting for Solo.
     const anyMode = q.modes === '1';
+    const relay = q.relay === '1'; // likewise for players in a browser tab
     if (anyMode) {
       modeAgents.set(accountId, Date.now());
       for (const [id, t] of modeAgents) if (Date.now() - t > MODE_AGENT_TTL_MS) modeAgents.delete(id);
@@ -1391,11 +1408,11 @@ export async function matchmakingRoutes(fastify: FastifyInstance): Promise<void>
     // Which mode this answer is about: the one being served, else the one waited for longest.
     // It can only run the version it has, which it names in `playlist`.
     const build = buildOf(q.playlist);
-    const targets = unservedModes(region).filter((m) => buildOf(m) === build && (build || anyMode || m === SOLO_KEY));
+    const targets = unservedModes(region, relay).filter((m) => buildOf(m) === build && (build || anyMode || m === SOLO_KEY));
     const last = lastMode.get(accountId);
     const warm = build ? forBuild(SOLO_KEY, build) : anyMode ? modeKey(playableMode(last && !buildOf(last) ? last : SOLO)) : SOLO_KEY;
     let playlist = mineEntry ? modeKey(mineEntry.playlist) : targets[0] ?? warm;
-    const demand = getHostDemand(playlist, region);
+    const demand = getHostDemand(playlist, region, relay);
     const mine = !!mineEntry && isLive(mineEntry);
     const occupancy = mineEntry ? occupancyFor(mineEntry) : 0;
     // A settings read must never be the reason a match cannot be hosted.
@@ -1433,7 +1450,7 @@ export async function matchmakingRoutes(fastify: FastifyInstance): Promise<void>
       const idle = anyMode && !stillNeeded && !mineEntry!.used && seenAllItsLife;
       if (idle) {
         for (const other of targets) {
-          if (other === playlist || !decideHost(accountId, other, region).host) continue;
+          if (other === playlist || !decideHost(accountId, other, region, relay).host) continue;
           console.log(`[Serve] ${accountId.slice(0, 8)} -> restart its empty ${modeName(playlist)} server as ${modeName(other)}`);
           return ({ ...base, ...about(other), serve: true, idle, switchMode: true, reason: 'switch-mode' });
         }
@@ -1441,7 +1458,7 @@ export async function matchmakingRoutes(fastify: FastifyInstance): Promise<void>
       // Their match is over or never began, nobody is in it, and it takes nobody new: start a fresh one.
       const key = serverKey(mineEntry!.address, mineEntry!.port, mineEntry!.playlist);
       if (anyMode && seenAllItsLife && emptied.has(key) && matchInProgress(mineEntry!) && targets.includes(playlist)
-          && decideHost(accountId, playlist, region).host) {
+          && decideHost(accountId, playlist, region, relay).host) {
         console.log(`[Serve] ${accountId.slice(0, 8)} -> restart its server: everyone it had is back at the menu`);
         return ({ ...base, serve: true, idle: false, switchMode: true, reason: 'everyone-left' });
       }
@@ -1476,10 +1493,10 @@ export async function matchmakingRoutes(fastify: FastifyInstance): Promise<void>
 
     // Real demand and nothing to join: run the election. If another machine is already bringing up the
     // mode waited for longest, this one can take the next.
-    let decision = decideHost(accountId, playlist, region);
+    let decision = decideHost(accountId, playlist, region, relay);
     for (const next of targets.slice(1)) {
       if (decision.host) break;
-      const d = decideHost(accountId, next, region);
+      const d = decideHost(accountId, next, region, relay);
       if (d.host) { decision = d; playlist = next; }
     }
     // Log the verdict, not just the request. Two machines sat in matchmaking for over a minute each
@@ -1757,9 +1774,10 @@ export async function matchmakingRoutes(fastify: FastifyInstance): Promise<void>
   });
 }
 
-function buildSessionResponse(sessionId: string, s: GameSession | undefined, build: string, changelist: string): any {
+function buildSessionResponse(sessionId: string, s: GameSession | undefined, build: string, changelist: string, relay = false): any {
   const mode = s?.playlistId || queueModes.get(sessionId) || (build ? forBuild(SOLO, build) : undefined);
-  const gs = resolveGameServer(mode, s?.region);
+  const gs = resolveGameServer(mode, s?.region, false, false, relay);
+  const at = relay && gs.entry?.relayKey ? placeOf(gs.entry.relayKey, gs.port) : gs;
   // The client asks this immediately before it connects, so from here on somebody may be inside.
   if (gs.entry) gs.entry.used = true;
   const max = gs.entry?.maxPlayers || 100;
@@ -1771,8 +1789,8 @@ function buildSessionResponse(sessionId: string, s: GameSession | undefined, bui
     serverName: 'Nova',
     // Always hand the client a connectable address — resolved live from the gameserver
     // registry (registered host → static table → config fallback 127.0.0.1:7777).
-    serverAddress: gs.address,
-    serverPort: gs.port,
+    serverAddress: at.address,
+    serverPort: at.port,
     totalPlayers: count,
     maxPublicPlayers: max,
     openPublicPlayers: Math.max(0, max - count),

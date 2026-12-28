@@ -14,6 +14,9 @@ export interface Asking { major: number; minor: number; confidence?: string }
 /** Where nova-proxy/old-chat.js listens, on the player's own PC. */
 export const OLD_CHAT_PORT = 3553;
 
+/** Time to load the island before a match gives up on a player, in seconds. */
+export const LOADING_SECONDS = 240;
+
 const known = (v?: Asking | null): v is Asking => !!v && !!v.confidence && v.confidence !== 'UNKNOWN';
 /** 19.30 → 1930, so that minors can be compared: the table itself only knows majors. */
 const at = (v: Asking) => v.major * 100 + v.minor;
@@ -39,6 +42,9 @@ export function fitSettings(name: string, text: string, v?: Asking | null): stri
       ...(has('session.encryption.required', v) ? ['net.AllowEncryption=0'] : []),
       ...(has('session.content.beacon', v) ? ['FortMatchmakingV2.EnableContentBeacon=0', 'FortMatchmakingV2.ContentBeaconFailureCancelsMatchmaking=0', 'Fort.ShutdownWhenContentBeaconFails=0'] : []),
     ];
+    // How long a match keeps the place of a player whose game is still loading the island. The game's own 48 seconds are
+    // too few for a slow PC and for a browser tab; measured on 1.10, where the match gave the place away meanwhile.
+    if (v.major === 1) out = `${out.trimEnd()}\n\n[/Script/OnlineSubsystemUtils.IpNetDriver]\nInitialConnectTimeout=${LOADING_SECONDS}\nConnectionTimeout=${LOADING_SECONDS}\n`;
     if (switches.length) out = `${out.trimEnd()}\n\n[ConsoleVariables]\n${switches.join('\n')}\n`;
   }
   if (file === 'defaultruntimeoptions.ini' && extraSettings(v).length) {

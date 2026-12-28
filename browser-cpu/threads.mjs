@@ -16,7 +16,7 @@ export class Threads {
   // due(): when the program expects something by itself (a timer), as a time of performance.now(), or Infinity.
   constructor(machine, { idle, due = () => Infinity }) {
     this.m = machine; this.idle = idle; this.due = due;
-    this.all = []; this.now = null; this.last = -1; this.began = 0; this.turns = 0;
+    this.all = []; this.now = null; this.last = -1; this.began = 0; this.turns = 0; this.idled = 0; // idled: milliseconds in which no thread could go on
   }
 
   // A new thread. body() -> promise of the number it ends with; it is called on the thread itself.
@@ -67,7 +67,8 @@ export class Threads {
   async rest() {
     let until = this.due();
     for (const t of this.all) if (!t.over && t.held <= 0) until = Math.min(until, t.until);
-    if (this.idle(Math.max(0, until - performance.now())) === false) throw new Error('every thread waits for another one:\n' + this.all.filter((t) => !t.over).map((t) => `  thread ${t.id}: ${t.held > 0 ? 'not started' : t.why || 'waiting'}`).join('\n'));
+    const from = performance.now(), slept = this.idle(Math.max(0, until - from)); this.idled += performance.now() - from;
+    if (slept === false) throw new Error('every thread waits for another one:\n' + this.all.filter((t) => !t.over).map((t) => `  thread ${t.id}: ${t.held > 0 ? 'not started' : t.why || 'waiting'}`).join('\n'));
   }
 
   // Makes the running thread wait until ready() gives something other than undefined, or until the time is up. Gives what

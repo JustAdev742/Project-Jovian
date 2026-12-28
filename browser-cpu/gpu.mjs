@@ -18,13 +18,14 @@ export class Card {
     return new Card(await adapter.requestDevice({ requiredFeatures: WANTED.filter((f) => adapter.features.has(f)), requiredLimits: limits }), canvas, log, shown);
   }
   constructor(device, canvas, log, shown) {
-    Object.assign(this, { device, canvas, log, shown, q: device.queue, epoch: 1, chunks: [], chunk: null, encoder: null, pass: null, compute_: null, at: null, clears: new Map(), layouts: new Map(), pipes: new Map(), modules: new Map(), samplers: new Map(), said: new Map(), late: new Set(), asked: [], stats: { draws: 0, passes: 0, pipelines: 0, frames: 0, ms: 0 } });
+    Object.assign(this, { device, canvas, log, shown, q: device.queue, epoch: 1, chunks: [], chunk: null, encoder: null, pass: null, compute_: null, at: null, clears: new Map(), layouts: new Map(), pipes: new Map(), modules: new Map(), samplers: new Map(), said: new Map(), late: new Set(), asked: [], weight: { pictures: 0, buffers: 0, count: 0 }, stats: { draws: 0, passes: 0, pipelines: 0, frames: 0, ms: 0 } });
     this.USES = GPUBufferUsage.VERTEX | GPUBufferUsage.INDEX | GPUBufferUsage.UNIFORM | GPUBufferUsage.STORAGE | GPUBufferUsage.INDIRECT | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST;
     this.nothing = device.createBuffer({ size: 65536, usage: this.USES }); this.empties = new Map(); this.last = Promise.resolve();
     device.onuncapturederror = (e) => this.say(e.error.message.split('\n')[0].slice(0, 400), e.error.message); device.lost.then((i) => this.say('the graphics card was lost: ' + i.message));
   }
   say(what, more = what) { const n = (this.said.get(what) ?? 0) + 1; this.said.set(what, n); if (n === 1) this.log(more); } // each complaint once
   begin_(w) { this.w = w; }
+  weigh(o, kind, bytes) { const w = this.weight; if (o.heavy) { w[o.heavy[0]] -= o.heavy[1]; w.count--; o.heavy = null; } if (kind) { o.heavy = [kind, bytes]; w[kind] += bytes; w.count++; } } // how much of the card's memory is in use
   can(code) { const f = format(code); if (!f) return 0; if (!f.name) return 0x3; return f.kind === 'depth' ? 0x10b30 | 0x630000 : f.block > 1 ? 0x8213f0 : 0x7ffffff & ~0x10000 & ~(f.kind === 'float' ? 0 : 0x82200); }
 
   // ---- the ring: everything the program writes for this batch of commands
@@ -43,7 +44,7 @@ export class Card {
   stop() { if (this.pass) { if (this.asking?.open) { this.pass.endOcclusionQuery(); this.asking.open = false; } this.pass.end(); this.pass = null; this.at = null; } if (this.compute_) { this.compute_.end(); this.compute_ = null; } }
 
   // ---- buffers. Ones that change often live in the ring, in the version that a draw needs; the others have a place of their own.
-  buffer(b) { b.often = b.usage === DYNAMIC || !!(b.bind & CONSTANT); b.version = 1; b.copy = b.bind & CONSTANT ? new Uint8Array(up(b.size, 16)) : null; if (b.usage === STAGING) return; if (!b.often) b.gpu = this.device.createBuffer({ size: up(Math.max(b.size, 4), 16), usage: this.USES }); }
+  buffer(b) { b.often = b.usage === DYNAMIC || !!(b.bind & CONSTANT); b.version = 1; b.copy = b.bind & CONSTANT ? new Uint8Array(up(b.size, 16)) : null; if (b.usage === STAGING) return; if (!b.often) { b.gpu = this.device.createBuffer({ size: up(Math.max(b.size, 4), 16), usage: this.USES }); this.weigh(b, 'buffers', b.gpu.size); } }
   source(b) { if (b.copy) return b.copy; const m = b.maps?.get(0); return m ? this.w.m.bytes.subarray(m.at % 4294967296, (m.at % 4294967296) + b.size) : b.first; } // what an often-changed buffer holds now
   write(b, at, bytes) { // UpdateSubresource, or what a buffer starts with
     if (b.usage === STAGING || (b.often && !b.copy)) { b.first ??= new Uint8Array(b.size); b.first.set(bytes, at); b.version++; return; }
@@ -74,6 +75,7 @@ export class Card {
     let usage = use.TEXTURE_BINDING | use.COPY_SRC | use.COPY_DST; if (r.bind & (TARGET | DEPTH) || r.samples > 1) usage |= use.RENDER_ATTACHMENT; if (r.bind & ANY) usage |= use.STORAGE_BINDING | (f.kind === 'float' && f.block === 1 && f.name !== 'rgb9e5ufloat' ? use.RENDER_ATTACHMENT : 0);
     if (r.misc & 1 && f.block === 1) usage |= use.RENDER_ATTACHMENT; const name = r.bind & ANY && f.name.endsWith('-srgb') ? plain : f.name; r.name = name;
     r.gpu = this.device.createTexture({ size: [up(r.width, f.block), up(r.height, f.block), r.dimension === '3d' ? r.depth : r.layers], mipLevelCount: r.mips, sampleCount: r.samples > 1 ? 4 : 1, dimension: r.dimension === '3d' ? '3d' : '2d', format: name, usage, viewFormats: twin.filter((x) => x !== name) });
+    let dots = 0; for (let k = 0; k < r.mips; k++) dots += Math.max(1, Math.ceil((r.width >> k) / f.block)) * Math.max(1, Math.ceil((r.height >> k) / f.block)) * (r.dimension === '3d' ? Math.max(1, r.depth >> k) : r.layers); this.weigh(r, 'pictures', dots * f.bytes * (r.samples > 1 ? 4 : 1));
   }
   fill(r, k, b, bytes, at, line, layer) { // puts dots into one level
     if (r.usage === STAGING) { r.changed = true; return; } if (!r.gpu) return; const { block } = r.format, mip = k % r.mips, slot = Math.floor(k / r.mips), rows = Math.ceil(b.height / block), across = Math.ceil(b.width / block) * r.format.bytes;
@@ -83,7 +85,7 @@ export class Card {
     for (let z = 0; z < b.depth; z++) for (let y = 0; y < rows; y++) { const from = at + z * layer + y * line; s.bytes.set(bytes.subarray(from, from + across), s.at + (z * rows + y) * wide); }
     this.stop(); this.e.copyBufferToTexture({ buffer: s.gpu, offset: s.at, bytesPerRow: wide, rowsPerImage: rows }, to, size);
   }
-  drop(o) { if (o.gpu?.destroy) { const { gpu, own } = o, end = () => { gpu.destroy(); own?.destroy(); }; if (o.used === this.epoch) this.last.then(() => this.q.onSubmittedWorkDone()).then(end); else end(); } else o.own?.destroy(); this.late.delete(o); o.gpu = null; }
+  drop(o) { this.weigh(o); if (o.gpu?.destroy) { const { gpu, own } = o, end = () => { gpu.destroy(); own?.destroy(); }; if (o.used === this.epoch) this.last.then(() => this.q.onSubmittedWorkDone()).then(end); else end(); } else o.own?.destroy(); this.late.delete(o); o.gpu = null; }
   look(v) { // a texture as a shader sees it
     if (v.gpu) return v.gpu; const r = v.resource, f = v.format, d = { dimension: shape(v.shape), baseMipLevel: v.mip, mipLevelCount: v.mips, baseArrayLayer: v.shape === '3d' ? 0 : v.layer, arrayLayerCount: v.shape === '3d' ? 1 : v.layers };
     if (r.format.kind === 'depth') d.aspect = f?.aspect ?? 'depth-only'; else if (f.name !== r.name) d.format = r.bind & ANY && f.name.replace('-srgb', '') === r.name ? f.name : f.name;

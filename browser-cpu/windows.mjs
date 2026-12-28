@@ -7,6 +7,7 @@ import { FAULT, ODD, XMMS } from './translate.mjs';
 import { Ended, Threads, after } from './threads.mjs';
 import { MORE, ORDINALS, SYSTEM_WAITS, frame } from './system.mjs';
 import { NETWORK, NETWORK_WAITS } from './network.mjs';
+import { Space, whole } from './space.mjs';
 import { DRAWING } from './drawing.mjs';
 import { OBJECTS } from './objects.mjs';
 import { DIRECT3D, GRAPHICS_WAITS, bridge } from './direct3d.mjs';
@@ -42,7 +43,7 @@ export class Windows {
   constructor(machine, host) {
     this.m = machine; this.host = host; this.disk = host.disk ?? new Disk();
     this.home = this.cwd = 'C:\\nova'; this.near = []; this.extra = ''; this.handles = new Map(); this.free = 0x100; this.slots = 1; this.cleaners = new Map(); this.sleepers = []; this.homes = []; this.known = new Map(); this.modules = new Modules(this, PROCESS); this.functions = FUNCTIONS;
-    this.pools = new Map(); this.sizes = new Map(); this.regions = new Map(); this.spare = []; this.variables = new Map([['SystemRoot', 'C:\\Windows'], ['TEMP', 'C:\\nova\\temp']]);
+    this.pools = new Map(); this.sizes = new Map(); this.space = new Space((size) => machine.reserve(size)); machine.left = (at, size) => this.space.put(at, size); this.variables = new Map([['SystemRoot', 'C:\\Windows'], ['TEMP', 'C:\\nova\\temp']]);
     this.classes = new Map(); this.windows = new Map(); this.queue = []; this.quits = new Map(); this.timers = new Map(); this.keys = new Uint8Array(256); this.pointer = [0, 0]; this.moves = new Map(); this.used = new Map();
     this.kin = (o, id) => bridge(this, o, id); this.libraries = new Map(); this.unstarted = []; // DLLs from the program's own folder
     this.began = performance.now();
@@ -88,7 +89,7 @@ export class Windows {
     const size = this.roomy(n), pool = this.pools.get(size);
     let p = pool?.pop();
     if (p === undefined) {
-      if (size > 65536) p = this.m.reserve(size); else {
+      if (size > 65536) { const s = this.space.take(size); p = s.at; if (clear && s.used) this.zero(p, size); } else {
         if (!(this.fresh + size <= this.limit)) { this.fresh = this.m.reserve(1 << 20); this.limit = this.fresh + (1 << 20); }
         p = this.fresh; this.fresh += size;
       }
@@ -96,7 +97,7 @@ export class Windows {
     this.sizes.set(p, [n, size]);
     return p;
   }
-  release(p) { const s = this.sizes.get(p); if (!s) return false; this.sizes.delete(p); const pool = this.pools.get(s[1]); if (pool) pool.push(p); else this.pools.set(s[1], [p]); return true; }
+  release(p) { const s = this.sizes.get(p); if (!s) return false; this.sizes.delete(p); if (s[1] > 65536) return this.space.give(p); const pool = this.pools.get(s[1]); if (pool) pool.push(p); else this.pools.set(s[1], [p]); return true; }
 
   handle(what) { const h = this.free; this.free += 4; this.handles.set(h, what); return h; }
   path(p) { p = p.replace(/\//g, '\\').replace(/^\\\\\?\\/, ''); if (!/^[a-z]:/i.test(p)) p = p.startsWith('\\') ? 'C:' + p : this.cwd + '\\' + p; const out = []; for (const part of p.split('\\')) if (part === '..') out.pop(); else if (part && part !== '.') out.push(part); return out.join('\\'); }
@@ -233,7 +234,7 @@ export class Windows {
   // programs read it themselves. It lies high up, so there is only one when the program changes its own code: those do.
   page() {
     const v = (at, n) => this.set32(SHARED + at, n);
-    this.m.room(SHARED + 0x1000); this.common = true;
+    this.m.fixed = { from: SHARED - (SHARED % 65536), to: SHARED - (SHARED % 65536) + 65536 }; this.m.room(SHARED + 0x1000); this.common = true;
     v(4, 0x0fa00000); v(0x260, 19045); v(0x264, 1); v(0x26c, 10); v(0x270, 0); this.putWide(SHARED + 0x30, 'C:\\Windows');
     for (const n of [2, 6, 10, 12, 13, 14]) this.m.bytes[SHARED + 0x274 + n] = 1; // kinds of instructions, as in IsProcessorFeaturePresent
     this.m.bytes[SHARED + 0x268] = 1; this.set16(SHARED + 0x26a, 9); this.set64(SHARED + 0x300, 10000000); this.clock();
@@ -516,11 +517,9 @@ const FUNCTIONS = {
   LocalAlloc(flags, n) { return this.allocate(n, !!(flags & 0x40)); }, LocalFree(p) { this.release(p); return 0; }, GlobalAlloc(flags, n) { return this.allocate(n, !!(flags & 0x40)); }, GlobalFree(p) { this.release(p); return 0; },
   VirtualAlloc(p, n, how) {
     if (p) return p - (p % 4096); // already set aside: every page is ready from the start
-    const size = Math.ceil(n / 65536) * 65536, k = this.spare.findIndex((r) => r[1] === size);
-    if (k >= 0) { const [q] = this.spare.splice(k, 1)[0]; this.zero(q, size); this.regions.set(q, size); return q; }
-    const q = this.m.reserve(size); this.regions.set(q, size); return q;
+    const { at, used } = this.space.take(n); if (used) this.zero(at, whole(n)); return at;
   },
-  VirtualFree(p, n, how) { if (how & 0x8000 && this.regions.has(p)) { this.spare.push([p, this.regions.get(p)]); this.regions.delete(p); } return TRUE; },
+  VirtualFree(p, n, how) { if (how & 0x8000) this.space.give(p); return TRUE; },
   VirtualProtect(p, n, how, old) { this.set32(old, 4); this.m.forget(p - (p % 4096), Math.ceil((p + n) / 4096) * 4096); return TRUE; },
   VirtualQuery(p, to, n) { this.zero(to, 48); this.set64(to, p - (p % 4096)); this.set64(to + 8, p - (p % 65536)); this.set32(to + 16, 4); this.set64(to + 24, 4096); this.set32(to + 32, 0x1000); this.set32(to + 36, 4); this.set32(to + 40, 0x20000); return 48; },
 

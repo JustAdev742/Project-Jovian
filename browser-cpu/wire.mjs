@@ -6,6 +6,11 @@
 export const OPEN = 1, DATA = 2, END = 3, CLOSE = 4, FAILED = 5; // OPEN: "address port", answered with OPEN or FAILED
 const WRITTEN = 0, READ = 1, HEAD = 64, RECORD = 12;
 export const PIECE = 1 << 16; // no record carries more than this
+// Datagrams have a connection of their own, opened as "udp". Each record is one datagram, and starts with where it goes
+// to or came from: four bytes of address and two of port, in the order they have on the network.
+export const UDP = 'udp', PLACE = 6;
+export const datagram = (ip, port, data) => { const b = new Uint8Array(PLACE + data.length); new DataView(b.buffer).setUint32(0, ip, true); b[4] = port >> 8; b[5] = port & 255; b.set(data, PLACE); return b; };
+export const place = (b) => ({ ip: new DataView(b.buffer, b.byteOffset, 4).getUint32(0, true), port: (b[4] << 8) | b[5], data: b.subarray(PLACE) });
 
 export class Ring {
   constructor(buffer) { this.buffer = buffer; this.cells = new Int32Array(buffer, 0, 16); this.bytes = new Uint8Array(buffer, HEAD); this.size = this.bytes.length; }

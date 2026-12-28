@@ -63,7 +63,7 @@ const FD = {
 
 // The body of one function: plain code goes in, bytes come out.
 export class Body {
-  out = []; locals = []; depth = 0;
+  out = []; locals = []; depth = 0; moves = []; // moves: where in `out` it names another function of the same module (see near)
   constructor(params = 0) { this.params = params; }
   local(type) { this.locals.push(type); return this.params + this.locals.length - 1; }
   op(...names) { for (const n of names) { const o = OP[n]; if (o !== undefined) this.out.push(o); else this.wide(n); } return this; }
@@ -98,12 +98,22 @@ export class Body {
   call(f) { this.out.push(0x10); unsigned(this.out, f); return this; }
   callIndirect(type) { this.out.push(0x11); unsigned(this.out, type); this.out.push(0); return this; }
   tail(f) { this.out.push(0x12); unsigned(this.out, f); return this; }
+  near(f, tail = false) { this.out.push(tail ? 0x12 : 0x10); this.moves.push(this.out.length); this.out.push((f & 127) | 128, ((f >> 7) & 127) | 128, (f >> 14) & 127); return this; } // always three bytes, so that the number can be changed when the function goes to another module
   tailIndirect(type) { this.out.push(0x13); unsigned(this.out, type); this.out.push(0); return this; }
 }
 
+// One finished function as bytes, its length first. Kept as they are, 80,000 functions take a tenth of what lists of numbers take.
+export function packed(body) { // -> { bytes, moves }
+  const b = [], runs = [], all = [];
+  for (const t of body.locals) { const last = runs.at(-1); if (last && last[0] === t) last[1]++; else runs.push([t, 1]); }
+  unsigned(b, runs.length); for (const [t, n] of runs) { unsigned(b, n); b.push(t); }
+  unsigned(all, b.length + body.out.length + 1); const head = all.length + b.length, bytes = new Uint8Array(head + body.out.length + 1);
+  bytes.set(all); bytes.set(b, all.length); bytes.set(body.out, head); bytes[bytes.length - 1] = 0x0b; return { bytes, moves: body.moves.map((at) => at + head) };
+}
+export function move({ bytes, moves }, by) { for (const at of moves) { const f = ((bytes[at] & 127) | ((bytes[at + 1] & 127) << 7) | (bytes[at + 2] << 14)) + by; bytes[at] = (f & 127) | 128; bytes[at + 1] = ((f >> 7) & 127) | 128; bytes[at + 2] = f >> 14; } }
 const append = (to, from) => { for (let i = 0; i < from.length; i++) to.push(from[i]); };
 
-// types: [[params], [results]]; imports: {module, name, func | memory | table}; functions: {type, body}; elements: [table slot, function index]
+// types: [[params], [results]]; imports: {module, name, func | memory | table}; functions: {type, body or bytes}; elements: [table slot, function index]
 // block: [first function, how many], put into the table one after another from the slot that the imported number says.
 export function module({ types, imports, functions, elements = [], exports = [], block = null }) {
   const file = [0, 0x61, 0x73, 0x6d, 1, 0, 0, 0];
@@ -120,16 +130,11 @@ export function module({ types, imports, functions, elements = [], exports = [],
   if (exports.length) section(7, exports.length, (s) => { for (const [name, f] of exports) { text(s, name); s.push(0); unsigned(s, f); } });
   if (block) section(9, 1, (s) => { s.push(0, 0x23, 0, 0x0b); unsigned(s, block[1]); for (let k = 0; k < block[1]; k++) unsigned(s, block[0] + k); });
   if (elements.length) section(9, elements.length, (s) => { for (const [slot, f] of elements) { s.push(0, 0x41); signed(s, slot); s.push(0x0b, 1); unsigned(s, f); } });
-  section(10, functions.length, (s) => {
-    for (const { body } of functions) {
-      const b = [], runs = [];
-      for (const t of body.locals) { const last = runs.at(-1); if (last && last[0] === t) last[1]++; else runs.push([t, 1]); }
-      unsigned(b, runs.length); for (const [t, n] of runs) { unsigned(b, n); b.push(t); }
-      append(b, body.out); b.push(0x0b);
-      unsigned(s, b.length); append(s, b);
-    }
-  });
-  return new Uint8Array(file);
+  const code = functions.map((f) => f.bytes ?? packed(f.body).bytes), count = []; unsigned(count, functions.length);
+  file.push(10); unsigned(file, code.reduce((n, b) => n + b.length, count.length)); append(file, count);
+  const out = new Uint8Array(code.reduce((n, b) => n + b.length, file.length)); out.set(file); let p = file.length;
+  for (const b of code) { out.set(b, p); p += b.length; }
+  return out;
 }
 
 // Whether this browser on this processor turns decimal numbers into whole ones exactly as x86 does (0x80000000 for

@@ -111,7 +111,9 @@ function halt(say, detail) { // it stopped after it had shown something: that st
 }
 
 // files: [{ path, size, file } or { path, size, url }]
-function start({ name, program, files, args = '', megabytes = 64, big = false, nova }) {
+/* Settings that a program saves stay in this browser: { its own path: what is in it }. */
+const SETTINGS = 'nova-settings', settings = () => { try { return JSON.parse(localStorage.getItem(SETTINGS)) ?? {}; } catch { return {}; } };
+function start({ name, program, files, args = '', megabytes = 64, big = false, nova, first: begin = {} }) {
   const shared = new SharedArrayBuffer((FIRST + EACH * PLACES) * 4);
   ring = new Int32Array(shared); hold = dragged = first = opened = loading = false; drag = matchMedia('(pointer: coarse)').matches; text = ''; arrived = 0;
   $('start').hidden = true; $('run').hidden = false; $('log').hidden = true; $('printed').textContent = ''; $('about').textContent = 'What the program printed'; $('stop').textContent = 'Stop'; $('stage').className = '';
@@ -125,7 +127,9 @@ function start({ name, program, files, args = '', megabytes = 64, big = false, n
   worker.onmessage = ({ data: m }) => {
     if (m.drawn) { window.drawn = m.drawn; if (canvas.width !== m.width || canvas.height !== m.height) { canvas.width = m.width; canvas.height = m.height; } if (scene.hidden) { scene.hidden = false; first = true; loading = false; hint(); } }
     else if (m.note) console.warn(m.note);
+    else if (m.settings) { if (game) try { localStorage.setItem(SETTINGS, JSON.stringify({ ...settings(), ...m.settings })); } catch { /* no room: they only last until the page is closed */ } }
     else if (m.log) (window.said ??= []).push(m.log);
+    else if (m.memory) (window.memory ??= []).push({ time: new Date().toISOString().slice(11, 19), ...m.memory });
     else if (m.threads) (window.threads ??= []).push({ time: new Date().toISOString().slice(11, 19), pictures: window.drawn ?? 0, threads: m.threads });
     else if (m.frame) { next = m; arrived++; if (!first) { first = true; hint(); } }
     else if (m.open) { opened = true; $('stage').className = m.open.bare ? 'bare' : ''; $('name').textContent = m.open.bare ? label : m.open.title || label; canvas.width = m.open.width; canvas.height = m.open.height; loading = game && scene.hidden && !m.open.bare; hint(); }
@@ -146,7 +150,7 @@ function start({ name, program, files, args = '', megabytes = 64, big = false, n
     wire = { out: Ring.make().buffer, back: Ring.make().buffer }; carrier = new Worker('../carrier.mjs', { type: 'module' });
     carrier.postMessage({ ...wire, bell: shared, at: BELL, url: `${location.origin.replace('http', 'ws')}/net` });
   }
-  const own = scene.transferControlToOffscreen(); worker.postMessage({ files, program, args, megabytes, shared, canvas: own, watch: location.hash === '#watch', wire, nova }, [own]);
+  const own = scene.transferControlToOffscreen(); worker.postMessage({ files, program, args, megabytes, shared, canvas: own, watch: location.hash === '#watch', wire, nova, settings: big ? { ...begin, ...settings() } : {} }, [own]);
 }
 function hint() {
   if (!worker) return;
@@ -210,13 +214,17 @@ canvas.addEventListener('focus', () => tell(FOCUS, 1)); canvas.addEventListener(
 document.addEventListener('pointerlockchange', hint);
 
 /* Fortnite: the player's own copy, from a folder they choose. A server on the player's own PC can offer it as well. */
-const GAME = { name: 'Fortnite', program: 'FortniteGame/Binaries/Win64/FortniteClient-Win64-Shipping.exe', megabytes: 512, big: true, args: '-epicapp=Fortnite -epicenv=Prod -epiclocale=en-us -epicportal -skippatchcheck -nobe -fromfl=eac -fltoken=3db3ba5dcbd2e16703f3978d' };
+const LIGHT = `[ScalabilityGroups]
+sg.ResolutionQuality=100
+${['ViewDistance', 'AntiAliasing', 'Shadow', 'PostProcess', 'Texture', 'Effects', 'Foliage'].map((k) => `sg.${k}Quality=0`).join('\n')}
+`; // the first time: low, because a tab has less memory and speed than a program of its own. Whatever the player then chooses in the game stays
+const GAME = { name: 'Fortnite', first: { 'C:\\Users\\Player\\AppData\\Local\\FortniteGame\\Saved\\Config\\WindowsClient\\GameUserSettings.ini': LIGHT }, program: 'FortniteGame/Binaries/Win64/FortniteClient-Win64-Shipping.exe', megabytes: 512, big: true, args: '-epicapp=Fortnite -epicenv=Prod -epiclocale=en-us -epicportal -skippatchcheck -nobe -fromfl=eac -fltoken=3db3ba5dcbd2e16703f3978d' };
 let offered = null, account = null; // the account is only kept until the page is closed
 function play(all) {
   const at = all.find((f) => f.path.endsWith(GAME.program)); $('wrong').hidden = !!at;
   if (!at) { $('wrong').textContent = 'That folder has no Fortnite in it. Choose the one that contains “FortniteGame” and “Engine”.'; return; }
-  const root = at.path.slice(0, -GAME.program.length); // anti-cheat needs a driver in Windows itself, which a tab doesn't have
-  start({ ...GAME, ...(account && { nova: 'http://127.0.0.1:3551', args: `-AUTH_TYPE=epic -AUTH_LOGIN=${account.accountId} -AUTH_PASSWORD=${account.token} ${GAME.args}` }), files: all.filter((f) => f.path.startsWith(root) && !/\/(EasyAntiCheat|BattlEye)\//i.test(f.path)).map((f) => ({ ...f, path: f.path.slice(root.length) })) });
+  const root = at.path.slice(0, -GAME.program.length); // anti-cheat needs a driver in Windows itself, which a tab doesn't have. NVIDIA's crash helper needs their driver, and the launcher keeps Cobalt in its place
+  start({ ...GAME, ...(account && { nova: 'http://127.0.0.1:3551', args: `-AUTH_TYPE=epic -AUTH_LOGIN=${account.accountId} -AUTH_PASSWORD=${account.token} ${GAME.args}` }), files: all.filter((f) => f.path.startsWith(root) && !/\/(EasyAntiCheat|BattlEye|NVaftermath)\//i.test(f.path)).map((f) => ({ ...f, path: f.path.slice(root.length) })) });
 }
 function signedIn(a) { // the form, or who is signed in and the button to start
   account = a; $('account').hidden = !!a; $('who').hidden = !a; $('play').hidden = !a; $('whose').textContent = a ? `Signed in as ${a.displayName}.` : '';

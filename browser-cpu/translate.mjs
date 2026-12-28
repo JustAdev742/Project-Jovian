@@ -36,6 +36,9 @@ export function plan(view, entry, link) {
 // After frame() and analyse() have run with everything that is known about the functions it calls.
 export function translate(f, link) { return new Function_(prefer(arrange(f)), link).body; }
 
+// Whether there is a translation for this instruction at all (test/missing.mjs asks).
+export const knows = (i) => ['jmp', 'jcc', 'ret', 'jmpr', 'switch', 'trap', 'raise'].includes(i.op) || (`${i.op}_` in Function_.prototype && !(/^sh[lr]d$/.test(i.op) && i.s < 4));
+
 export function helpers() {
   // find(address) -> table slot: a small cache in memory first, then ask.
   const c = new Body(1), at = c.local(I32);
@@ -202,7 +205,7 @@ class Function_ {
     if (!i.good) { c.i64(i.to); this.away(this.keep(I64)); return; }
     this.give(i, this.f.about(i), this.R[RSP]);
     const n = this.link.index(i.to);
-    if (n >= 0) c.tail(n); else { this.slotFor(i.to); c.tailIndirect(0); }
+    if (n >= 0) c.near(n, true); else { this.slotFor(i.to); c.tailIndirect(0); }
   }
   // Going on at the address in t, with a stack or registers the caller does not expect: it finds them in memory.
   away(t) { this.c.i32(0).get(this.R[RSP]).mem('i64.store', REGS + RSP * 8).i32(0).get(t).mem('i64.store', ODD).i64(-1).i64(0).op('return'); }
@@ -222,7 +225,7 @@ class Function_ {
     const slot = this.temp(I32);
     c.i32(0).mem('i32.load', cell).tee(slot).op('i32.eqz').if().i64(to).call(IMPORTS.resolve).set(slot).end().get(slot);
   }
-  call_(i) { const n = this.link.index(i.to); this.invoke(i, () => { if (n >= 0) this.c.call(n); else { this.slotFor(i.to); this.c.callIndirect(0); } }); }
+  call_(i) { const n = this.link.index(i.to); this.invoke(i, () => { if (n >= 0) this.c.near(n); else { this.slotFor(i.to); this.c.callIndirect(0); } }); }
   callr_(i) { this.push(i.a, 8); const t = this.keep(I64); this.invoke(i, () => { this.slotOf(t); this.c.callIndirect(0); }); }
   invoke(i, how) {
     const c = this.c, g = this.f.about(i), sp = this.R[RSP], rax = this.R[RAX], below = this.temp(I64);
@@ -504,6 +507,37 @@ class Function_ {
   }
   rol_(i) { this.rotate(i, true); }
   ror_(i) { this.rotate(i, false); }
+  through(i, left) { // rcl and rcr: the carry flag is one more bit of what goes round
+    const c = this.c, s = i.s, bits = s * 8, most = s === 8 ? 63 : 31, want = i.flags & (C | O);
+    const known = i.b.i !== undefined ? i.b.i & most : -1;
+    if (known === 0) return;
+    this.flag(C); const was = this.keep(I32);
+    if (known < 0 && want) this.settle(i.flags); // as in rotate()
+    this.push(i.b, 1); c.i32(most).op('i32.and'); if (s < 4) c.i32(bits + 1).op('i32.rem_u'); const n = this.keep(I32);
+    this.change(i.a, s, (a) => {
+      const by = (all, minus) => { if (minus) c.i64(all); c.get(n).op('i64.extend_i32_u'); if (minus) c.op('i64.sub'); };
+      let r, carry;
+      if (s < 8) { // all of it fits in 64 bits
+        c.get(was).op('i64.extend_i32_u').i64(bits).op('i64.shl').get(a).op('i64.extend_i32_u', 'i64.or'); const v = this.keep(I64);
+        c.get(v); by(bits + 1, !left); c.op('i64.shl').get(v); by(bits + 1, left); c.op('i64.shr_u', 'i64.or'); const round = this.keep(I64);
+        c.get(round).op('i32.wrap_i64'); this.trim(s); r = this.keep(I32);
+        if (want) { c.get(round).i64(bits).op('i64.shr_u', 'i32.wrap_i64').i32(1).op('i32.and'); carry = this.keep(I32); }
+      } else { // 65 bits: what moves along, the carry, and what comes round on the other side, one step further than a shift can go
+        const [on, back] = left ? ['i64.shl', 'i64.shr_u'] : ['i64.shr_u', 'i64.shl'];
+        c.get(a); by(); c.op(on).get(was).op('i64.extend_i32_u'); if (left) { by(); c.i64(1).op('i64.sub'); } else by(64, true); c.op('i64.shl', 'i64.or');
+        c.get(a).i64(1).op(back); by(64, true); c.op(back, 'i64.or'); if (known < 0) c.get(a).get(n).op('select'); r = this.keep(I64);
+        if (want) { c.get(a); if (left) by(64, true); else { by(); c.i64(1).op('i64.sub'); } c.op('i64.shr_u', 'i32.wrap_i64').i32(1).op('i32.and'); carry = this.keep(I32); }
+      }
+      if (want) {
+        const p = { kind: 'rotate', has: C | O, s, c: carry }, bit = (k) => { c.get(r); this.constant(k, s); c.op(this.t(s) + 'shr_u'); if (s === 8) c.op('i32.wrap_i64'); c.i32(1).op('i32.and'); };
+        bit(bits - 1); if (left) c.get(carry); else bit(bits - 2); c.op('i32.xor'); p.o = this.keep(I32);
+        if (known >= 0) this.flagged(p); else { this.pending = p; c.get(n).if(); this.settle(want); c.end(); this.pending = null; }
+      }
+      return r;
+    });
+  }
+  rcl_(i) { this.through(i, true); }
+  rcr_(i) { this.through(i, false); }
   double(i, left) { // shld and shrd, by a constant or by cl
     const c = this.c, s = i.s, t = this.t(s), bits = s * 8, most = s === 8 ? 63 : 31;
     const known = i.k !== undefined ? i.k & most : -1;
