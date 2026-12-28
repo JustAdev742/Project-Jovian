@@ -61,8 +61,8 @@ needs, and no file of the game is in this repository. Without that, the page ask
 5. opened its window and drawn its start-up screen,
 6. started Direct3D 11 through the layer, with no complaint from the browser's graphics,
 7. finished starting the engine and loaded its lobby map,
-8. **shown its loading picture, then its first 3D screen ("Patching…")**, at 47 pictures a second while the PC was 94 % busy
-   with something else,
+8. **shown its loading picture, then its first 3D screen ("Patching…")**, at 15 to 47 pictures a second while the PC was
+   busy with something else. It hasn't been measured on a quiet one,
 9. asked Epic's account server to sign in, again and again. The layer has no network, so it stays on that screen.
 
 Getting there took about five minutes on that busy PC, and about three on a quieter one. The translated code stays in the browser,
