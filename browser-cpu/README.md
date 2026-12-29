@@ -144,7 +144,7 @@ Pictures a second of the real 1.10, on a Ryzen 7 250 with its small built-in gra
 | Jumping out, with over 2,000 draws | 34 | 28 to 35 |
 | In the air and on the ground | 40 | 32 to 53, by how much is in view |
 
-These were measured before there was sound. With sound, and while another program was compiling on the same PC, it was 58 to 60 in the lobby, 29 to 37 on the bus and 37 to 47 in the air on a
+These were measured before there was sound. With sound, and while another program was compiling on the same PC, it was 58 to 60 in the lobby, 29 to 37 on the bus, 37 to 47 high in the air and 25 to 34 low over trees (up to 2,700 draws) on a
 computer with three cores (held to 4 GB of memory), and 24 to 31 in busy views in phone mode.
 
 With the picture stepped down to 1200 × 672, computer mode ran at 51 to 58 on the starting island, with 1,520 draws. Gliding over open sea, with about 430 draws, it is 58 to 59. "Phone mode" is this PC held to what a phone gets. A phone's processor is slower, and **no real phone or old
