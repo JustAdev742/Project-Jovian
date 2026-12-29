@@ -3,6 +3,7 @@ import { ensureAccount, getAccountIdByDisplayName, getLauncherAccountByUsername,
 import { GUEST, newGuestId, newGuestName } from '../../utils/guest';
 import { generateAccessToken } from '../auth/token.service';
 import { hostsFor } from '../matchmaking/matchmaking.routes';
+import { onlyMine } from './lock';
 
 // PLAYING WITHOUT AN ACCOUNT, for the browser version. A guest is an ordinary account to the game and to
 // every other route, with an id that says what it is (utils/guest.ts). It lasts as long as its login does.
@@ -35,6 +36,7 @@ export function sweepGuests(hours = STAYS_HOURS): number {
 }
 
 export async function guestRoutes(fastify: FastifyInstance): Promise<void> {
+  fastify.addHook('onRequest', onlyMine);
   const came = new Map<string, number[]>();
   const tooMany = (who: string): boolean => {
     const now = Date.now(), recent = (came.get(who) ?? []).filter((t) => now - t < WINDOW_MS);

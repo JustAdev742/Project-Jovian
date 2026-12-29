@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import { isIP } from 'node:net';
 import { FastifyInstance } from 'fastify';
+import { onlyMine } from './lock';
 
 // FROM THE PLAYER'S COMPUTER TO THEIR OWN PHONE. The browser version runs from the player's own copy of the game, and a
 // phone has none. The computer sends the part a phone needs straight to it, over their own network. This is only where the
@@ -27,6 +28,7 @@ export function sameHome(a: string, b: string): boolean {
 }
 
 export async function pairRoutes(fastify: FastifyInstance): Promise<void> {
+  fastify.addHook('onRequest', onlyMine);
   const pairs = new Map<string, Pair>(), came = new Map<string, number[]>();
   const sweep = () => { const now = Date.now(); for (const [c, p] of pairs) if (p.until < now) pairs.delete(c); for (const [k, l] of came) if (now - (l.at(-1) ?? 0) > LASTS_MS) came.delete(k); };
   const tooOften = (what: string, most: number): boolean => { const now = Date.now(), l = (came.get(what) ?? []).filter((t) => now - t < LASTS_MS); came.set(what, l); if (l.length >= most) return true; l.push(now); return false; };

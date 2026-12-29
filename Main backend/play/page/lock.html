@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#0a0c10">
+<meta name="robots" content="noindex">
+<title>Nova: private</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath fill='%238ab0ff' d='M3 13V3h2.6l4.9 6.2V3H13v10h-2.6L5.5 6.8V13z'/%3E%3C/svg%3E">
+<style>
+/* What a device gets that isn't approved yet, when the browser version is only for its owner (the server's play/lock.ts). */
+@font-face { font-family: Archivo; src: url(../fonts/archivo.woff2) format("woff2"); font-weight: 100 900; font-stretch: 62% 125%; font-display: swap; }
+@font-face { font-family: "IBM Plex Sans"; src: url(../fonts/plex.woff2) format("woff2"); font-weight: 100 700; font-display: swap; }
+:root { --bg: #0a0c10; --surface: #12151c; --edge: #687894; --text: #f2f5fa; --text-2: #a8b3c4; --accent: #8ab0ff; --accent-hi: #a8c4ff; --danger: #fb7185; }
+* { box-sizing: border-box; margin: 0; }
+html, body { height: 100%; }
+body { background: var(--bg); color: var(--text); font: 1.0625rem/1.5 "IBM Plex Sans", "Segoe UI", system-ui, sans-serif; font-kerning: normal; -webkit-font-smoothing: antialiased; }
+main { min-height: 100%; display: grid; align-content: center; padding: clamp(1.5rem, 7vw, 7rem); }
+main > * { max-width: 34rem; }
+h1 { font: 700 clamp(1.875rem, 1.2rem + 2.6vw, 3.25rem)/1.06 Archivo, "Segoe UI", system-ui, sans-serif; font-stretch: 118%; letter-spacing: -.028em; text-wrap: balance; }
+p { color: var(--text-2); margin-top: 1rem; text-wrap: pretty; }
+form { margin-top: 2rem; max-width: 24rem; }
+label { display: block; margin-bottom: .4rem; font-weight: 600; }
+input { width: 100%; min-height: 3rem; padding: .7rem .9rem; border: 1px solid var(--edge); border-radius: .5rem; background: var(--surface); color: var(--text); font: inherit; font-size: 1.5rem; letter-spacing: .12em; text-transform: uppercase; }
+input[aria-invalid="true"] { border-color: var(--danger); }
+#wrong { margin-top: .4rem; color: var(--danger); }
+button { min-height: 3rem; margin-top: 1.25rem; padding: .7rem 1.35rem; border: 1px solid transparent; border-radius: .5rem; background: var(--accent); color: #0a0c10; font: 600 1.0625rem/1.4 "IBM Plex Sans", "Segoe UI", system-ui, sans-serif; cursor: pointer; touch-action: manipulation; }
+button:hover { background: var(--accent-hi); }
+button[aria-disabled="true"] { cursor: progress; opacity: .7; }
+button:focus-visible, input:focus-visible { outline: 3px solid var(--text); outline-offset: 3px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>This page is private</h1>
+  <p>Only its owner’s devices can open it. If that’s you, open this page on your computer, choose “Your devices”, and scan the code there or type it here. You only do this once on each device.</p>
+  <form id="open" novalidate>
+    <label for="code">Code from your computer</label>
+    <input id="code" name="code" type="text" autocomplete="one-time-code" autocapitalize="characters" spellcheck="false" maxlength="9" aria-describedby="wrong">
+    <p id="wrong" role="alert"></p>
+    <button id="go" type="submit">Open</button>
+    <p id="say" role="status"></p>
+  </form>
+  <noscript><p>Turn on JavaScript to use this page.</p></noscript>
+</main>
+<script type="module">
+const $ = (id) => document.getElementById(id), go = $('go');
+const wrong = (text) => { $('wrong').textContent = text; if (text) $('code').setAttribute('aria-invalid', 'true'); else $('code').removeAttribute('aria-invalid'); };
+async function open(what) {
+  if (go.getAttribute('aria-disabled')) return; wrong(''); go.setAttribute('aria-disabled', 'true'); go.textContent = 'Opening…'; const waking = setTimeout(() => { $('say').textContent = 'Nova’s server is waking up. This can take a minute.'; }, 4000);
+  let r; try { r = await (await fetch('/nova/api/play/unlock', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(what) })).json(); } catch { r = { message: 'Nova’s server didn’t answer. Check your connection and try again.' }; }
+  if (r.ok) { location.reload(); return; } clearTimeout(waking); $('say').textContent = ''; go.removeAttribute('aria-disabled'); go.textContent = 'Open'; wrong(r.message ?? 'That didn’t work. Try again.'); $('code').focus();
+}
+$('open').onsubmit = (e) => { e.preventDefault(); const code = $('code').value.replace(/[^0-9a-z]/gi, ''); if (code.length === 8) void open({ code }); else { wrong('Type the eight letters and numbers that your computer shows.'); $('code').focus(); } };
+function link() { // a code that was scanned, or the owner's own link: nothing more to do
+  const [, kind, value] = /^#(join|key)=([\w-]+)$/.exec(location.hash) ?? [], pair = /^#\d{6}$/.test(location.hash); if (location.hash) history.replaceState(null, '', location.pathname);
+  if (kind === 'key') void open({ key: value }); else if (kind) { $('code').value = `${value.slice(0, 4)} ${value.slice(4)}`; void open({ code: value }); } else if (pair) wrong('Approve this device first. On your computer, choose “Your devices” and scan the code there.');
+}
+addEventListener('hashchange', link); link();
+</script>
+</body>
+</html>

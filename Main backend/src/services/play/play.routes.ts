@@ -3,10 +3,13 @@ import fs from 'fs';
 import path from 'path';
 import zlib from 'zlib';
 import { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
+import { deviceOf, isPrivate, stillHere } from './lock';
+import { canLink, linked } from './mydrive';
 
 // THE BROWSER VERSION, at /play. This server hands out the page and the layer that runs a game in the tab; it never
 // has or sends a game. The player picks the folder of their own copy, and the browser reads it on their PC. They may keep a
-// copy in their own Google Drive, which their browser talks to directly (page/drive.mjs).
+// copy in their own Google Drive, which their browser talks to directly (page/drive.mjs). With NOVA_PLAY_OWNER set, all of
+// it is only for the owner's own devices (lock.ts).
 //
 // The files are a copy of browser-cpu/, made by tools/stage-play.mjs, because Render only sees "Main backend".
 
@@ -46,14 +49,22 @@ export async function playRoutes(fastify: FastifyInstance): Promise<void> {
   // The address as it was asked for: this server ignores a slash at the end when it picks a route, but a browser does not
   // when it works out where "../machine.mjs" is.
   const answer = async (request: FastifyRequest, reply: FastifyReply) => {
-    const asked = request.url.split('?')[0].slice('/play/'.length);
+    const asked = request.url.split('?')[0].slice('/play/'.length), closed = isPrivate(), device = closed ? deviceOf(request) : null;
+    if (closed && !device && asked !== '' && asked !== 'page' && !asked.startsWith('fonts/')) { // somebody else, or a new device of the owner's
+      const lock = asked === 'page/' ? parts.get('page/lock.html') : undefined; reply.status(401).headers({ 'cache-control': 'no-store', 'x-robots-tag': 'noindex' });
+      return lock ? reply.headers({ 'content-type': lock.type, 'content-security-policy': ONLY_US, 'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer' }).send(lock.body) : reply.send({ error: 'private' });
+    }
     if (asked === '' || asked === 'page') return reply.redirect('/play/page/');
     // The page's first question: does its server offer a game? This one never does, and the tab does everything itself.
-    if (asked === 'game/') return reply.headers({ ...ALONE, 'cache-control': 'no-store' }).send({ direct: true, ...(CLIENT && { drive: CLIENT }) });
+    if (asked === 'game/') {
+      const mine = device && { private: { owner: device.owner, linked: linked() } };
+      return reply.headers({ ...ALONE, 'cache-control': 'no-store' }).send({ direct: true, ...(CLIENT && (!closed || canLink()) && { drive: CLIENT }), ...mine });
+    }
     const part = parts.get(asked === 'page/' ? 'page/index.html' : asked);
     if (!part) return reply.status(404).send({ error: 'not found' });
     // Always asked again, and almost always answered "you have it": a new version reaches everyone at once.
-    reply.headers({ ...ALONE, 'cache-control': 'no-cache', etag: part.tag, 'content-type': part.type, 'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer', vary: 'accept-encoding' });
+    if (device && asked === 'page/') stillHere(request, reply, device);
+    reply.headers({ ...ALONE, 'cache-control': closed ? 'private, no-cache' : 'no-cache', etag: part.tag, 'content-type': part.type, 'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer', vary: 'accept-encoding' });
     if (part.type.startsWith('text/html')) reply.header('content-security-policy', ONLY_US);
     if (String(request.headers['if-none-match'] || '').replace(/W\//g, '').includes(part.tag)) return reply.status(304).send();
     if (part.packed !== part.body && /\bgzip\b/.test(String(request.headers['accept-encoding'] || ''))) return reply.header('content-encoding', 'gzip').send(part.packed);

@@ -12,26 +12,39 @@ const NAME = 'Project Nova', LOGIN = 'nova-drive', STATE = 'nova-drive-state', G
 // ---- signing in: Google's own page asks, and comes back here with a login that lasts about an hour
 const store = (kind) => ({ get: (k) => { try { return kind().getItem(k); } catch { return null; } }, set: (k, v) => { try { if (v === null) kind().removeItem(k); else kind().setItem(k, v); } catch { /* then it is asked again */ } } });
 const long = store(() => localStorage), short = store(() => sessionStorage);
-export function signIn(client) {
+// lasting: for a page that is only its owner's. Google then gives a code, with which Nova's server gets logins from then on (the server's play/mydrive.ts).
+export function signIn(client, lasting = false) {
   const state = [...crypto.getRandomValues(new Uint8Array(16))].map((n) => n.toString(16).padStart(2, '0')).join(''); short.set(STATE, state);
-  location.assign(`https://accounts.google.com/o/oauth2/v2/auth?${new URLSearchParams({ client_id: client, redirect_uri: location.origin + location.pathname, response_type: 'token', scope: SCOPE, state })}`);
+  location.assign(`https://accounts.google.com/o/oauth2/v2/auth?${new URLSearchParams({ client_id: client, redirect_uri: location.origin + location.pathname, response_type: lasting ? 'code' : 'token', scope: SCOPE, state, ...(lasting && { access_type: 'offline', prompt: 'consent' }) })}`);
 }
-// After coming back. -> null: this isn't that; { ok } or { wrong }
+// After coming back. -> null: this isn't that; { ok }, { code } or { wrong }
 export function returned() {
-  const q = new URLSearchParams(location.hash.slice(1)); if (!q.has('state') || !(q.has('access_token') || q.has('error'))) return null;
+  const q = new URLSearchParams(location.hash.slice(1) || location.search); if (!q.has('state') || !(q.has('access_token') || q.has('code') || q.has('error'))) return null;
   history.replaceState(null, '', location.pathname); const state = short.get(STATE); short.set(STATE, null); if (!state || q.get('state') !== state) return { wrong: 'That sign-in didn’t start here. Try again.' };
   if (q.has('error')) return { wrong: q.get('error') === 'access_denied' ? 'Google Drive isn’t connected. You can try again at any time.' : `Google refused the sign-in: ${q.get('error')}.` };
+  if (q.has('code')) return { code: q.get('code') };
   if (!(q.get('scope') ?? '').split(' ').includes(SCOPE)) return { wrong: 'Nova needs the permission for its own files in Drive. Connect again and leave it ticked.' };
   long.set(LOGIN, JSON.stringify({ token: q.get('access_token'), until: Date.now() + (Number(q.get('expires_in')) || 3600) * 1000 })); return { ok: true };
 }
 export function login() { try { const l = JSON.parse(long.get(LOGIN)); return l && l.until > Date.now() + 60000 ? l.token : null; } catch { return null; } }
 export const known = () => !!long.get(LOGIN), signOut = () => long.set(LOGIN, null); // known: was connected before, although the login may have run out
 
-// ---- the place where a copy lies, as vault.mjs wants it
+// On an approved device: a login from Nova's server, and a new one when the last has run out. refused: one that Google didn't take. null: Google Drive has to be connected again
+let lent = null, asking = null;
+export async function lentLogin(refused = null) {
+  if (lent && lent.token !== refused && lent.until > Date.now() + 60000) return lent.token; return asking ??= fetchLogin(refused).finally(() => { asking = null; });
+}
+async function fetchLogin(old) {
+  const r = await (await fetch('/nova/api/play/drive/token', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(old ? { old } : {}), signal: AbortSignal.timeout(90000) })).json();
+  lent = r.ok ? { token: r.token, until: r.until } : null; if (!r.ok && !r.connect && !r.private) throw new Error('no login'); return lent?.token ?? null;
+}
+
+// ---- the place where a copy lies, as vault.mjs wants it. token: the login, or what gives one
 export function drive(token, { files = FILES, upload = UPLOAD } = {}) {
   let folder = null, list = null, index = null, at = new Map(), looked = 0, writing = null, again = false; // list, index: { id, text } and { id, packs: [{ id, n: [...], size: [...] }] }
   async function call(url, { late = 30000, headers, ...more } = {}) {
-    const r = await fetch(url, { ...more, headers: { authorization: `Bearer ${token}`, ...headers }, signal: AbortSignal.timeout(late) }); if (r.ok) return r;
+    const asks = typeof token === 'function', go = async (t) => { if (!t) throw Object.assign(new Error('not connected'), { status: 401, over: true }); return fetch(url, { ...more, headers: { authorization: `Bearer ${t}`, ...headers }, signal: AbortSignal.timeout(late) }); };
+    const first = asks ? await token() : token; let r = await go(first); if (r.status === 401 && asks) r = await go(await token(first)); if (r.ok) return r;
     const reason = r.status === 403 ? (await r.json().catch(() => null))?.error?.errors?.[0]?.reason ?? '' : ''; throw Object.assign(new Error(`${r.status} ${reason}`), { status: r.status, reason, over: r.status === 401, full: /storageQuota/i.test(reason) });
   }
   const find = async (q) => (await (await call(`${files}?${new URLSearchParams({ q: `${q} and trashed = false`, fields: 'files(id,name)', orderBy: 'createdTime', pageSize: '10' })}`)).json()).files ?? [], text = async (id) => (await call(`${files}/${id}?alt=media`)).text();

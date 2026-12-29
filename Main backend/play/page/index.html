@@ -77,7 +77,8 @@ dialog h2 { font-size: 1.375rem; white-space: normal; }
 dialog p { margin-top: .75rem; color: var(--text-2); }
 dialog ol, main ol { margin: 1rem 0 0; padding-left: 1.4rem; color: var(--text-2); } li { margin-top: .5rem; padding-left: .25rem; } li::marker { color: var(--text); font-weight: 600; } li b { color: var(--text); font-weight: 600; overflow-wrap: anywhere; }
 #bring > p:first-child { margin-top: 0; } main ol + .field { margin-top: 1.5rem; }
-#share-qr { display: block; width: min(15rem, 100%); aspect-ratio: 1; margin: 1.25rem auto 0; border-radius: .5rem; } #share-type b { color: var(--text); font-weight: 600; overflow-wrap: anywhere; } #share-code { font-size: 1.25rem; font-variant-numeric: tabular-nums; letter-spacing: .04em; white-space: nowrap; }
+#devices-list { margin: 1.25rem 0 0; padding: 0; list-style: none; } #devices-list li { display: flex; align-items: center; gap: .75rem; margin: 0; padding: .25rem 0; border-top: 1px solid var(--surface-3); } #devices-list span { flex: 1; min-width: 0; overflow-wrap: anywhere; } #devices-list small { display: block; color: var(--text-2); font-size: 1rem; }
+.qr { display: block; width: min(15rem, 100%); aspect-ratio: 1; margin: 1.25rem auto 0; border-radius: .5rem; } #share-type b, #devices-new b { color: var(--text); font-weight: 600; overflow-wrap: anywhere; } .typed { font-size: 1.25rem; font-variant-numeric: tabular-nums; letter-spacing: .04em; white-space: nowrap; }
 #code { font-size: 1.5rem; font-variant-numeric: tabular-nums; letter-spacing: .12em; }
 details { margin-top: 1.5rem; color: var(--text-2); }
 #run details { margin: 0; padding: .5rem 1rem; }
@@ -97,7 +98,7 @@ pre { margin-top: .5rem; max-height: 14rem; overflow: auto; padding: .75rem 1rem
     <p id="addsay">You need your own copy of Fortnite 1.10 on this device. Choose its folder, and you can play right away.</p>
     <div class="row"><button id="last" class="first" type="button" hidden>Play</button><button id="choose" class="first" type="button">Choose your Fortnite folder…</button></div>
     <p id="lastsay" role="status"></p>
-    <div class="links"><button id="tobring" class="link" type="button">Play from my other computer</button><button class="link todrive" type="button" hidden>Play from my Google Drive</button></div>
+    <div class="links"><button id="tobring" class="link" type="button">Play from my other computer</button><button class="link todrive" type="button" hidden>Play from my Google Drive</button><button class="link devices" type="button" hidden>Your devices…</button></div>
   </div>
 
   <form id="bring" novalidate hidden>
@@ -114,7 +115,7 @@ pre { margin-top: .5rem; max-height: 14rem; overflow: auto; padding: .75rem 1rem
     <p id="room"></p>
     <div class="row"><button id="straight" class="first" type="button">Play</button><button class="other tophone" type="button" hidden>Play on my phone…</button><button id="save" class="other" type="button">Save a copy in this browser</button></div>
     <p id="straightsay" role="status"></p>
-    <div class="links"><button id="who" class="link" type="button">Choose a name or sign in first</button><button class="link keep" type="button" hidden>Save a copy to my Google Drive…</button><button id="other" class="link" type="button">Choose another folder…</button></div>
+    <div class="links"><button id="who" class="link" type="button">Choose a name or sign in first</button><button class="link keep" type="button" hidden>Save a copy to my Google Drive…</button><button class="link devices" type="button" hidden>Your devices…</button><button id="other" class="link" type="button">Choose another folder…</button></div>
   </div>
 
   <div id="saving" hidden>
@@ -134,7 +135,7 @@ pre { margin-top: .5rem; max-height: 14rem; overflow: auto; padding: .75rem 1rem
     <div class="row"><button id="play" class="first" type="submit">Play</button><button class="other tophone" type="button" hidden>Play on my phone…</button></div>
     <p id="waiting" role="status"></p>
     <p class="numbers arriving" hidden></p>
-    <div class="links"><button id="sign" class="link" type="button">Sign in to keep your progress</button><button class="link keep" type="button" hidden>Save a copy to my Google Drive…</button><button id="delete" class="link" type="button" hidden>Delete the saved game</button></div>
+    <div class="links"><button id="named" class="link" type="button" hidden>Choose a name</button><button id="sign" class="link" type="button">Sign in to keep your progress</button><button class="link keep" type="button" hidden>Save a copy to my Google Drive…</button><button class="link devices" type="button" hidden>Your devices…</button><button id="delete" class="link" type="button" hidden>Delete the saved game</button></div>
   </form>
 
   <form id="account" novalidate hidden>
@@ -149,7 +150,7 @@ pre { margin-top: .5rem; max-height: 14rem; overflow: auto; padding: .75rem 1rem
     <p id="whose"></p>
     <p class="numbers arriving" hidden></p>
     <div class="row"><button id="go" class="first" type="button">Play</button><button class="other tophone" type="button" hidden>Play on my phone…</button></div>
-    <div class="links"><button class="link keep" type="button" hidden>Save a copy to my Google Drive…</button><button id="leave" class="link" type="button">Sign out</button></div>
+    <div class="links"><button class="link keep" type="button" hidden>Save a copy to my Google Drive…</button><button class="link devices" type="button" hidden>Your devices…</button><button id="leave" class="link" type="button">Sign out</button></div>
   </div>
 
   <details id="report" hidden><summary>Details</summary><pre id="detail" tabindex="0" translate="no"></pre><div class="links"><button id="copy" class="link" type="button">Copy the details</button></div></details>
@@ -170,13 +171,25 @@ pre { margin-top: .5rem; max-height: 14rem; overflow: auto; padding: .75rem 1rem
   <h2 id="share-title">Play on your phone</h2>
   <div id="share-steps">
     <p>Connect your phone to the same <span class="one">Wi-Fi</span> as this computer. Then point its camera at this code and open the link. You can play there right away.</p>
-    <svg id="share-qr" role="img" aria-label="QR code that opens this page on your phone" shape-rendering="crispEdges"><rect width="100%" height="100%" fill="#fff"/><path fill="#0a0c10"/></svg>
-    <p id="share-type">Camera won’t scan it? Open <b id="share-where"></b> on your phone and type <b id="share-code"></b></p>
+    <svg id="share-qr" class="qr" role="img" aria-label="QR code that opens this page on your phone" shape-rendering="crispEdges"><rect width="100%" height="100%" fill="#fff"/><path fill="#0a0c10"/></svg>
+    <p id="share-type">Camera won’t scan it? Open <b id="share-where"></b> on your phone and type <b id="share-code" class="typed"></b></p>
   </div>
   <progress id="sent" max="1" value="0" aria-labelledby="share-say" hidden></progress>
   <p id="share-say" class="numbers" role="status"></p>
   <div class="row"><button id="share-again" class="first" type="button" hidden>Get a new code</button><button id="share-close" class="other" type="button">Close</button></div>
   <div class="links"><button id="share-file" class="link" type="button">Save the copy as a file instead…</button></div>
+</dialog>
+
+<dialog id="devices" aria-labelledby="devices-title">
+  <h2 id="devices-title">Your devices</h2>
+  <p>Only the devices in this list can open this page. To add one, point its camera at the code and open the link.</p>
+  <div id="devices-new" hidden>
+    <svg id="devices-qr" class="qr" role="img" aria-label="QR code that approves another device" shape-rendering="crispEdges"><rect width="100%" height="100%" fill="#fff"/><path fill="#0a0c10"/></svg>
+    <p>No camera? Open <b id="devices-where"></b> there and type <b id="devices-code" class="typed"></b></p>
+  </div>
+  <p id="devices-say" role="status"></p>
+  <ul id="devices-list"></ul>
+  <div class="row"><button id="devices-again" class="first" type="button" hidden>Get a new code</button><button id="devices-close" class="other" type="button">Close</button></div>
 </dialog>
 
 <dialog id="vault" aria-labelledby="vault-title">
@@ -207,7 +220,7 @@ import * as folder from './folder.mjs';
 import * as pack from '../pack.mjs';
 import { bonded, borrow, fromFile, lend, toFile } from './share.mjs';
 import { draw, store } from './vault.mjs';
-import { drive, login as driveLogin, returned, signIn, signOut } from './drive.mjs';
+import { drive, lentLogin, login as ownLogin, returned, signIn, signOut } from './drive.mjs';
 import { drawn as qr } from './qr.mjs';
 import { Pace } from './pace.mjs';
 import { KEYS, Touch } from './touch.mjs';
@@ -491,6 +504,9 @@ const GAME = { name: 'Fortnite', version: '1.10', first: { 'C:\\Users\\Player\\A
 // On Nova's server the player brings the game, and the tab does everything itself (`direct`). Either way the game's files
 // are the player's own and stay on their device.
 let client = null; // for the player's own Google Drive, if this server has an id for it
+let locked = null, named = false; // locked: this page is only for its owner's devices: { owner: whether this is the computer that approves them, linked: whether Google Drive is connected }. named: the player wants to choose a name
+const driveLogin = () => (locked ? (locked.linked ? lentLogin : null) : ownLogin()), driveOut = async () => { if (!locked) signOut(); else { locked.linked = false; if (locked.owner) await post('/nova/api/play/drive/disconnect', {}); } offers(); };
+const offers = () => { for (const b of document.querySelectorAll('.todrive')) b.hidden = !client || (!!locked && !locked.linked && !locked.owner); for (const b of document.querySelectorAll('.devices')) b.hidden = !locked?.owner; };
 let direct = false, server = '', account = null; // the account stays in this browser for as long as its login does
 const WHO = 'nova-account', remember = (who) => { try { if (who) localStorage.setItem(WHO, JSON.stringify({ accountId: who.accountId, displayName: who.displayName, token: who.token, expiresAt: who.expiresAt })); else localStorage.removeItem(WHO); } catch { /* then until the page is closed */ } };
 try { const a = JSON.parse(localStorage.getItem(WHO)); if (a?.token && Date.parse(a.expiresAt) > Date.now() + 3600000) account = a; else remember(null); } catch { /* signed out */ }
@@ -506,12 +522,12 @@ const size = (n) => (n >= 1e9 ? `${(n / 1e9).toFixed(1)}\u00a0GB` : `${Math.max(
 
 const VIEWS = ['looking', 'add', 'bring', 'found', 'saving', 'paused', 'guest', 'account', 'mine'];
 const lendable = () => { const g = source ?? brought; return !!g && !g.stream && (g.saved || g.files.every((f) => f.file)); };
-const phones = () => { for (const b of document.querySelectorAll('.tophone')) b.hidden = !(direct && lendable() && !hand && globalThis.RTCPeerConnection); for (const b of document.querySelectorAll('.keep')) b.hidden = !(client && lendable() && !hand); };
+const phones = () => { for (const b of document.querySelectorAll('.tophone')) b.hidden = !(direct && lendable() && !hand && globalThis.RTCPeerConnection); for (const b of document.querySelectorAll('.keep')) b.hidden = !(client && (!locked || locked.owner) && lendable() && !hand); };
 function view(name) { for (const id of VIEWS) $(id).hidden = id !== name; }
 function ready() { // there is a game: who plays?
   if (direct) void runs();
   phones(); arriving();
-  if (account) { $('whose').textContent = `Signed in as ${account.displayName}.`; view('mine'); } else { $('delete').hidden = !source.saved; view('guest'); }
+  if (account) { $('whose').textContent = `Signed in as ${account.displayName}.`; view('mine'); } else { $('delete').hidden = !source.saved; const plain = !!locked && !named; $('nick').parentElement.hidden = plain; $('named').hidden = !plain; $('sign').textContent = plain ? 'Sign in' : 'Sign in to keep your progress'; view('guest'); }
 }
 
 // ---- the folder, and what is in it
@@ -582,13 +598,35 @@ async function remove() { $('sure').returnValue = 'keep'; $('sure').showModal();
 $('delete').onclick = $('drop').onclick = () => void remove();
 
 // ---- between the player's own devices (share.mjs)
+const square = (svg, code) => { const { size, path } = qr(`${location.origin}${location.pathname}#${code}`); svg.setAttribute('viewBox', `0 0 ${size} ${size}`); svg.querySelector('path').setAttribute('d', path); };
+// When this page is only for its owner: the devices that may open it, and a code for one more (the server's play/lock.ts).
+let listening = 0; const when = (t) => { const days = Math.floor((Date.now() - t) / 86400000); return days < 1 ? 'Used today' : days < 2 ? 'Used yesterday' : `Used ${days} days ago`; };
+function listed(r) {
+  $('devices-list').replaceChildren(...r.devices.map((d) => {
+    const li = document.createElement('li'), name = document.createElement('span'), more = document.createElement('small'); name.textContent = d.name; more.textContent = d.here ? 'This device' : when(d.seen); name.append(more); li.append(name);
+    if (!d.here) { const b = document.createElement('button'); b.className = 'link'; b.type = 'button'; b.textContent = 'Remove'; b.setAttribute('aria-label', `Remove ${d.name}`); b.onclick = async () => { const n = await post('/nova/api/play/devices/remove', { id: d.id }); if (n.ok) { listed(n); $('devices-say').textContent = `${d.name} is removed. It can’t open this page any more.`; if ($('devices-new').hidden) $('devices-again').hidden = false; $('devices-close').focus(); } else $('devices-say').textContent = n.message || NONE; }; li.append(b); }
+    return li;
+  })); return r.devices.length;
+}
+const theirs = async () => { try { return await (await fetch('/nova/api/play/devices')).json(); } catch { return {}; } };
+async function another() { // a code for one more device, and a look every few seconds at whether it is there
+  clearInterval(listening); $('devices-again').hidden = true; $('devices-new').hidden = true; $('devices-say').textContent = 'Getting a code…'; const l = await theirs(), had = l.ok ? listed(l) : 0, r = await post('/nova/api/play/devices/code', {}); if (!$('devices').open) return;
+  if (!r.ok) { $('devices-say').textContent = r.message || NONE; $('devices-again').hidden = l.ok && had >= l.most; return; }
+  square($('devices-qr'), `join=${r.code}`); $('devices-code').textContent = `${r.code.slice(0, 4)}\u00a0${r.code.slice(4)}`; $('devices-where').textContent = `${location.host}/play`; $('devices-new').hidden = false; $('devices-say').textContent = 'The code works once, for ten minutes.'; const until = Date.now() + r.lasts * 1000;
+  listening = setInterval(async () => {
+    if (Date.now() > until) { clearInterval(listening); $('devices-new').hidden = true; $('devices-again').hidden = false; $('devices-say').textContent = 'That code has run out.'; return; }
+    const n = await theirs(); if (!n.ok || !$('devices').open || n.devices.length <= had) return; clearInterval(listening); listed(n); $('devices-new').hidden = true; $('devices-again').hidden = n.devices.length >= n.most; $('devices-say').textContent = `${n.devices.at(-1).name} is added. It can open this page from now on.`;
+  }, 4000);
+}
+for (const b of document.querySelectorAll('.devices')) b.onclick = () => { $('devices-list').replaceChildren(); $('devices').showModal(); void another(); };
+$('devices-again').onclick = () => void another(); $('devices-close').onclick = () => $('devices').close(); $('devices').onclose = () => clearInterval(listening);
 const lending = (level, say) => { const g = source ?? brought; return lend(g.saved ? { level } : { files: g.files.map(({ path, size, file }) => ({ path, size, file })), about: { name: g.name, program: GAME.program }, pieces, level }, say); };
 function send(how) { // on the computer. how: lending, while the phone plays already, or toFile
   sharing?.stop(); const straight = how === lending, tell = far('Writing the file'), line = (t) => { $('share-say').textContent = t; }; let mine = null, wrong = false;
   $('share-steps').hidden = true; $('sent').hidden = true; $('sent').value = 0; $('share-again').hidden = true; $('share-file').hidden = !(globalThis.showSaveFilePicker && (source ?? brought).saved); line(straight ? 'Getting a code…' : 'Getting ready…');
   const say = (m) => {
     if (mine !== sharing) return;
-    if (m.code) { const { size, path } = qr(`${location.origin}${location.pathname}#${m.code}`); $('share-qr').setAttribute('viewBox', `0 0 ${size} ${size}`); $('share-qr').querySelector('path').setAttribute('d', path); $('share-code').textContent = `${m.code.slice(0, 3)}\u00a0${m.code.slice(3)}`; $('share-steps').hidden = false; line('Waiting for your phone. The code works for ten minutes.'); }
+    if (m.code) { square($('share-qr'), m.code); $('share-code').textContent = `${m.code.slice(0, 3)}\u00a0${m.code.slice(3)}`; $('share-steps').hidden = false; line('Waiting for your phone. The code works for ten minutes.'); }
     else if (m.reaching) line('Connecting…');
     else if (m.away) line('Your phone is out of reach. It goes on by itself when the phone is back on this Wi-Fi.');
     else if (m.joined || m.part >= 0) { $('share-steps').hidden = true; $('sent').hidden = false; if (m.part >= 0) $('sent').value = m.part; line(!straight ? tell(m.part) : m.joined ? 'Connected. Press Play on your phone, and keep this page open.' : `Your phone has ${Math.floor(m.part * 100)}% of the game. Keep this page open until it has everything.`); }
@@ -620,14 +658,14 @@ function stream(code, quiet = false, from = null) { // from: the place of the co
   mine.quiet = quiet; mine.vault = !!from; mine.part = 0; mine.away = mine.gone = mine.complete = false;
 }
 let storing = null, wanting = ''; // storing: the copy on its way to Google Drive. wanting: 'save' once the folder is chosen again after signing in there
-const THEN = 'nova-drive-then', place = (then) => { const t = driveLogin(); if (t) return drive(t); try { sessionStorage.setItem(THEN, then); } catch { /* then one more press */ } signIn(client); return null; };
+const THEN = 'nova-drive-then', place = (then) => { const t = driveLogin(); if (t) return drive(t); try { sessionStorage.setItem(THEN, then); } catch { /* then one more press */ } if (locked && !locked.owner) { trouble('Google Drive isn’t connected. Connect it on your computer first.'); return null; } signIn(client, !!locked); return null; };
 async function mine() { // plays the copy in Google Drive, if there is one. -> whether there is
-  const p = place('play'); if (!p) return true; view('looking'); const v = await p.look(); if (!v) { trouble('Google Drive didn’t answer. Check your connection and try again.'); return false; } if (!v.offered) { signOut(); trouble('Your Google sign-in has run out. Connect Google Drive again.'); return false; }
+  const p = place('play'); if (!p) return !locked || locked.owner; view('looking'); const v = await p.look(); if (!v) { trouble('Google Drive didn’t answer. Check your connection and try again.'); return false; } if (!v.offered) { if (locked) { locked.linked = false; offers(); } else signOut(); trouble(locked && !locked.owner ? 'Google Drive isn’t connected any more. Connect it again on your computer.' : 'Your Google sign-in has run out. Connect Google Drive again.'); return false; }
   if (!v.list) { trouble('There’s no copy in your Google Drive yet. On your computer, open this page, choose your Fortnite folder, then “Save a copy to my Google Drive”.'); return false; }
   stream(null, false, p); for (let t = 0; t < 150 && flowing && !source; t++) await new Promise((r) => setTimeout(r, 200)); return !!source;
 }
 async function cameBack() { // from Google's page, or on another day while that sign-in still lasts
-  const b = returned(); let then = ''; try { then = sessionStorage.getItem(THEN) ?? ''; sessionStorage.removeItem(THEN); } catch { /* nothing was wanted */ }
+  let b = returned(); if (b?.code) { const r = locked?.owner ? await post('/nova/api/play/drive/connect', { code: b.code }) : {}; b = r.ok ? { ok: true } : { wrong: r.message || NONE }; if (r.ok) { locked.linked = true; offers(); } } let then = ''; try { then = sessionStorage.getItem(THEN) ?? ''; sessionStorage.removeItem(THEN); } catch { /* nothing was wanted */ }
   if (b?.wrong) { trouble(b.wrong); return; } if (b?.ok && then === 'save') { if (source) { keep(); return; } wanting = 'save'; $('addsay').textContent = 'Google Drive is connected. Choose your Fortnite folder once more, and your copy can be saved there.'; return; }
   if (!source && !flowing && !kept && driveLogin() && !(await mine())) await home();
 }
@@ -638,13 +676,13 @@ function put(replace) {
   const own = storing = store(p, what, (m) => {
     if (storing !== own) return; if (m.part >= 0) { $('vault-bar').hidden = false; $('vault-bar').value = m.part; $('vault-say').textContent = tell(m.part); } else if (m.away) $('vault-say').textContent = 'Google Drive doesn’t answer. Saving goes on by itself when it’s back.';
     else if (m.other) { over('Another copy is saved there. Saving this one deletes it.'); $('vault-go').textContent = 'Replace it'; $('vault-go').dataset.replace = '1'; }
-    else if (m.done) { over('It’s saved. On another device, open this page and choose “Play from my Google Drive”.'); $('vault-go').hidden = true; $('vault-drop').hidden = false; } else if (m.wrong) { over(m.wrong); $('vault-go').textContent = 'Go on'; }
+    else if (m.done) { over(locked ? 'It’s saved. Add your other devices under “Your devices”. After that, they only need to press Play.' : 'It’s saved. On another device, open this page and choose “Play from my Google Drive”.'); $('vault-go').hidden = true; $('vault-drop').hidden = false; } else if (m.wrong) { over(m.wrong); $('vault-go').textContent = 'Go on'; }
   }, replace);
   void navigator.wakeLock?.request('screen').then((l) => { if (storing) awake = l; else void l.release(); }).catch(() => {});
 }
 async function keep() { await known(); $('vault-say').textContent = ''; $('vault-go').textContent = driveLogin() ? 'Save it' : 'Connect Google Drive'; $('vault-first').hidden = !!driveLogin(); delete $('vault-go').dataset.replace; $('vault-go').hidden = false; $('vault-bar').hidden = true; $('vault-out').hidden = !driveLogin(); $('vault-drop').hidden = true; $('vault').showModal();
-  const t = driveLogin(), v = t && (await drive(t).look()); if (!storing && v?.list) { $('vault-drop').hidden = false; $('vault-say').textContent = 'There’s a copy in your Google Drive already. Saving goes on from there.'; } else if (v && !v.offered) { signOut(); $('vault-out').hidden = true; $('vault-first').hidden = false; $('vault-go').textContent = 'Connect Google Drive'; } }
-for (const b of document.querySelectorAll('.keep')) b.onclick = () => void keep(); $('vault-out').onclick = () => { signOut(); $('vault').close(); };
+  const t = driveLogin(), v = t && (await drive(t).look()); if (!storing && v?.list) { $('vault-drop').hidden = false; $('vault-say').textContent = 'There’s a copy in your Google Drive already. Saving goes on from there.'; } else if (v && !v.offered) { if (locked) { locked.linked = false; offers(); } else signOut(); $('vault-out').hidden = true; $('vault-first').hidden = false; $('vault-go').textContent = 'Connect Google Drive'; } }
+for (const b of document.querySelectorAll('.keep')) b.onclick = () => void keep(); $('vault-out').onclick = () => { void driveOut(); $('vault').close(); };
 $('vault-go').onclick = () => { if (!storing) put(!!$('vault-go').dataset.replace); }; $('vault-close').onclick = () => $('vault').close(); $('vault').onclose = () => { const x = storing; storing = null; void awake?.release(); awake = null; x?.stop(); };
 $('vault-drop').onclick = async () => { const x = storing; storing = null; x?.stop(); const gone = await place('')?.forget().catch(() => false); $('vault-drop').hidden = gone; $('vault-go').hidden = false; $('vault-bar').hidden = true; $('vault-say').textContent = gone ? 'The copy in Google Drive is deleted.' : 'Google Drive didn’t answer. Try again.'; };
 function bring(from) { // from a file that the player carried over. from: (say) => what share.mjs starts
@@ -656,6 +694,8 @@ function bring(from) { // from a file that the player carried over. from: (say) 
     if (m.wrong && !shown) { wrongIn({ code: m.wrong }, ['code']); return; } void home().then(() => { if (m.wrong) trouble(m.wrong); });
   });
 }
+// The owner's own link, or another device's code, on a device that is approved already.
+async function invited() { const m = /^#(join|key)=([\w-]+)$/.exec(location.hash); if (!m) return; history.replaceState(null, '', location.pathname); if (m[1] === 'key' && !locked.owner && (await post('/nova/api/play/unlock', { key: m[2] })).ok) locked.owner = true; }
 // A phone that scanned the code on the computer's screen comes here with it in the address, and needs to do nothing more.
 async function scanned() {
   const code = /^#(\d{6})$/.exec(location.hash)?.[1]; if (!code) return; history.replaceState(null, '', location.pathname); // a code works once
@@ -696,10 +736,10 @@ const NICK = 'nova-nick'; try { $('nick').value = localStorage.getItem(NICK) ?? 
 async function now(button, line) { // plays, with the account that is signed in or as a guest under the name of last time
   if (account) { void play(account); return; } const nick = $('nick').value.trim(); wrongIn({}, ['nick']);
   const r = await asking(button, line, 'Starting…', () => post(direct ? '/nova/api/play/guest' : '../guest', nick ? { name: nick } : {})); if (!r) return;
-  if (r.ok) { try { localStorage.setItem(NICK, nick); } catch { /* it is asked again */ } void play(r); } else if (r.field) { ready(); wrongIn({ nick: r.message }, ['nick']); } else line.textContent = r.message || NONE;
+  if (r.ok) { try { localStorage.setItem(NICK, nick); } catch { /* it is asked again */ } void play(r); } else if (r.field) { named = true; ready(); wrongIn({ nick: r.message }, ['nick']); } else line.textContent = r.message || NONE;
 }
 $('guest').onsubmit = (e) => { e.preventDefault(); void now($('play'), $('waiting')); };
-$('sign').onclick = () => { view('account'); $('login').focus(); };
+$('sign').onclick = () => { view('account'); $('login').focus(); }; $('named').onclick = () => { named = true; ready(); $('nick').focus(); };
 $('asguest').onclick = () => { ready(); $('nick').focus(); };
 $('account').onsubmit = async (e) => {
   e.preventDefault(); const login = $('login').value.trim(), password = $('password').value, both = ['login', 'password'];
@@ -712,7 +752,7 @@ $('leave').onclick = () => { account = null; remember(null); ready(); $('nick').
 
 if (!globalThis.crossOriginIsolated) { view(''); $('say').textContent = 'This page needs a newer browser, or an address that starts with https.'; }
 else try {
-  const l = await (await fetch('../game/')).json(); direct = !!l.direct; client = l.drive || null; for (const b of document.querySelectorAll('.todrive')) b.hidden = !client; server = direct || l.nova ? location.origin : '';
+  const l = await (await fetch('../game/')).json(); direct = !!l.direct; client = l.drive || null; locked = l.private || null; if (locked) await invited(); offers(); server = direct || l.nova ? location.origin : '';
   if (l.files?.length) { const g = await look(l.files.map(({ url, size }) => ({ url, size, path: decodeURIComponent(url.slice('/game/'.length)) }))); if (g) { source = g; ready(); } else view(''); }
   else if (direct) { kept = await folder.last(); await home(); await scanned(); if (client) await cameBack(); if (hand && !source && !flowing && bonded()) stream(null, true); } else throw new Error('no game here');
 } catch { // a server that only has the small programs
