@@ -22,6 +22,13 @@ test('somebody on another network gets nothing, even with the right code', async
   assert.equal(r.status, 403); assert.equal(r.offer, undefined); assert.match(r.message, /same Wi-Fi/);
   assert.equal((await ask('/take', { code: pc.code }, '203.0.113.6')).status, 200); // and that didn't use the code up
 });
+test('two devices that know each other need no code', async () => {
+  const bond = 'a1'.repeat(16), at = '203.0.113.20'; assert.equal((await ask('/take', { bond }, at)).status, 404);
+  const old = await ask('', { offer: 'v=0 old', bond }, at), pc = await ask('', { offer: 'v=0 new', bond }, at); assert.equal((await ask('/wait', { code: old.code, key: old.key }, at)).status, 404); // only the newest counts
+  assert.equal((await ask('/take', { bond }, '198.51.100.21')).status, 403); assert.equal((await ask('/take', { bond: 'b2'.repeat(16) }, at)).status, 404); assert.equal((await ask('/take', { bond: 'a1' }, at)).status, 404);
+  const phone = await ask('/take', { bond }, at); assert.equal(phone.offer, 'v=0 new'); assert.equal(phone.code, pc.code); assert.equal((await ask('/take', { bond }, at)).status, 404);
+  assert.equal((await ask('/answer', { code: phone.code, answer: 'v=0 answer' }, at)).status, 200); assert.equal((await ask('/wait', { code: pc.code, key: pc.key }, at)).answer, 'v=0 answer');
+});
 test('codes cannot be guessed, and notes are small', async () => {
   let last = 0; for (let k = 0; k < 21; k++) last = (await ask('/take', { code: '000000' }, '203.0.113.9')).status; assert.equal(last, 429);
   for (const offer of [undefined, '', 'hello', `v=0${'x'.repeat(20_000)}`, 5]) assert.equal((await ask('', { offer }, '203.0.113.10')).status, 400);

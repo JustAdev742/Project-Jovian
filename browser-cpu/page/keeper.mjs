@@ -15,8 +15,8 @@ async function press({ n, file, from, to }) {
 
 async function save({ files, about, pieces, level }) {
   const dir = await place(true), list = plan(files, about, pieces, level), text = JSON.stringify(list), from = new Map(files.map((f) => [f.path, f.file]));
-  const old = await dir.getFileHandle('list').then((h) => h.getFile()).then((f) => f.text()).catch(() => ''), same = old === text;
-  if (!same) { for (const n of ['sizes', 'list', 'data']) await dir.removeEntry(n).catch(() => {}); }
+  const mixed = await dir.getFileHandle('order').then(() => true, () => false), old = await dir.getFileHandle('list').then((h) => h.getFile()).then((f) => f.text()).catch(() => ''), same = old === text && !mixed;
+  if (!same) { for (const n of ['order', 'sizes', 'list', 'data']) await dir.removeEntry(n).catch(() => {}); }
   const open = async (n) => (await dir.getFileHandle(n, { create: true })).createSyncAccessHandle(), data = await open('data'), sizes = await open('sizes');
   if (!same) { const l = await open('list'); l.write(new TextEncoder().encode(text), { at: 0 }); l.flush(); l.close(); }
 

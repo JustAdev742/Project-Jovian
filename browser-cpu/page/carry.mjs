@@ -5,7 +5,7 @@
 //   the list, the sizes from that piece on, and the pieces  as in pack.mjs
 //
 // The pieces are already compressed, so nothing is done to them: the ones a phone doesn't need are only left out.
-import { PIECE, RAW, VERSION, Pack, count, place, wanted, weight } from '../pack.mjs';
+import { PIECE, RAW, Pack, place, sound, wanted, weight } from '../pack.mjs';
 
 const MARK = new TextEncoder().encode('NOVAGAME'), FORMAT = 1, HEAD = 20, CHUNK = 1 << 20, SAFE = 8 << 20; // SAFE: after so many bytes they are safely on the disk, and count
 const sum = async (text) => [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text)))].map((n) => n.toString(16).padStart(2, '0')).join('');
@@ -36,12 +36,6 @@ function more() { // the next part, up to CHUNK
 }
 
 // ---- taking
-function sound(text, program) { // the list comes from somewhere else, so it is looked at before anything is done with it
-  const l = JSON.parse(text), whole = (n) => Number.isSafeInteger(n) && n >= 0; let first = 0;
-  if (l.version !== VERSION || l.piece !== PIECE || l.program !== program || typeof l.name !== 'string' || !Array.isArray(l.files) || l.files.length > 5000 || !whole(l.bytes)) return null;
-  for (const f of l.files) { if (typeof f.path !== 'string' || /(^|\/)\.\.(\/|$)|[\\:]/.test(f.path) || !whole(f.size) || f.first !== first || (f.runs && (!Array.isArray(f.runs) || !f.runs.every(whole) || !wanted(f, l.level)))) return null; first += count(f.size); }
-  return first === l.pieces && first < 1e6 && l.files.some((f) => f.path === program) ? l : null;
-}
 const FOREIGN = 'That isn’t a copy of the game that Nova made.';
 let take = null;
 async function hello() { // what is here already, so that carrying goes on from there
@@ -53,7 +47,7 @@ async function start(front, program) { // -> how much of front was used, or 0: t
   const long = v.getUint32(12, true), from = v.getUint32(16, true); if (long > 4e6) throw new Error(FOREIGN); if (front.length < HEAD + long) return 0;
   const text = new TextDecoder().decode(front.slice(HEAD, HEAD + long)); let list = null; try { list = sound(text, program); } catch { /* not a list */ } if (!list || from > list.pieces) throw new Error(FOREIGN);
   const end = HEAD + long + (list.pieces - from) * 4; if (front.length < end) return 0;
-  const dir = await place(true), old = await slurp(dir, 'list').catch(() => ''); if (old !== text) for (const n of ['sizes', 'list', 'data']) await dir.removeEntry(n).catch(() => {});
+  const dir = await place(true), mixed = await dir.getFileHandle('order').then(() => true, () => false), old = mixed ? '' : await slurp(dir, 'list').catch(() => ''); if (old !== text) for (const n of ['order', 'sizes', 'list', 'data']) await dir.removeEntry(n).catch(() => {});
   const file = async (n) => (await dir.getFileHandle(n, { create: true })).createSyncAccessHandle(), data = await file('data'), sizes = await file('sizes'); take = { list, data, sizes };
   const had = Math.min(list.pieces, Math.floor(sizes.getSize() / 4)), all = new Uint32Array(list.pieces); sizes.read(new Uint8Array(all.buffer, 0, had * 4), { at: 0 }); all.set(new Uint32Array(front.slice(HEAD + long, end).buffer), from);
   if (from > had) throw new Error('the copy here has changed. Try again');

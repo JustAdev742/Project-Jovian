@@ -8,6 +8,7 @@
 #include "replication.h"
 #include "perf.h"
 #include "health.h"
+#include "groundloot.h"
 #ifdef NOVA_PLAY
 #include "modes.h"
 #include "play.h"
@@ -820,6 +821,10 @@ void Server::Hooks::TickFlush(UObject* thisNetDriver, float DeltaSeconds)
 		{
 			NovaPerf::Update();
 			NovaHealth::Update();
+
+			if (Engine_Version == 419)
+				GroundLoot::Step();
+
 #ifdef NOVA_PLAY
 			NovaPlay::Step();
 #endif

@@ -64,7 +64,16 @@ bool Interaction::ServerAttemptInteract(UObject* cController, UFunction*, void* 
 
 		auto bAlreadySearchedBitfield = Get<PlaceholderBitfield>(BuildingContainer, bAlreadySearchedOffset);
 
-		if (Engine_Version >= 420 && Fortnite_Season < 10)
+		if (Engine_Version <= 419) // [Nova] was missing: a chest could be opened again and again
+		{
+			static auto Mask = GetFieldMask(BuildingContainer->GetProperty("bAlreadySearched"));
+
+			if (ReadBitfield(bAlreadySearchedBitfield, Mask))
+				return false;
+
+			SetBitfield(bAlreadySearchedBitfield, Mask, true);
+		}
+		else if (Engine_Version >= 420 && Fortnite_Season < 10)
 		{
 			if (bAlreadySearchedBitfield->Fourth)
 				return false;

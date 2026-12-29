@@ -1,0 +1,73 @@
+// The player's copy of their own game in their own Google Drive. It goes straight between Google and this browser, never
+// through Nova. The page only asks for the right to files that it made itself (drive.file), so it can't see anything else there,
+// and it never shares them: only who signs in to that Google account gets at the copy.
+//
+// In Drive it is a folder with: list (as in pack.mjs), index (which pieces lie in which pack), and packs of about 16 MB, in the
+// order in which the game reads them, so that what is needed next mostly lies side by side and comes with one question.
+import { PIECE, RAW } from '../pack.mjs';
+
+const SCOPE = 'https://www.googleapis.com/auth/drive.file', FILES = 'https://www.googleapis.com/drive/v3/files', UPLOAD = 'https://www.googleapis.com/upload/drive/v3/files', FOLDER = 'application/vnd.google-apps.folder';
+const NAME = 'Project Nova', LOGIN = 'nova-drive', STATE = 'nova-drive-state', GAP = PIECE, RUN = 4 << 20; // GAP: so many bytes between two pieces are read along rather than asked about twice
+
+// ---- signing in: Google's own page asks, and comes back here with a login that lasts about an hour
+const store = (kind) => ({ get: (k) => { try { return kind().getItem(k); } catch { return null; } }, set: (k, v) => { try { if (v === null) kind().removeItem(k); else kind().setItem(k, v); } catch { /* then it is asked again */ } } });
+const long = store(() => localStorage), short = store(() => sessionStorage);
+export function signIn(client) {
+  const state = [...crypto.getRandomValues(new Uint8Array(16))].map((n) => n.toString(16).padStart(2, '0')).join(''); short.set(STATE, state);
+  location.assign(`https://accounts.google.com/o/oauth2/v2/auth?${new URLSearchParams({ client_id: client, redirect_uri: location.origin + location.pathname, response_type: 'token', scope: SCOPE, state })}`);
+}
+// After coming back. -> null: this isn't that; { ok } or { wrong }
+export function returned() {
+  const q = new URLSearchParams(location.hash.slice(1)); if (!q.has('state') || !(q.has('access_token') || q.has('error'))) return null;
+  history.replaceState(null, '', location.pathname); const state = short.get(STATE); short.set(STATE, null); if (!state || q.get('state') !== state) return { wrong: 'That sign-in didn’t start here. Try again.' };
+  if (q.has('error')) return { wrong: q.get('error') === 'access_denied' ? 'Google Drive isn’t connected. You can try again at any time.' : `Google refused the sign-in: ${q.get('error')}.` };
+  if (!(q.get('scope') ?? '').split(' ').includes(SCOPE)) return { wrong: 'Nova needs the permission for its own files in Drive. Connect again and leave it ticked.' };
+  long.set(LOGIN, JSON.stringify({ token: q.get('access_token'), until: Date.now() + (Number(q.get('expires_in')) || 3600) * 1000 })); return { ok: true };
+}
+export function login() { try { const l = JSON.parse(long.get(LOGIN)); return l && l.until > Date.now() + 60000 ? l.token : null; } catch { return null; } }
+export const known = () => !!long.get(LOGIN), signOut = () => long.set(LOGIN, null); // known: was connected before, although the login may have run out
+
+// ---- the place where a copy lies, as vault.mjs wants it
+export function drive(token, { files = FILES, upload = UPLOAD } = {}) {
+  let folder = null, list = null, index = null, at = new Map(), looked = 0, writing = null, again = false; // list, index: { id, text } and { id, packs: [{ id, n: [...], size: [...] }] }
+  async function call(url, { late = 30000, headers, ...more } = {}) {
+    const r = await fetch(url, { ...more, headers: { authorization: `Bearer ${token}`, ...headers }, signal: AbortSignal.timeout(late) }); if (r.ok) return r;
+    const reason = r.status === 403 ? (await r.json().catch(() => null))?.error?.errors?.[0]?.reason ?? '' : ''; throw Object.assign(new Error(`${r.status} ${reason}`), { status: r.status, reason, over: r.status === 401, full: /storageQuota/i.test(reason) });
+  }
+  const find = async (q) => (await (await call(`${files}?${new URLSearchParams({ q: `${q} and trashed = false`, fields: 'files(id,name)', orderBy: 'createdTime', pageSize: '10' })}`)).json()).files ?? [], text = async (id) => (await call(`${files}/${id}?alt=media`)).text();
+  const json = (body, method = 'POST') => ({ method, headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  async function make(name, bytes) { // a new file in the folder -> its id
+    const r = await call(`${upload}?uploadType=resumable&fields=id`, { ...json({ name, parents: [folder] }), headers: { 'content-type': 'application/json', 'x-upload-content-type': 'application/octet-stream' } }), to = r.headers.get('location');
+    if (to) return (await (await call(to, { method: 'PUT', body: bytes, late: 300000 })).json()).id;
+    const { id } = await (await call(`${files}?fields=id`, json({ name, parents: [folder] }))).json(); await call(`${upload}/${id}?uploadType=media`, { method: 'PATCH', headers: { 'content-type': 'application/octet-stream' }, body: bytes, late: 300000 }); return id; // a browser that doesn't get to see the address: an empty file first, then what is in it
+  }
+  function chart() { at = new Map(); for (const p of index.packs) { let from = 0; for (let k = 0; k < p.n.length; k++) { at.set(p.n[k], { id: p.id, from, size: p.size[k] }); from += p.size[k] % RAW; } } }
+  function sound(x) { return Array.isArray(x?.packs) && x.packs.every((p) => typeof p.id === 'string' && Array.isArray(p.n) && Array.isArray(p.size) && p.n.length === p.size.length && p.size.every((s) => Number.isSafeInteger(s) && s > 0 && s % RAW <= PIECE)); }
+  async function survey() { // what is there now
+    folder ??= (await find(`mimeType = '${FOLDER}' and name = '${NAME}'`))[0]?.id ?? null; if (!folder) return false; let all; try { all = await find(`'${folder}' in parents and (name = 'list' or name = 'index')`); } catch (e) { if (e.status !== 404) throw e; folder = null; return false; } const l = all.find((f) => f.name === 'list'), i = all.find((f) => f.name === 'index'); if (!l || !i) return false;
+    if (list?.id !== l.id) list = { id: l.id, text: await text(l.id) }; const x = JSON.parse(await text(i.id)); if (!sound(x)) return false; index = { id: i.id, packs: x.packs }; chart(); looked = performance.now(); return true;
+  }
+  async function note() { // writes the index down. Who comes while that is going on shares the next one
+    if (writing) { again = true; await writing; if (!again) return writing ?? undefined; } again = false;
+    writing = call(`${upload}/${index.id}?uploadType=media`, json({ packs: index.packs }, 'PATCH')).finally(() => { writing = null; }); await writing;
+  }
+  return {
+    lines: 5, some: 16, batch: 16 << 20, most: 128,
+    async look() { try { return (await survey()) ? { offered: true, list: list.text, has: (n) => at.has(n) } : { offered: true, list: null }; } catch (e) { return e.over ? { offered: false } : null; } },
+    async read(need) {
+      if (need.some((n) => !at.has(n)) && performance.now() - looked > 4000) await survey(); const by = new Map(), out = []; for (const n of new Set(need)) { const p = at.get(n); if (p) by.set(p.id, [...(by.get(p.id) ?? []), { n, ...p }]); }
+      const runs = []; for (const l of by.values()) { l.sort((a, b) => a.from - b.from); let r = null; for (const p of l) { const end = p.from + p.size % RAW; if (r && p.from - r.to <= GAP && end - r.from <= RUN) { r.to = end; r.all.push(p); } else runs.push(r = { id: p.id, from: p.from, to: end, all: [p] }); } }
+      await Promise.all(runs.map(async (r) => { const b = new Uint8Array(await (await call(`${files}/${r.id}?alt=media`, { headers: { range: `bytes=${r.from}-${r.to - 1}` } })).arrayBuffer()); if (b.length !== r.to - r.from) throw new Error('not that part'); for (const p of r.all) out.push({ n: p.n, long: p.size, bytes: b.subarray(p.from - r.from, p.from - r.from + p.size % RAW) }); })); return out;
+    },
+    async begin(what, replace) {
+      if (await survey()) { if (list.text === what) return { ok: true, has: (n) => at.has(n) }; if (!replace) return { other: true }; await this.forget(); }
+      if (folder) await this.forget(); // a beginning without an index is of no use
+      folder = (await (await call(`${files}?fields=id`, json({ name: NAME, mimeType: FOLDER }))).json()).id; const i = await make('index', JSON.stringify({ packs: [] })); list = { id: await make('list', what), text: what }; index = { id: i, packs: [] }; chart(); return { ok: true, has: () => false };
+    },
+    async add(batch) {
+      const bytes = new Uint8Array(batch.reduce((n, x) => n + x.bytes.length, 0)); let p = 0; for (const x of batch) { bytes.set(x.bytes, p); p += x.bytes.length; }
+      if (!batch.there) { const id = await make(`pack ${batch[0].n}`, bytes); batch.there = true; index.packs.push({ id, n: batch.map((x) => x.n), size: batch.map((x) => x.bytes.length + (x.raw ? RAW : 0)) }); chart(); } await note(); return { ok: true }; // asked again when only the index didn't get there
+    },
+    async forget() { if (!folder && !(await survey()) && !folder) return true; await call(`${files}/${folder}`, { method: 'DELETE' }); folder = list = index = null; at = new Map(); return true; }, // the folder takes everything in it along
+  };
+}

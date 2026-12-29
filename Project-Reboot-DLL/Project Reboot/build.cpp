@@ -94,6 +94,11 @@ namespace Build
 		bool bCanBuild = Fortnite_Season < 20 ? !Defines::CantBuild(Helper::GetWorld(), BuildingClass, BuildingLocation.fV, BuildingRotation.fR, bMirrored, &ExistingBuildings, &dababy) :
 			!Defines::CantBuildDouble(Helper::GetWorld(), BuildingClass, BuildingLocation.dV, BuildingRotation.dR, bMirrored, &ExistingBuildings, &dababy);;
 
+#ifdef NOVA_TEST_PLAY
+		std::cout << std::format("[Build] asked for {} at {:.0f} {:.0f} {:.0f}, turned {:.0f}, mirrored {}: {}, {} in the way\n", BuildingClass->GetName(), BuildingLocation.fV.X, BuildingLocation.fV.Y,
+			BuildingLocation.fV.Z, BuildingRotation.fR.Yaw, bMirrored, bCanBuild ? "can" : "CAN'T", ExistingBuildings.Num());
+#endif
+
 		if (bCanBuild)
 		{
 			std::cout << "ExistingBuildings.Num(): " << ExistingBuildings.Num() << '\n';

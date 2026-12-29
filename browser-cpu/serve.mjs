@@ -14,7 +14,7 @@ const here = path.dirname(fileURLToPath(import.meta.url)), fonts = path.join(her
 const PROXY = port + 1, CHAT = port + 2, pages = [`http://127.0.0.1:${port}`, `http://localhost:${port}`]; // the proxy's own doors, beside the ones a launcher may be using
 const FILES = {
   '/page/': 'page/index.html', ...Object.fromEntries(fs.readdirSync(path.join(here, 'page')).filter((f) => /\.(mjs|json)$/.test(f)).map((f) => [`/page/${f}`, `page/${f}`])), '/programs/hills.exe': 'bench/out/hills.exe',
-  '/programs/lanterns.exe': 'bench/out/lanterns.exe', '/programs/lanterns-windows.txt': 'bench/out/lanterns-windows.txt', '/test/graphics.mjs': 'test/graphics.mjs', '/test/repack.mjs': 'test/repack.mjs', '/test/carry.mjs': 'test/carry.mjs',
+  '/programs/lanterns.exe': 'bench/out/lanterns.exe', '/programs/lanterns-windows.txt': 'bench/out/lanterns-windows.txt', '/test/graphics.mjs': 'test/graphics.mjs', '/test/repack.mjs': 'test/repack.mjs', '/test/carry.mjs': 'test/carry.mjs', '/test/stream.mjs': 'test/stream.mjs', '/test/drive.mjs': 'test/drive.mjs', '/test/fake-drive.mjs': 'test/fake-drive.mjs',
   ...Object.fromEntries(fs.readdirSync(here).filter((f) => f.endsWith('.mjs') && f !== 'serve.mjs').map((f) => ['/' + f, f])), '/match/1.10.dll': 'match/1.10.dll',
   '/fonts/archivo.woff2': path.join(fonts, 'archivo/files/archivo-latin-wdth-normal.woff2'), '/fonts/plex.woff2': path.join(fonts, 'ibm-plex-sans/files/ibm-plex-sans-latin-wght-normal.woff2'),
 };
@@ -45,7 +45,7 @@ const server = http.createServer((q, r) => {
   const at = q.url.split('?')[0]; // the game also asks for "//", which is no address to new URL()
   if (at === '/') { r.writeHead(302, { location: '/page/' }).end(); return; }
   if (folder && Object.hasOwn(WHO, at) && q.method === 'POST') { signIn(q, r, WHO[at]); return; }
-  if (at === '/game/') { game.clear(); if (folder) list(folder); /* the launcher may have changed some since */ r.writeHead(200, { ...HEAD, 'content-type': 'application/json' }).end(JSON.stringify({ nova: !!folder, direct: alone, files: [...game].map(([url, { size }]) => ({ url, size })) })); return; }
+  if (at === '/game/') { game.clear(); if (folder) list(folder); /* the launcher may have changed some since */ r.writeHead(200, { ...HEAD, 'content-type': 'application/json' }).end(JSON.stringify({ nova: !!folder, direct: alone, drive: process.env.NOVA_GOOGLE_CLIENT, files: [...game].map(([url, { size }]) => ({ url, size })) })); return; }
   if (folder && pages.includes(q.headers.origin ?? pages[0]) && (at === '/nova/api/doctor/ingest' || (alone && !Object.hasOwn(FILES, at) && !at.startsWith('/game/')))) { // the tab's reports, and with --direct everything the game asks
     q.pipe(pass(q).on('response', (a) => { r.writeHead(a.statusCode, a.headers); a.pipe(r); }).on('error', () => (r.headersSent ? r.destroy() : answer(r, 502, {})))); return;
   }

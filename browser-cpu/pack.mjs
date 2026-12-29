@@ -1,11 +1,14 @@
 // A game's files, compressed, in the browser's own storage. The player chooses the folder of their own copy once; from then
-// on the game starts from here. Nothing is sent anywhere, and Nova never has the files.
+// on the game starts from here. Nova never has the files. They only leave this device when the
+// player says so: to another device of theirs (page/share.mjs), or to their own Google Drive (page/drive.mjs).
 //
 // A program jumps around in files of gigabytes, so every 256 KB is compressed by itself and can be read alone. Three files:
 //   list   what there is, as JSON: { version, piece, name, build, program, files: [{ path, size, first }], pieces, bytes }
 //   sizes  for each piece how many bytes it takes up, 32 bits each. The highest bit says: not compressed, it would not get smaller.
 //          0: left out, because no match needs it
 //   data   the pieces, one after another
+//   order  only for a copy that arrives while the game is already running (page/stream.mjs), where the pieces come as they are
+//          needed: which piece each size belongs to, 32 bits each. Without this file they are in order, from the first to the last.
 // A piece counts from the moment its size is written, so saving can stop at any point and go on from there later.
 export const PIECE = 1 << 18, RAW = 0x80000000, WORTH = 0.94; // WORTH: compressed only if it gets at least this small
 export const VERSION = 1; const PLACE = 'game';
@@ -40,11 +43,33 @@ export function weight(f, level, most = Infinity) {
   const w = wanted(f, level); if (!w) return Math.min(f.size, most * PIECE); let sum = 0; for (let n = 0; n < w.length && n < most; n++) if (w[n]) sum += Math.min(PIECE, f.size - n * PIECE); return sum;
 }
 
-// For the page: what is saved here, or null. done: how many pieces of it.
+// How many pieces a copy has when nothing is missing.
+export const whole = (list) => list.files.reduce((n, f) => n + (wanted(f, list.level)?.reduce((a, b) => a + b, 0) ?? count(f.size)), 0);
+
+// The order in which a game reads its pieces, from way (page/order-1.10.json, only numbers): what is worth having first.
+export function reading(list, way) {
+  const first = new Map(list.files.map((x) => [x.path.split('/').pop(), x])), out = [];
+  for (let k = 0; k < (way?.runs.length ?? 0); k += 3) { const x = first.get(way.files[way.runs[k]]); if (x) for (let j = 0; j < way.runs[k + 2]; j++) { const m = way.runs[k + 1] + j; if (m < count(x.size)) out.push(x.first + m); } }
+  return Uint32Array.from(out);
+}
+export function kept(list) { const all = new Uint8Array(list.pieces).fill(1); for (const f of list.files) { const w = wanted(f, list.level); if (w) all.set(w, f.first); } return all; } // per piece whether a copy has it
+
+// A list that comes from another device is looked at before anything is done with it.
+export function sound(text, program) {
+  const l = JSON.parse(text), number = (n) => Number.isSafeInteger(n) && n >= 0; let first = 0;
+  if (l.version !== VERSION || l.piece !== PIECE || l.program !== program || typeof l.name !== 'string' || !Array.isArray(l.files) || l.files.length > 5000 || !number(l.bytes)) return null;
+  for (const f of l.files) { if (typeof f.path !== 'string' || /(^|\/)\.\.(\/|$)|[\\:]/.test(f.path) || !number(f.size) || f.first !== first || (f.runs && (!Array.isArray(f.runs) || !f.runs.every(number) || !wanted(f, l.level)))) return null; first += count(f.size); }
+  return first === l.pieces && first < 1e6 && l.files.some((f) => f.path === program) ? l : null;
+}
+
+const numbers = async (dir, name) => { const b = await (await (await dir.getFileHandle(name)).getFile()).arrayBuffer(); return new Uint32Array(b.slice(0, b.byteLength - b.byteLength % 4)); };
+// For the page: what is saved here, or null. done: how many pieces of it. mixed: they came in any order.
 export async function saved() {
   try {
     const dir = await place(), list = JSON.parse(await (await (await dir.getFileHandle('list')).getFile()).text()); if (list.version !== VERSION || list.piece !== PIECE) return null;
-    const done = Math.floor((await (await dir.getFileHandle('sizes')).getFile()).size / 4), room = (await (await dir.getFileHandle('data')).getFile()).size;
+    const room = (await (await dir.getFileHandle('data')).getFile()).size, order = await numbers(dir, 'order').catch(() => null);
+    if (order) { const sizes = await numbers(dir, 'sizes'), here = new Set(); for (let k = 0; k < Math.min(order.length, sizes.length); k++) if (sizes[k]) here.add(order[k]); return { list, done: here.size, room, mixed: true, complete: here.size >= whole(list) }; }
+    const done = Math.floor((await (await dir.getFileHandle('sizes')).getFile()).size / 4);
     return { list, done, room, complete: done === list.pieces };
   } catch { return null; }
 }
@@ -54,11 +79,14 @@ export async function remove() { try { await (await navigator.storage.getDirecto
 export class Pack {
   static async open() { // several workers may read at the same time, where the browser lets them
     const dir = await place(), get = async (n) => (await dir.getFileHandle(n)).createSyncAccessHandle({ mode: 'read-only' });
-    const sizes = await get('sizes'), data = await get('data').catch((e) => { sizes.close(); throw e; }); try { return new Pack(data, sizes); } finally { sizes.close(); }
+    const sizes = await get('sizes'), order = await get('order').catch(() => null), data = await get('data').catch((e) => { sizes.close(); order?.close(); throw e; }); try { return new Pack(data, sizes, order); } finally { sizes.close(); order?.close(); }
   }
-  constructor(data, sizes) {
-    const n = Math.floor(sizes.getSize() / 4), b = new Uint8Array(n * 4); sizes.read(b, { at: 0 }); this.data = data; this.sizes = new Uint32Array(b.buffer); this.starts = new Float64Array(n + 1); this.gaps = []; // pieces that were asked for although they were left out
-    for (let k = 0; k < n; k++) this.starts[k + 1] = this.starts[k] + this.sizes[k] % RAW; this.packed = new Uint8Array(PIECE);
+  constructor(data, sizes, order = null) {
+    const read = (f) => { const n = Math.floor(f.getSize() / 4), b = new Uint8Array(n * 4); f.read(b, { at: 0 }); return new Uint32Array(b.buffer); };
+    this.data = data; this.gaps = []; this.packed = new Uint8Array(PIECE); const s = read(sizes); // gaps: pieces that were asked for although they were left out
+    if (!order) { this.sizes = s; this.starts = new Float64Array(s.length + 1); for (let k = 0; k < s.length; k++) this.starts[k + 1] = this.starts[k] + s[k] % RAW; return; }
+    const which = read(order), n = Math.min(which.length, s.length); let most = 0, at = 0; for (let k = 0; k < n; k++) most = Math.max(most, which[k] + 1); if (most > 1e6) throw new Error('the saved copy of the game is damaged');
+    this.sizes = new Uint32Array(most); this.starts = new Float64Array(most + 1); for (let k = 0; k < n; k++) { if (s[k]) { this.sizes[which[k]] = s[k]; this.starts[which[k]] = at; } at += s[k] % RAW; }
   }
   piece(n, size, out = new Uint8Array(size)) { // -> its `size` bytes
     if (!(n < this.sizes.length)) throw new Error('the saved copy of the game is not complete');

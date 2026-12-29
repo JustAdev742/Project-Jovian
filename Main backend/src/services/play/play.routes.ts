@@ -5,7 +5,8 @@ import zlib from 'zlib';
 import { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 
 // THE BROWSER VERSION, at /play. This server hands out the page and the layer that runs a game in the tab; it never
-// has or sends a game. The player picks the folder of their own copy, and the browser reads it on their PC.
+// has or sends a game. The player picks the folder of their own copy, and the browser reads it on their PC. They may keep a
+// copy in their own Google Drive, which their browser talks to directly (page/drive.mjs).
 //
 // The files are a copy of browser-cpu/, made by tools/stage-play.mjs, because Render only sees "Main backend".
 
@@ -14,7 +15,9 @@ const TYPES: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.m
 // Shared memory, which the layer cannot do without, is only given to a page that shuts itself off from other sites.
 const ALONE = { 'cross-origin-opener-policy': 'same-origin', 'cross-origin-embedder-policy': 'require-corp', 'cross-origin-resource-policy': 'same-origin' };
 // This page handles a login, so it may load and reach nothing but this server.
-const ONLY_US = "default-src 'none'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; font-src 'self'; img-src 'self' data:; connect-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+// The one exception is the player's own Google Drive, when this server has a client id for it.
+const CLIENT = /^[\w-]+\.apps\.googleusercontent\.com$/.exec(process.env.NOVA_GOOGLE_CLIENT?.trim() ?? '')?.[0];
+const ONLY_US = `default-src 'none'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; font-src 'self'; img-src 'self' data:; connect-src 'self'${CLIENT ? ' https://www.googleapis.com' : ''}; worker-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`;
 
 interface Part { body: Buffer; packed: Buffer; tag: string; type: string }
 
@@ -46,7 +49,7 @@ export async function playRoutes(fastify: FastifyInstance): Promise<void> {
     const asked = request.url.split('?')[0].slice('/play/'.length);
     if (asked === '' || asked === 'page') return reply.redirect('/play/page/');
     // The page's first question: does its server offer a game? This one never does, and the tab does everything itself.
-    if (asked === 'game/') return reply.headers({ ...ALONE, 'cache-control': 'no-store' }).send({ direct: true });
+    if (asked === 'game/') return reply.headers({ ...ALONE, 'cache-control': 'no-store' }).send({ direct: true, ...(CLIENT && { drive: CLIENT }) });
     const part = parts.get(asked === 'page/' ? 'page/index.html' : asked);
     if (!part) return reply.status(404).send({ error: 'not found' });
     // Always asked again, and almost always answered "you have it": a new version reaches everyone at once.

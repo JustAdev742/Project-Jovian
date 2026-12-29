@@ -4,6 +4,9 @@
 // builds by itself, says every five seconds what their game knows, and takes pictures of their screen.
 
 #include "testwalk.h"
+#ifdef NOVA_TEST_DO
+#include "testdo.h"
+#endif
 
 namespace NovaTestPlay
 {
@@ -177,6 +180,13 @@ namespace NovaTestPlay
 			std::cout << "[Test] pressing Leave Match" << std::endl;
 			((void(*)(UObject*))(Start + 0x44cea0))(PC);
 		}
+
+#ifdef NOVA_TEST_DO
+		static double LeftAt = 0;
+		if (bLeft && !LeftAt) LeftAt = T;
+		NovaDo::Step(T, LeftAt && T - LeftAt > 3);
+		return;
+#endif
 
 		if (T - LastShot > 12 && Shots < 40)
 		{

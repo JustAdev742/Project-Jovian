@@ -11,9 +11,32 @@ public:
 	TSoftObjectPtr            LootPackageData;                                   // 0x28(0x28)(Edit, UObjectWrapper, HasGetValueTypeHash, NativeAccessSpecifierPublic)
 };
 
+// [Nova] Engine 4.19 (1.10 and its neighbours) has no loot tables in a playlist, and the lists in its game data are those of
+// Save the World. Battle Royale's two tables are always these.
+static UObject* AthenaTable(const std::string& Name)
+{
+	static auto DataTableClass = FindObject("/Script/Engine.DataTable");
+	const auto Path = std::format("/Game/Items/Datatables/{0}.{0}", Name);
+	auto Table = FindObject(Path);
+
+	if (!Table)
+		Table = StaticLoadObject(DataTableClass, nullptr, Path);
+
+	std::cout << "[Loot] " << Name << (Table ? " is there\n" : " is missing: nothing will drop\n");
+	return Table;
+}
+
 std::vector<UObject*> Looting::GetLTD()
 {
 	static std::vector<UObject*> ltds;
+
+	if (ltds.empty() && Engine_Version <= 419)
+	{
+		if (auto Table = AthenaTable("AthenaLootTierData_Client"))
+			ltds.push_back(Table);
+
+		return ltds;
+	}
 
 	if (ltds.size() == 0)
 	{
@@ -216,6 +239,14 @@ std::vector<UObject*> Looting::GetLTD()
 std::vector<UObject*> Looting::GetLP()
 {
 	static std::vector<UObject*> lps;
+
+	if (lps.empty() && Engine_Version <= 419)
+	{
+		if (auto Table = AthenaTable("AthenaLootPackages_Client"))
+			lps.push_back(Table);
+
+		return lps;
+	}
 
 	if (lps.size() == 0)
 	{
@@ -1002,11 +1033,20 @@ void Looting::Initialize()
 					Index = SupplyDropItems;
 				else if (RowName.starts_with("WorldList.FactionLoot"))
 					Index = FactionLootItems;
+				else if (Engine_Version <= 419 && (RowName.starts_with("WorldList.AthenaConsumables") || RowName.starts_with("WorldList.AthenaHighConsumables") || RowName.starts_with("WorldList.AthenaTraps")))
+					Index = LootItems; // [Nova] 1.10 names bandages, shields and traps differently
+				else if (Engine_Version <= 419 && RowName.starts_with("WorldList.AthenaSupplyDrop"))
+					Index = SupplyDropItems;
 				// else if (RowName.starts_with("WorldList.AthenaLlama"))
 					// Index = LlamaItems;
 
 				if (Index == -1)
+				{
+#ifdef NOVA_TEST_PLAY
+					std::cout << "[Loot] not used: " << RowName << '\n';
+#endif
 					continue;
+				}
 
 				static auto off = FindOffsetStruct("ScriptStruct /Script/FortniteGame.FortLootPackageData", "ItemDefinition");
 				static auto countOff = FindOffsetStruct("ScriptStruct /Script/FortniteGame.FortLootPackageData", "Count");
@@ -1025,6 +1065,10 @@ void Looting::Initialize()
 					auto DefinitionString = ItemDef->ObjectID.AssetPathName.ToString();
 					currentItem.Definition = FindObject(DefinitionString);
 
+					// [Nova] On these versions nothing has loaded the weapons before the first one is seen.
+					if (!currentItem.Definition && Engine_Version <= 419)
+						currentItem.Definition = StaticLoadObject(FindObject("/Script/FortniteGame.FortItemDefinition"), nullptr, DefinitionString);
+
 					if (Count)
 						currentItem.DropCount = *Count;
 
@@ -1032,6 +1076,9 @@ void Looting::Initialize()
 						currentItem.Weight = *Weight;
 
 					currentItem.RowName = RowName;
+#ifdef NOVA_TEST_PLAY
+					std::cout << "[Loot] used: " << RowName << " = " << DefinitionString << " x" << currentItem.DropCount << " weight " << currentItem.Weight << '\n';
+#endif
 
 					// brain damage
 
@@ -1053,6 +1100,17 @@ void Looting::Initialize()
 				}
 			}
 		}
+	}
+
+	if (Engine_Version <= 419 && !Items.empty())
+	{
+		int Kinds[8] = {}, Missing = 0;
+
+		for (auto& One : Items[LootItems])
+			One.Definition ? Kinds[(std::min)(7, (int)One.Type)]++ : Missing++;
+
+		std::cout << std::format("[Loot] {} things can drop: {} weapons, {} consumables, {} ammunition, {} traps; {} not found\n", Items[LootItems].size(),
+			Kinds[(int)ItemType::Weapon], Kinds[(int)ItemType::Consumable], Kinds[(int)ItemType::Ammo], Kinds[(int)ItemType::Trap], Missing);
 	}
 
 	std::cout << "Initialized Looting V2!\n";

@@ -96,6 +96,19 @@ const local = (f, from, to) => { const b = pack.read(f, from, to); if (pack.gaps
 let question = 0;
 const packed = reader(local, (f, from, to) => (helper ? new Promise((yes, no) => { const id = ++question; asked.set(id, { yes, no }); helper.postMessage({ id, file: { first: f.first, size: f.size }, from, to }); }) : Promise.resolve(local(f, from, to))));
 
+// The game that is still arriving (stream.mjs): the same questions, to the worker that gets the pieces. Where the program can't go
+// on without the bytes, this one sleeps until they lie in shared memory.
+let flow = null; const TRAY = 1 << 22;
+const flowing = ({ port, tray }) => { flow = { port, cells: new Int32Array(tray, 0, 4), room: new Uint8Array(tray, 16, TRAY) }; port.onmessage = ({ data: { id, bytes, wrong, gaps } }) => { if (gaps?.length) missed(gaps); const q = asked.get(id); if (!q) return; asked.delete(id); if (bytes) q.yes(bytes); else q.no(new Error(wrong)); }; };
+const streamed = reader((f, from, to) => {
+  const out = new Uint8Array(to - from);
+  for (let at = from; at < to; at += TRAY) {
+    const end = Math.min(to, at + TRAY); Atomics.store(flow.cells, 0, 0); flow.port.postMessage({ sync: true, file: { first: f.first, size: f.size }, from: at, to: end }); while (!Atomics.load(flow.cells, 0)) Atomics.wait(flow.cells, 0, 0);
+    if (flow.cells[0] !== 1) throw new Error('a file of the program could not be read: ' + f.path); out.set(flow.room.subarray(0, end - at), at - from);
+  }
+  return out;
+}, (f, from, to) => new Promise((yes, no) => { const id = ++question; asked.set(id, { yes, no }); flow.port.postMessage({ id, file: { first: f.first, size: f.size }, from, to }); }));
+
 // ---- letters for programs that draw text themselves: how much of each dot they cover
 const pen = new OffscreenCanvas(1, 1).getContext('2d', { willReadFrequently: true });
 function letters(text, { size, weight, name = '' }) {
@@ -180,11 +193,11 @@ async function help({ memory: given, shared, sound, canvas, brush, name, size, w
   } catch (e) { failed(e, machine); }
 }
 
-async function run({ files, program, args = '', megabytes = 64, shared, sound, canvas, brush, watch, reports, wire, nova, match, settings, phone = false, shape = 0, memory = navigator.deviceMemory ?? 4 }) {
+async function run({ files, program, args = '', megabytes = 64, shared, sound, canvas, brush, watch, reports, wire, nova, match, settings, phone = false, shape = 0, memory = navigator.deviceMemory ?? 4, stream }) {
   if (memory < 4) most = 64;
   const ring = new Int32Array(shared), heard = () => windows?.net?.heard ?? Atomics.load(ring, BELL), disk = new Disk();
-  if (files.some((f) => f.first !== undefined)) try { await unpack(); } catch (e) { postMessage({ stopped: /access|lock|modif/i.test(`${e.name} ${e.message}`) ? 'the saved game is open in another tab' : e.message, where: e.stack }); return; }
-  files.forEach((f, id) => { const { read, soon } = f.url ? served(f, id) : f.first !== undefined ? packed(f, id) : chosen(f.file, id); disk.add('C:\\nova\\' + f.path.replaceAll('/', '\\'), f.size, read, soon); });
+  if (stream) flowing(stream); else if (files.some((f) => f.first !== undefined)) try { await unpack(); } catch (e) { postMessage({ stopped: /access|lock|modif/i.test(`${e.name} ${e.message}`) ? 'the saved game is open in another tab' : e.message, where: e.stack }); return; }
+  files.forEach((f, id) => { const { read, soon } = f.url ? served(f, id) : f.first !== undefined ? (stream ? streamed : packed)(f, id) : chosen(f.file, id); disk.add('C:\\nova\\' + f.path.replaceAll('/', '\\'), f.size, read, soon); });
   // The program's settings files: the page keeps them, so that what the player chose is still there the next time.
   const changed = new Set(), words = new TextDecoder(), plain = (f) => { const b = f.data.subarray(0, f.size); return b[0] === 0xff && b[1] === 0xfe ? new TextDecoder('utf-16le').decode(b) : words.decode(b); };
   for (const [path, text] of Object.entries(settings ?? {})) disk.keep(path, new TextEncoder().encode(text));

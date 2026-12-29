@@ -4,12 +4,17 @@ import { FastifyInstance } from 'fastify';
 
 // FROM THE PLAYER'S COMPUTER TO THEIR OWN PHONE. The browser version runs from the player's own copy of the game, and a
 // phone has none. The computer sends the part a phone needs straight to it, over their own network. This is only where the
-// two find each other: a short code for two small notes about how to connect. No part of the game ever comes here, and
+// two find each other: a short code for two small notes about how to connect. No part of the game comes through here, and
 // both have to be on the same network, so it can't be used to hand the game to somebody else.
+//
+// Two devices that were connected once find each other again without a code, after a break or on another day: the computer
+// also leaves a long random word (`bond`) that only the two of them know.
 
 const LASTS_MS = 10 * 60_000, LARGEST = 16_000, MOST = 200, EACH = 12, GUESSES = 20;
 
-interface Pair { offer: string; key: string; from: string; until: number; taken: boolean; answer: string | null }
+const BOND = /^[0-9a-f]{32}$/, AGAIN = 200; // AGAIN: how often one address may look for a computer it knows, in ten minutes
+
+interface Pair { offer: string; key: string; from: string; until: number; taken: boolean; answer: string | null; bond: string | null }
 
 /** Whether two addresses are one home: the same IPv4 address, or the same IPv6 network. One of each kind can't be told. */
 export function sameHome(a: string, b: string): boolean {
@@ -32,20 +37,23 @@ export async function pairRoutes(fastify: FastifyInstance): Promise<void> {
   fastify.post('/nova/api/play/pair', async (request, reply) => {
     sweep(); const offer = note((request.body as { offer?: unknown } | null)?.offer);
     if (!offer) return reply.status(400).send({ ok: false, message: 'Your browser didn’t say how to reach it. Reload the page and try again.' });
-    if (tooOften(`offer ${request.ip}`, EACH)) return reply.status(429).send(OFTEN);
+    const known = (request.body as { bond?: unknown }).bond, bond = typeof known === 'string' && BOND.test(known) ? known : null;
+    if (bond) for (const [c, p] of pairs) if (p.bond === bond && p.from === request.ip) pairs.delete(c); // its older note is of no use any more
+    if (tooOften(`offer ${request.ip}`, bond ? EACH * 5 : EACH)) return reply.status(429).send(OFTEN);
     if (pairs.size >= MOST) return reply.status(503).send({ ok: false, message: 'Nova is busy right now. Try again in a few minutes.' });
     let code = ''; do code = String(crypto.randomInt(0, 1_000_000)).padStart(6, '0'); while (pairs.has(code));
-    const key = crypto.randomBytes(16).toString('hex'); pairs.set(code, { offer, key, from: request.ip, until: Date.now() + LASTS_MS, taken: false, answer: null });
+    const key = crypto.randomBytes(16).toString('hex'); pairs.set(code, { offer, key, from: request.ip, until: Date.now() + LASTS_MS, taken: false, answer: null, bond });
     return reply.header('cache-control', 'no-store').send({ ok: true, code, key, lasts: LASTS_MS / 1000 });
   });
 
-  /** POST /nova/api/play/pair/take { code } — the phone gets the computer's note, once. */
+  /** POST /nova/api/play/pair/take { code } or { bond } — the phone gets the computer's note, once. */
   fastify.post('/nova/api/play/pair/take', async (request, reply) => {
-    sweep(); const code = String((request.body as { code?: unknown } | null)?.code ?? '').replace(/\D/g, ''), p = pairs.get(code);
-    if (tooOften(`take ${request.ip}`, GUESSES)) return reply.status(429).send(OFTEN);
+    sweep(); const b = request.body as { code?: unknown; bond?: unknown } | null, bond = typeof b?.bond === 'string' && BOND.test(b.bond) ? b.bond : null;
+    const code = bond ? [...pairs].find(([, x]) => x.bond === bond && !x.taken)?.[0] ?? '' : String(b?.code ?? '').replace(/\D/g, ''), p = pairs.get(code);
+    if (tooOften(`${bond ? 'again' : 'take'} ${request.ip}`, bond ? AGAIN : GUESSES)) return reply.status(429).send(OFTEN);
     if (!p || p.taken) return reply.status(404).send(OLD);
     if (!sameHome(p.from, request.ip)) return reply.status(403).send({ ok: false, message: 'Your phone and your computer need to be on the same Wi-Fi. Connect both to it, then try again.' });
-    p.taken = true; return reply.header('cache-control', 'no-store').send({ ok: true, offer: p.offer });
+    p.taken = true; return reply.header('cache-control', 'no-store').send({ ok: true, offer: p.offer, code });
   });
 
   /** POST /nova/api/play/pair/answer { code, answer } — and leaves its own. */

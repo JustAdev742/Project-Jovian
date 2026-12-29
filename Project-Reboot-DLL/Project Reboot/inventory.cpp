@@ -531,6 +531,44 @@ UObject* Inventory::GiveItem(UObject* Controller, UObject* ItemDefinition, EFort
 	return ItemInstance;
 }
 
+// [Nova] Engine 4.19: the building tool shows a preview, and builds, only once it knows which piece it holds. Nothing told it.
+static void HoldPiece(UObject* Tool, UObject* Piece)
+{
+	static auto ToolClass = FindObject("/Script/FortniteGame.FortWeap_BuildingTool");
+	static auto PieceClass = FindObject("/Script/FortniteGame.FortBuildingItemDefinition");
+
+	if (Engine_Version > 419 || !Tool || !Piece || !ToolClass || !PieceClass || !Tool->IsA(ToolClass) || !Piece->IsA(PieceClass))
+		return;
+
+	static auto From = Piece->GetProperty("BuildingMetaData");
+	static auto To = Tool->GetProperty("DefaultMetadata");
+	static auto Tell = FindObject<UFunction>("/Script/FortniteGame.FortWeap_BuildingTool.OnRep_DefaultMetadata");
+	static bool bSaid = false;
+
+	if (!bSaid)
+	{
+		bSaid = true;
+		std::cout << "[Build] the piece has its shape " << (From ? "" : "NOT ") << "listed, the tool a place for it " << (To ? "" : "NOT ") << "listed\n";
+	}
+
+	if (!From || !To)
+		return;
+
+	const int Size = *(int*)(__int64(From) + 0x34), At = *(int*)(__int64(From) + 0x44);
+	auto Shape = Size == 8 ? *(UObject**)(__int64(Piece) + At) : ((TSoftObjectPtr*)(__int64(Piece) + At))->Get(FindObject("/Script/FortniteGame.BuildingEditModeMetadata"));
+
+	if (!Shape)
+	{
+		std::cout << "[Build] " << Piece->GetName() << " has no shape\n";
+		return;
+	}
+
+	*(UObject**)(__int64(Tool) + *(int*)(__int64(To) + 0x44)) = Shape;
+
+	if (Tell)
+		Tool->ProcessEvent(Tell);
+}
+
 UObject* Inventory::EquipWeapon(UObject* Controller, const FGuid& Guid, UObject* ItemDefinition, int Ammo)
 {
 	// if (Helper::IsInAircraft(Controller)) // The pawn check does this ig
@@ -720,6 +758,7 @@ UObject* Inventory::EquipWeapon(UObject* Controller, const FGuid& Guid, UObject*
 		{
 			{
 				static auto AmmoCountOffset = Wep->GetOffset("AmmoCount");
+				HoldPiece(Wep, ItemDefinition);
 				// FFortItemEntry::SetLoadedAmmo(ItemEntry, Controller, *Get<int>(Wep, AmmoCountOffset));
 			}
 		}

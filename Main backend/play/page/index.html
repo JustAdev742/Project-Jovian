@@ -81,6 +81,7 @@ dialog ol, main ol { margin: 1rem 0 0; padding-left: 1.4rem; color: var(--text-2
 #code { font-size: 1.5rem; font-variant-numeric: tabular-nums; letter-spacing: .12em; }
 details { margin-top: 1.5rem; color: var(--text-2); }
 #run details { margin: 0; padding: .5rem 1rem; }
+.one { white-space: nowrap; }
 summary { cursor: pointer; padding: .4rem 0; width: max-content; }
 pre { margin-top: .5rem; max-height: 14rem; overflow: auto; padding: .75rem 1rem; border-radius: .5rem; background: var(--surface); color: var(--text); font: .875rem/1.5 ui-monospace, "Cascadia Mono", Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
 </style>
@@ -93,25 +94,27 @@ pre { margin-top: .5rem; max-height: 14rem; overflow: auto; padding: .75rem 1rem
   <p id="looking" role="status">Looking for your game…</p>
 
   <div id="add" hidden>
-    <p>You need your own copy of Fortnite 1.10 on this device. Choose its folder once, and Nova keeps a smaller copy in this browser.</p>
-    <div class="row"><button id="choose" class="first" type="button">Choose your Fortnite folder…</button></div>
-    <div class="links"><button id="tobring" class="link" type="button">Get it from my other computer</button></div>
+    <p id="addsay">You need your own copy of Fortnite 1.10 on this device. Choose its folder, and you can play right away.</p>
+    <div class="row"><button id="last" class="first" type="button" hidden>Play</button><button id="choose" class="first" type="button">Choose your Fortnite folder…</button></div>
+    <p id="lastsay" role="status"></p>
+    <div class="links"><button id="tobring" class="link" type="button">Play from my other computer</button><button class="link todrive" type="button" hidden>Play from my Google Drive</button></div>
   </div>
 
   <form id="bring" novalidate hidden>
-    <p>You need your own copy of Fortnite 1.10. If it’s on your computer, Nova sends the part this device needs, straight over your Wi-Fi.</p>
-    <ol><li>On your computer, open this page and save your game there.</li><li>Choose “Put it on my phone”.</li><li>Point this phone’s camera at the code you see, or type its six numbers here.</li></ol>
-    <div class="field"><label for="code">Code from your computer</label><input id="code" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="7" aria-describedby="code-wrong code-more"><p id="code-wrong" class="wrong"></p><p id="code-more">Both devices need to be on the same Wi-Fi. The game needs about 2.2 GB here.</p></div>
-    <button id="fetch" class="first" type="submit">Get the game</button>
+    <p>You need your own copy of Fortnite 1.10. If it’s on your computer, you can start playing here right away, and the game arrives over your <span class="one">Wi-Fi</span> meanwhile.</p>
+    <ol><li>On your computer, open this page and choose your Fortnite folder.</li><li>Choose “Play on my phone”.</li><li>Point this phone’s camera at the code you see, or type its six numbers here.</li></ol>
+    <div class="field"><label for="code">Code from your computer</label><input id="code" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="7" aria-describedby="code-wrong code-more"><p id="code-wrong" class="wrong"></p><p id="code-more">Both devices need to be on the same <span class="one">Wi-Fi</span>. In the end the game takes about 2.2 GB here.</p></div>
+    <button id="fetch" class="first" type="submit">Connect</button>
     <p id="reaching" role="status"></p>
-    <div class="links"><button id="fromfile" class="link" type="button">Open a copy from a file…</button><button id="ownfolder" class="link" type="button">Choose a folder on this device…</button></div>
+    <div class="links"><button class="link todrive" type="button" hidden>Play from my Google Drive</button><button id="fromfile" class="link" type="button">Open a copy from a file…</button><button id="ownfolder" class="link" type="button">Choose a folder on this device…</button></div>
   </form>
 
   <div id="found" hidden>
     <p id="what"></p>
     <p id="room"></p>
-    <div class="row"><button id="save" class="first" type="button">Save it in this browser</button><button id="straight" class="other" type="button">Play from the folder</button></div>
-    <div class="links"><button id="other" class="link" type="button">Choose another folder…</button></div>
+    <div class="row"><button id="straight" class="first" type="button">Play</button><button class="other tophone" type="button" hidden>Play on my phone…</button><button id="save" class="other" type="button">Save a copy in this browser</button></div>
+    <p id="straightsay" role="status"></p>
+    <div class="links"><button id="who" class="link" type="button">Choose a name or sign in first</button><button class="link keep" type="button" hidden>Save a copy to my Google Drive…</button><button id="other" class="link" type="button">Choose another folder…</button></div>
   </div>
 
   <div id="saving" hidden>
@@ -128,9 +131,10 @@ pre { margin-top: .5rem; max-height: 14rem; overflow: auto; padding: .75rem 1rem
 
   <form id="guest" novalidate hidden>
     <div class="field"><label for="nick">Your name in the match (optional)</label><input id="nick" name="nickname" type="text" autocomplete="nickname" autocapitalize="none" spellcheck="false" maxlength="16" aria-describedby="nick-wrong nick-more"><p id="nick-wrong" class="wrong"></p><p id="nick-more">You play as a guest. Your locker, stats and friends aren’t saved.</p></div>
-    <div class="row"><button id="play" class="first" type="submit">Play</button><button class="other tophone" type="button" hidden>Put it on my phone…</button></div>
+    <div class="row"><button id="play" class="first" type="submit">Play</button><button class="other tophone" type="button" hidden>Play on my phone…</button></div>
     <p id="waiting" role="status"></p>
-    <div class="links"><button id="sign" class="link" type="button">Sign in to keep your progress</button><button id="delete" class="link" type="button" hidden>Delete the saved game</button></div>
+    <p class="numbers arriving" hidden></p>
+    <div class="links"><button id="sign" class="link" type="button">Sign in to keep your progress</button><button class="link keep" type="button" hidden>Save a copy to my Google Drive…</button><button id="delete" class="link" type="button" hidden>Delete the saved game</button></div>
   </form>
 
   <form id="account" novalidate hidden>
@@ -143,8 +147,9 @@ pre { margin-top: .5rem; max-height: 14rem; overflow: auto; padding: .75rem 1rem
 
   <div id="mine" hidden>
     <p id="whose"></p>
-    <div class="row"><button id="go" class="first" type="button">Play</button><button class="other tophone" type="button" hidden>Put it on my phone…</button></div>
-    <div class="links"><button id="leave" class="link" type="button">Sign out</button></div>
+    <p class="numbers arriving" hidden></p>
+    <div class="row"><button id="go" class="first" type="button">Play</button><button class="other tophone" type="button" hidden>Play on my phone…</button></div>
+    <div class="links"><button class="link keep" type="button" hidden>Save a copy to my Google Drive…</button><button id="leave" class="link" type="button">Sign out</button></div>
   </div>
 
   <details id="report" hidden><summary>Details</summary><pre id="detail" tabindex="0" translate="no"></pre><div class="links"><button id="copy" class="link" type="button">Copy the details</button></div></details>
@@ -162,9 +167,9 @@ pre { margin-top: .5rem; max-height: 14rem; overflow: auto; padding: .75rem 1rem
 </dialog>
 
 <dialog id="share" aria-labelledby="share-title">
-  <h2 id="share-title">Put the game on your phone</h2>
+  <h2 id="share-title">Play on your phone</h2>
   <div id="share-steps">
-    <p>Connect your phone to the same Wi-Fi as this computer. Then point its camera at this code and open the link. The rest happens by itself.</p>
+    <p>Connect your phone to the same <span class="one">Wi-Fi</span> as this computer. Then point its camera at this code and open the link. You can play there right away.</p>
     <svg id="share-qr" role="img" aria-label="QR code that opens this page on your phone" shape-rendering="crispEdges"><rect width="100%" height="100%" fill="#fff"/><path fill="#0a0c10"/></svg>
     <p id="share-type">Camera won’t scan it? Open <b id="share-where"></b> on your phone and type <b id="share-code"></b></p>
   </div>
@@ -172,6 +177,16 @@ pre { margin-top: .5rem; max-height: 14rem; overflow: auto; padding: .75rem 1rem
   <p id="share-say" class="numbers" role="status"></p>
   <div class="row"><button id="share-again" class="first" type="button" hidden>Get a new code</button><button id="share-close" class="other" type="button">Close</button></div>
   <div class="links"><button id="share-file" class="link" type="button">Save the copy as a file instead…</button></div>
+</dialog>
+
+<dialog id="vault" aria-labelledby="vault-title">
+  <h2 id="vault-title">A copy in your Google Drive</h2>
+  <p id="vault-what">It takes about 2.4&nbsp;GB, stays private in your Google account and doesn’t go through Nova. Your other devices can then play without this computer.</p>
+  <p id="vault-first">Google asks you to sign in first. After that, choose your Fortnite folder once more.</p>
+  <progress id="vault-bar" max="1" value="0" aria-labelledby="vault-say" hidden></progress>
+  <p id="vault-say" class="numbers" role="status"></p>
+  <div class="row"><button id="vault-go" class="first" type="button">Save it</button><button id="vault-close" class="other" type="button">Close</button></div>
+  <div class="links"><button id="vault-drop" class="link" type="button" hidden>Delete the copy in Google Drive</button><button id="vault-out" class="link" type="button">Disconnect Google Drive</button></div>
 </dialog>
 
 <section id="run" aria-labelledby="name" hidden>
@@ -190,7 +205,9 @@ import { check, warning } from '../fort.mjs';
 import { Report, clean } from '../report.mjs';
 import * as folder from './folder.mjs';
 import * as pack from '../pack.mjs';
-import { give, take, toFile, fromFile } from './share.mjs';
+import { bonded, borrow, fromFile, lend, toFile } from './share.mjs';
+import { draw, store } from './vault.mjs';
+import { drive, login as driveLogin, returned, signIn, signOut } from './drive.mjs';
 import { drawn as qr } from './qr.mjs';
 import { Pace } from './pace.mjs';
 import { KEYS, Touch } from './touch.mjs';
@@ -253,7 +270,7 @@ const cores = () => { const asked = +(/cores=([1-4])/.exec(location.hash)?.[1] ?
 /* Settings that a program saves stay in this browser: { its own path: what is in it }. */
 const SETTINGS = 'nova-settings', settings = () => { try { return JSON.parse(localStorage.getItem(SETTINGS)) ?? {}; } catch { return {}; } };
 function start(what) {
-  const { name, program, files, args = '', megabytes = 64, big = false, nova, first: begin = {}, level } = what; once = big ? what : null; lacks = [];
+  const { name, program, files, args = '', megabytes = 64, big = false, nova, first: begin = {}, level, stream } = what; once = big ? what : null; lacks = [];
   const shared = new SharedArrayBuffer((FIRST + EACH * PLACES) * 4);
   ring = new Int32Array(shared); hold = dragged = ours = first = opened = loading = false; told = refused = 0; fingers = matchMedia('(pointer: coarse)').matches; drag = fingers; text = ''; arrived = 0;
   $('start').hidden = true; $('run').hidden = false; $('log').hidden = true; $('printed').textContent = ''; $('about').textContent = 'What the program printed'; $('stop').textContent = 'Stop'; $('again').hidden = true; $('full').hidden = !document.fullscreenEnabled; $('stage').className = '';
@@ -315,19 +332,21 @@ function start(what) {
   began = Date.now();
   const own = scene.transferControlToOffscreen(), watch = watching && (/names|quiet/.exec(location.hash)?.[0] ?? true);
   painter?.postMessage({ canvas: own, brush, shared, several: crew.length > 1, watch, name: program.split('/').pop(), size: files.find((f) => f.path === program).size, memory: pretend, phone }, [own]);
-  worker.postMessage({ files, program, args, megabytes, memory: pretend, phone, shape: fingers && big ? Math.max(screen.width, screen.height) / Math.min(screen.width, screen.height) : 0, shared, sound: desk, canvas: painter ? undefined : own, brush, watch, reports: !!report, wire, nova, match: what.match, settings: big ? { ...begin, ...settings(), ...lean(GB, level) } : {} }, painter ? [] : [own]);
+  const pipe = stream && new MessageChannel(), tray = stream && new SharedArrayBuffer(16 + (1 << 22)); if (stream) { starving = false; stream.worker.postMessage({ port: pipe.port2, tray }, [pipe.port2]); } // a game that is still arriving (stream.mjs)
+  worker.postMessage({ stream: stream && { port: pipe.port1, tray }, files, program, args, megabytes, memory: pretend, phone, shape: fingers && big ? Math.max(screen.width, screen.height) / Math.min(screen.width, screen.height) : 0, shared, sound: desk, canvas: painter ? undefined : own, brush, watch, reports: !!report, wire, nova, match: what.match, settings: big ? { ...begin, ...settings(), ...lean(GB, level) } : {} }, [...(painter ? [] : [own]), ...(stream ? [pipe.port1] : [])]);
 }
 /* A game that stands still: no thread of it had a turn for a while, and there was no new picture. That happens when the device
    has no memory left and moves the game out to its disk. It often goes on after a while, so it is only said, not ended. */
 const LONG = 30; let still = 0, beat = '';
 setInterval(() => {
   if (!worker || !game || !first) { still = 0; frozen = false; return; }
-  const now = `${ring[PULSE]} ${window.drawn ?? 0}`; still = document.hidden || now !== beat ? 0 : still + 5; beat = now;
+  const now = `${ring[PULSE]} ${window.drawn ?? 0}`; still = document.hidden || starving || now !== beat ? 0 : still + 5; beat = now;
   if (still >= LONG && !frozen) { frozen = true; report?.add('P1', 'tab-frozen', `${label} stood still ${Math.round((Date.now() - began) / 1000)} s after its start, with ${crew.length} core${crew.length === 1 ? '' : 's'} (turns: ${[...ring.subarray(PULSE, PULSE + crew.length)].join(', ')}; pictures: ${window.drawn ?? 0})`); $('hint').textContent = `${label} has stopped moving. It may go on in a moment. If not, close other tabs and programs and start it again.`; $('hint').hidden = false; $('again').hidden = !once; } else if (!still && frozen) { frozen = false; $('again').hidden = true; hint(); }
 }, 5000);
-let told = 0;
+let told = 0, starving = false; // starving: the game needs a part that hasn't come yet, and the computer it comes from can't be reached
 function hint() {
   if (!worker || frozen) return;
+  if (starving) { $('hint').textContent = source?.vault ? 'Waiting for the next part of the game. Check your connection if this takes long.' : 'Waiting for your computer. Keep Nova’s page open there, and stay on the same Wi-Fi.'; $('hint').hidden = false; return; }
   const playing = fingers && game && hold && first; touch.show(playing);
   if (playing) { const now = performance.now(); told ||= now; $('hint').textContent = 'Left thumb moves. Right thumb looks around.'; $('hint').hidden = now - told > 6000; if (!$('hint').hidden) setTimeout(hint, 6100); return; } // once, for a moment
   if (loading) { $('hint').hidden = false; $('hint').textContent = `${label} is loading. This takes a few minutes.`; return; }
@@ -471,21 +490,27 @@ const GAME = { name: 'Fortnite', version: '1.10', first: { 'C:\\Users\\Player\\A
 // Two homes for this page. On the player's own PC (serve.mjs) its server offers the game and carries the connections.
 // On Nova's server the player brings the game, and the tab does everything itself (`direct`). Either way the game's files
 // are the player's own and stay on their device.
-let direct = false, server = '', account = null; // the account is only kept until the page is closed
+let client = null; // for the player's own Google Drive, if this server has an id for it
+let direct = false, server = '', account = null; // the account stays in this browser for as long as its login does
+const WHO = 'nova-account', remember = (who) => { try { if (who) localStorage.setItem(WHO, JSON.stringify({ accountId: who.accountId, displayName: who.displayName, token: who.token, expiresAt: who.expiresAt })); else localStorage.removeItem(WHO); } catch { /* then until the page is closed */ } };
+try { const a = JSON.parse(localStorage.getItem(WHO)); if (a?.token && Date.parse(a.expiresAt) > Date.now() + 3600000) account = a; else remember(null); } catch { /* signed out */ }
 let source = null; // the game to play: { files, name, saved }
 let brought = null; // a folder the player chose, before it is decided what happens with it: { files, list, name }
 let kept = null, keeper = null; // the folder of last time; the worker that is saving
 let sharing = null, bringing = null; // the game on its way to the player's phone, or here
+let flowing = null; // the connection to the computer that this game comes from while it is played: { worker, stop, part }
 const GB = pretend ?? navigator.deviceMemory ?? 4, hand = phone || matchMedia('(pointer: coarse)').matches; // hand: a phone or a tablet
 const LEVEL = Math.min(GB >= 8 ? 3 : GB >= 4 ? 2 : 1, hand ? 2 : 3), SMALL = 1; // how much of the game is kept here, and on a phone that gets it from here
 let pieces; const known = async () => (pieces ??= await fetch('./pieces-1.10.json').then((r) => (r.ok ? r.json() : null), () => null)); // what a match can need. Without it the whole game is kept
-const size = (n) => (n >= 1e9 ? `${(n / 1e9).toFixed(1)} GB` : `${Math.max(1, Math.round(n / 1e6))} MB`), HALF = 0.47; // HALF: what 1.10 becomes, measured on the whole of it
+const size = (n) => (n >= 1e9 ? `${(n / 1e9).toFixed(1)}\u00a0GB` : `${Math.max(1, Math.round(n / 1e6))}\u00a0MB`), HALF = 0.47; // HALF: what 1.10 becomes, measured on the whole of it
 
 const VIEWS = ['looking', 'add', 'bring', 'found', 'saving', 'paused', 'guest', 'account', 'mine'];
+const lendable = () => { const g = source ?? brought; return !!g && !g.stream && (g.saved || g.files.every((f) => f.file)); };
+const phones = () => { for (const b of document.querySelectorAll('.tophone')) b.hidden = !(direct && lendable() && !hand && globalThis.RTCPeerConnection); for (const b of document.querySelectorAll('.keep')) b.hidden = !(client && lendable() && !hand); };
 function view(name) { for (const id of VIEWS) $(id).hidden = id !== name; }
 function ready() { // there is a game: who plays?
   if (direct) void runs();
-  for (const b of document.querySelectorAll('.tophone')) b.hidden = !(direct && source.saved && !hand && globalThis.RTCPeerConnection);
+  phones(); arriving();
   if (account) { $('whose').textContent = `Signed in as ${account.displayName}.`; view('mine'); } else { $('delete').hidden = !source.saved; view('guest'); }
 }
 
@@ -506,8 +531,8 @@ async function found(all) {
   const list = pack.plan(g.files, { name: g.name, program: GAME.program }, await known(), LEVEL); brought = { ...g, list };
   const need = list.bytes * HALF, { quota = 0, usage = 0 } = await navigator.storage?.estimate?.().catch(() => ({})) ?? {}, free = quota - usage, can = pack.able() && free > need;
   $('what').textContent = `${g.name} is ready.`;
-  $('room').textContent = can ? `Saved in this browser it takes about ${size(need)} instead of ${size(list.all)}, and next time you only press Play.` : pack.able() ? `This browser has room for ${size(Math.max(0, free))}, and a saved copy needs about ${size(need)}. You can still play from the folder.` : 'This browser can’t keep a copy, so you choose the folder each time.';
-  $('save').hidden = !can; $('straight').className = can ? 'other' : 'first'; view('found'); (can ? $('save') : $('straight')).focus();
+  $('room').textContent = can ? `It plays straight from your folder. If you want to delete that folder or play without it, save a copy here first: ${size(need)} instead of ${size(list.all)}.` : 'It plays straight from your folder. Nothing is copied.';
+  source = null; $('straightsay').textContent = ''; $('save').hidden = !can; if (wanting) { wanting = ''; setTimeout(() => void keep()); } phones(); view('found'); $('straight').focus();
 }
 async function reading(button, from) { // the browser asks the player first, and then lists the files
   if (button.getAttribute('aria-disabled')) return; const was = button.textContent;
@@ -519,7 +544,12 @@ async function reading(button, from) { // the browser asks the player first, and
 const choose = async (button) => { trouble(''); if (!folder.able) { $('folder').click(); return; } const all = await reading(button, () => folder.choose()); if (all) await found(all); };
 $('choose').onclick = () => choose($('choose')); $('other').onclick = () => choose($('other'));
 $('folder').onchange = () => { const files = [...$('folder').files]; $('folder').value = ''; if (files.length) void found(files.map((file) => ({ path: file.webkitRelativePath, size: file.size, file }))); };
-$('straight').onclick = () => { trouble(''); source = brought; ready(); (account ? $('go') : $('nick')).focus(); };
+$('last').onclick = async () => { // the folder of last time, with one press
+  trouble(''); const all = await reading($('last'), async () => { if (await folder.allowed(kept)) return kept; trouble('Your browser needs your permission to read the game’s folder.'); return null; }), g = all && await look(all); if (!g) return;
+  brought = { ...g, list: pack.plan(g.files, { name: g.name, program: GAME.program }, await known(), LEVEL) }; source = brought; await now($('last'), $('lastsay'));
+};
+$('straight').onclick = () => { trouble(''); source = brought; void now($('straight'), $('straightsay')); };
+$('who').onclick = () => { trouble(''); source = brought; ready(); (account ? $('go') : $('nick')).focus(); };
 
 // ---- saving it, compressed (keeper.mjs)
 let awake = null;
@@ -545,30 +575,79 @@ function save() {
 $('save').onclick = save;
 $('pause').onclick = () => { if (bringing) { bringing.stop(); return; } keeper?.over(); void home(); };
 $('resume').onclick = async () => {
-  trouble(''); if (carried) { view('bring'); $('code').focus(); return; } if (!kept) { await choose($('resume')); return; }
+  trouble(''); if (carried) { view('bring'); if (bonded()) stream(null); else $('code').focus(); return; } if (!kept) { await choose($('resume')); return; }
   const all = await reading($('resume'), async () => { if (await folder.allowed(kept)) return kept; trouble('Your browser needs your permission to read the game’s folder.'); return null; }), g = all && await look(all); if (!g) return; brought = g; save();
 };
 async function remove() { $('sure').returnValue = 'keep'; $('sure').showModal(); await new Promise((r) => $('sure').addEventListener('close', r, { once: true })); if ($('sure').returnValue !== 'delete') return; await pack.remove(); source = null; await home(); }
 $('delete').onclick = $('drop').onclick = () => void remove();
 
 // ---- between the player's own devices (share.mjs)
-function send(how) { // on the computer. how: give, or toFile
-  sharing?.stop(); const tell = far(how === give ? 'Sending the game' : 'Writing the file'), line = (t) => { $('share-say').textContent = t; }; let mine = null, wrong = false;
-  $('share-steps').hidden = true; $('sent').hidden = true; $('sent').value = 0; $('share-again').hidden = true; line(how === give ? 'Getting a code…' : 'Getting ready…');
+const lending = (level, say) => { const g = source ?? brought; return lend(g.saved ? { level } : { files: g.files.map(({ path, size, file }) => ({ path, size, file })), about: { name: g.name, program: GAME.program }, pieces, level }, say); };
+function send(how) { // on the computer. how: lending, while the phone plays already, or toFile
+  sharing?.stop(); const straight = how === lending, tell = far('Writing the file'), line = (t) => { $('share-say').textContent = t; }; let mine = null, wrong = false;
+  $('share-steps').hidden = true; $('sent').hidden = true; $('sent').value = 0; $('share-again').hidden = true; $('share-file').hidden = !(globalThis.showSaveFilePicker && (source ?? brought).saved); line(straight ? 'Getting a code…' : 'Getting ready…');
   const say = (m) => {
     if (mine !== sharing) return;
     if (m.code) { const { size, path } = qr(`${location.origin}${location.pathname}#${m.code}`); $('share-qr').setAttribute('viewBox', `0 0 ${size} ${size}`); $('share-qr').querySelector('path').setAttribute('d', path); $('share-code').textContent = `${m.code.slice(0, 3)}\u00a0${m.code.slice(3)}`; $('share-steps').hidden = false; line('Waiting for your phone. The code works for ten minutes.'); }
     else if (m.reaching) line('Connecting…');
-    else if (m.joined || m.part >= 0) { $('share-steps').hidden = true; $('sent').hidden = false; $('sent').value = m.part ?? 0; line(m.joined ? 'Connected. Getting ready…' : tell(m.part)); }
-    else if (m.done || m.wrong) { wrong = !!m.wrong; sharing = null; $('sent').hidden = true; $('share-steps').hidden = true; line(m.wrong ?? (m.file ? `${m.file} is saved. Copy it to your phone, open this page there and choose “Open a copy from a file”.` : 'The game is on your phone. You can close this and play there.')); $('share-again').hidden = !wrong; }
+    else if (m.away) line('Your phone is out of reach. It goes on by itself when the phone is back on this Wi-Fi.');
+    else if (m.joined || m.part >= 0) { $('share-steps').hidden = true; $('sent').hidden = false; if (m.part >= 0) $('sent').value = m.part; line(!straight ? tell(m.part) : m.joined ? 'Connected. Press Play on your phone, and keep this page open.' : `Your phone has ${Math.floor(m.part * 100)}% of the game. Keep this page open until it has everything.`); }
+    else if (m.done || m.wrong) { wrong = !!m.wrong; sharing = null; void awake?.release(); awake = null; $('sent').hidden = true; $('share-steps').hidden = true; line(m.wrong ?? (m.file ? `${m.file} is saved. Copy it to your phone, open this page there and choose “Open a copy from a file”.` : 'Your phone has the whole game now. You can close this page.')); $('share-again').hidden = !wrong; }
   };
+  void navigator.wakeLock?.request('screen').then((l) => { if (sharing) awake = l; else void l.release(); }).catch(() => {});
   return Promise.resolve(how(SMALL, say)).then((x) => { mine = sharing = x; });
 }
-for (const b of document.querySelectorAll('.tophone')) b.onclick = () => { $('share-where').textContent = `${location.host}/play`; $('share').showModal(); void send(give); };
-$('share-again').onclick = () => void send(give); $('share-close').onclick = () => $('share').close(); $('share').onclose = () => { const x = sharing; sharing = null; x?.stop(); };
-$('share-file').hidden = !globalThis.showSaveFilePicker; $('share-file').onclick = () => { const was = sharing; sharing = null; was?.stop(); send(toFile).catch((e) => { if (e.name === 'AbortError') void send(give); else $('share-say').textContent = `The file couldn’t be written: ${e.message}.`; }); };
+for (const b of document.querySelectorAll('.tophone')) b.onclick = () => { $('share-where').textContent = `${location.host}/play`; $('share').showModal(); void send(lending); };
+$('share-again').onclick = () => void send(lending); $('share-close').onclick = () => $('share').close(); $('share').onclose = () => { const x = sharing; sharing = null; void awake?.release(); awake = null; x?.stop(); };
+$('share-file').onclick = () => { const was = sharing; sharing = null; was?.stop(); send(toFile).catch((e) => { if (e.name === 'AbortError') void send(lending); else $('share-say').textContent = `The file couldn’t be written: ${e.message}.`; }); };
 
-function bring(from) { // on the phone. from: (say) => what share.mjs starts
+/* On the phone: the game comes from the player's computer while it is already played. code: the six numbers, or null for the
+   computer it knows from last time. */
+function arriving() { for (const e of document.querySelectorAll('.arriving')) { const on = !!source?.stream && !flowing?.complete; e.hidden = !on; if (on && source.vault) e.textContent = flowing?.away ? 'Google Drive doesn’t answer. It goes on by itself when the connection is back.' : `You can play now. ${Math.floor((flowing?.part ?? 0) * 100)}% of the game is here, and the rest arrives while you play.`; else if (on) e.textContent = !flowing || flowing.gone ? 'The connection to your computer is gone. Reload this page to connect again.' : flowing.away ? 'Your computer is out of reach. Keep Nova’s page open there, and stay on the same Wi-Fi.' : `You can play now. ${Math.floor(flowing.part * 100)}% of the game is here, and the rest arrives while you play. Keep Nova’s page open on your computer.`; } }
+function stream(code, quiet = false, from = null) { // from: the place of the copy in the player's Google Drive // quiet: by itself, without a word when the computer isn't there
+  if (flowing?.quiet && !source) { const f = flowing; flowing = null; f.stop(); } if (flowing || bringing) return; $('reaching').textContent = quiet ? 'Looking for your computer…' : 'Connecting…'; if (!quiet) $('fetch').setAttribute('aria-disabled', 'true'); const calm = () => { $('reaching').textContent = ''; $('fetch').removeAttribute('aria-disabled'); };
+  void navigator.storage.persist?.().catch(() => {}); // so that the browser doesn't clear it away
+  const heard = (m) => {
+    if (flowing !== mine) return;
+    if (m.back) mine.away = false;
+    if (m.game) { mine.away = mine.gone = starving = false; if (!source) { calm(); source = { files: m.game.files, name: m.game.name, level: m.game.level, stream: mine, vault: !!from }; ready(); (account ? $('go') : $('play')).focus(); } hint(); }
+    else if (m.part >= 0) { mine.part = m.part; if (m.part && starving && !mine.away) { starving = false; hint(); } }
+    else if (m.away) mine.away = true; else if (m.gone) mine.gone = true; else if (m.needs) { starving = true; hint(); } else if (m.full) trouble('This device has no more free space. You can play, but the game has to arrive again next time.');
+    else if (m.complete) { mine.complete = true; starving = false; hint(); }
+    else if (m.wrong || m.closed) { flowing = null; calm(); if (source?.stream) { source.stream = undefined; if (worker) halt(m.wrong ?? 'The connection to your game is gone.', details('the connection that brings the game ended')); else { source = null; void home().then(() => trouble(m.wrong)); } } else if (m.wrong) { if (from) { trouble(m.wrong); void home(); } else { view('bring'); wrongIn({ code: m.wrong }, ['code']); } } }
+    arriving();
+  }, mine = flowing = from ? draw(from, GAME.program, heard) : borrow(code, GAME.program, heard, quiet);
+  mine.quiet = quiet; mine.vault = !!from; mine.part = 0; mine.away = mine.gone = mine.complete = false;
+}
+let storing = null, wanting = ''; // storing: the copy on its way to Google Drive. wanting: 'save' once the folder is chosen again after signing in there
+const THEN = 'nova-drive-then', place = (then) => { const t = driveLogin(); if (t) return drive(t); try { sessionStorage.setItem(THEN, then); } catch { /* then one more press */ } signIn(client); return null; };
+async function mine() { // plays the copy in Google Drive, if there is one. -> whether there is
+  const p = place('play'); if (!p) return true; view('looking'); const v = await p.look(); if (!v) { trouble('Google Drive didn’t answer. Check your connection and try again.'); return false; } if (!v.offered) { signOut(); trouble('Your Google sign-in has run out. Connect Google Drive again.'); return false; }
+  if (!v.list) { trouble('There’s no copy in your Google Drive yet. On your computer, open this page, choose your Fortnite folder, then “Save a copy to my Google Drive”.'); return false; }
+  stream(null, false, p); for (let t = 0; t < 150 && flowing && !source; t++) await new Promise((r) => setTimeout(r, 200)); return !!source;
+}
+async function cameBack() { // from Google's page, or on another day while that sign-in still lasts
+  const b = returned(); let then = ''; try { then = sessionStorage.getItem(THEN) ?? ''; sessionStorage.removeItem(THEN); } catch { /* nothing was wanted */ }
+  if (b?.wrong) { trouble(b.wrong); return; } if (b?.ok && then === 'save') { if (source) { keep(); return; } wanting = 'save'; $('addsay').textContent = 'Google Drive is connected. Choose your Fortnite folder once more, and your copy can be saved there.'; return; }
+  if (!source && !flowing && !kept && driveLogin() && !(await mine())) await home();
+}
+for (const b of document.querySelectorAll('.todrive')) b.onclick = async () => { trouble(''); if (flowing?.quiet && !source) { const f = flowing; flowing = null; f.stop(); } if (!(await mine())) await home(); };
+function put(replace) {
+  const p = place('save'); if (!p) return; const tell = far('Saving to Google Drive'), over = (text) => { storing = null; void awake?.release(); awake = null; $('vault-bar').hidden = true; $('vault-go').hidden = false; $('vault-say').textContent = text; };
+  $('vault-go').hidden = true; $('vault-say').textContent = 'Getting ready…'; const g = source ?? brought, what = g.saved ? { level: SMALL } : { files: g.files.map(({ path, size, file }) => ({ path, size, file })), about: { name: g.name, program: GAME.program }, pieces, level: SMALL };
+  const own = storing = store(p, what, (m) => {
+    if (storing !== own) return; if (m.part >= 0) { $('vault-bar').hidden = false; $('vault-bar').value = m.part; $('vault-say').textContent = tell(m.part); } else if (m.away) $('vault-say').textContent = 'Google Drive doesn’t answer. Saving goes on by itself when it’s back.';
+    else if (m.other) { over('Another copy is saved there. Saving this one deletes it.'); $('vault-go').textContent = 'Replace it'; $('vault-go').dataset.replace = '1'; }
+    else if (m.done) { over('It’s saved. On another device, open this page and choose “Play from my Google Drive”.'); $('vault-go').hidden = true; $('vault-drop').hidden = false; } else if (m.wrong) { over(m.wrong); $('vault-go').textContent = 'Go on'; }
+  }, replace);
+  void navigator.wakeLock?.request('screen').then((l) => { if (storing) awake = l; else void l.release(); }).catch(() => {});
+}
+async function keep() { await known(); $('vault-say').textContent = ''; $('vault-go').textContent = driveLogin() ? 'Save it' : 'Connect Google Drive'; $('vault-first').hidden = !!driveLogin(); delete $('vault-go').dataset.replace; $('vault-go').hidden = false; $('vault-bar').hidden = true; $('vault-out').hidden = !driveLogin(); $('vault-drop').hidden = true; $('vault').showModal();
+  const t = driveLogin(), v = t && (await drive(t).look()); if (!storing && v?.list) { $('vault-drop').hidden = false; $('vault-say').textContent = 'There’s a copy in your Google Drive already. Saving goes on from there.'; } else if (v && !v.offered) { signOut(); $('vault-out').hidden = true; $('vault-first').hidden = false; $('vault-go').textContent = 'Connect Google Drive'; } }
+for (const b of document.querySelectorAll('.keep')) b.onclick = () => void keep(); $('vault-out').onclick = () => { signOut(); $('vault').close(); };
+$('vault-go').onclick = () => { if (!storing) put(!!$('vault-go').dataset.replace); }; $('vault-close').onclick = () => $('vault').close(); $('vault').onclose = () => { const x = storing; storing = null; void awake?.release(); awake = null; x?.stop(); };
+$('vault-drop').onclick = async () => { const x = storing; storing = null; x?.stop(); const gone = await place('')?.forget().catch(() => false); $('vault-drop').hidden = gone; $('vault-go').hidden = false; $('vault-bar').hidden = true; $('vault-say').textContent = gone ? 'The copy in Google Drive is deleted.' : 'Google Drive didn’t answer. Try again.'; };
+function bring(from) { // from a file that the player carried over. from: (say) => what share.mjs starts
   const tell = far('Getting your game'); let shown = false; const over = () => { bringing = null; void awake?.release(); awake = null; };
   $('reaching').textContent = 'Connecting…'; $('fetch').setAttribute('aria-disabled', 'true');
   bringing = from((m) => {
@@ -580,20 +659,21 @@ function bring(from) { // on the phone. from: (say) => what share.mjs starts
 // A phone that scanned the code on the computer's screen comes here with it in the address, and needs to do nothing more.
 async function scanned() {
   const code = /^#(\d{6})$/.exec(location.hash)?.[1]; if (!code) return; history.replaceState(null, '', location.pathname); // a code works once
-  if (!direct || !pack.able() || worker || bringing || keeper || source) return;
-  trouble(''); view('bring'); $('code').value = `${code.slice(0, 3)} ${code.slice(3)}`; wrongIn({}, ['code']); bring((say) => take(code, GAME.program, say));
+  if (!direct || !pack.able() || worker || bringing || flowing || keeper || source) return;
+  trouble(''); view('bring'); $('code').value = `${code.slice(0, 3)} ${code.slice(3)}`; wrongIn({}, ['code']); stream(code);
 }
 addEventListener('hashchange', () => void scanned());
-$('bring').onsubmit = (e) => { e.preventDefault(); if (bringing) return; trouble(''); const code = $('code').value.replace(/\D/g, ''); wrongIn(code.length === 6 ? {} : { code: 'Type the six numbers that your computer shows.' }, ['code']); if (code.length === 6) bring((say) => take(code, GAME.program, say)); };
-$('fromfile').onclick = () => $('copyfile').click(); $('copyfile').onchange = () => { const [f] = $('copyfile').files; $('copyfile').value = ''; if (f && !bringing) { wrongIn({}, ['code']); trouble(''); bring((say) => fromFile(f, GAME.program, say)); } };
+$('bring').onsubmit = (e) => { e.preventDefault(); if (bringing || (flowing && !flowing.quiet)) return; trouble(''); const code = $('code').value.replace(/\D/g, ''); wrongIn(code.length === 6 ? {} : { code: 'Type the six numbers that your computer shows.' }, ['code']); if (code.length === 6) stream(code); };
+$('fromfile').onclick = () => $('copyfile').click(); $('copyfile').onchange = () => { const [f] = $('copyfile').files; $('copyfile').value = ''; if (f && !bringing && !flowing) { wrongIn({}, ['code']); trouble(''); bring((say) => fromFile(f, GAME.program, say)); } };
 $('ownfolder').onclick = () => choose($('ownfolder')); $('tobring').onclick = () => { trouble(''); view('bring'); $('code').focus(); };
 
 // What this browser has: a whole copy, a part of one, or nothing yet.
 let carried = false; // the part came from the player's computer
 async function home() {
   const s = pack.able() ? await pack.saved() : null;
-  if (s?.complete) { source = { files: s.list.files, name: s.list.name, saved: true, level: s.list.level }; ready(); return; }
-  if (s?.done) { const part = s.list.files.reduce((n, f) => n + pack.weight(f, s.list.level, Math.max(0, s.done - f.first)), 0) / (s.list.bytes || 1); carried = !!s.list.carried; $('part').textContent = `${Math.floor(part * 100)}% of your game is saved.`; view('paused'); return; }
+  source = null; if (s?.complete) { source = { files: s.list.files, name: s.list.name, saved: true, level: s.list.level }; ready(); return; }
+  if (s?.done) { const part = s.list.files.reduce((n, f) => n + pack.weight(f, s.list.level, Math.max(0, s.done - f.first)), 0) / (s.list.bytes || 1); carried = !!s.list.carried; $('part').textContent = s.mixed ? `${Math.floor(s.done / (pack.whole(s.list) || 1) * 100)}% of your game is here. The rest comes from your computer while you play. Open Nova there and choose “Play on my phone”.` : `${Math.floor(part * 100)}% of your game is saved.`; view('paused'); return; }
+  const again = !!kept && !hand; $('last').hidden = !again; $('choose').className = again ? 'other' : 'first'; $('choose').textContent = again ? 'Choose another folder…' : 'Choose your Fortnite folder…'; $('addsay').textContent = again ? 'Your Fortnite folder is remembered. Press Play, and allow your browser to read it if it asks.' : 'You need your own copy of Fortnite 1.10 on this device. Choose its folder, and you can play right away.';
   view(hand && direct ? 'bring' : 'add');
 }
 
@@ -610,29 +690,31 @@ function wrongIn(fields, names) { for (const id of names) { const say = fields[i
 const MATCHES = 'FortniteGame/Binaries/Win64/NovaMatch.dll'; let matches; const runs = async () => (matches ??= await fetch('../match/1.10.dll').then((r) => (r.ok ? r.blob() : null), () => null));
 async function play(who) {
   const own = direct ? await runs() : null;
-  start({ ...GAME, nova: 'http://127.0.0.1:3551', args: `-AUTH_TYPE=epic -AUTH_LOGIN=${who.accountId} -AUTH_PASSWORD=${who.token} ${GAME.args}`, who, files: own ? [...source.files, { path: MATCHES, size: own.size, file: own }] : source.files, match: own ? MATCHES : undefined, level: source.level });
+  start({ ...GAME, nova: 'http://127.0.0.1:3551', args: `-AUTH_TYPE=epic -AUTH_LOGIN=${who.accountId} -AUTH_PASSWORD=${who.token} ${GAME.args}`, who, files: own ? [...source.files, { path: MATCHES, size: own.size, file: own }] : source.files, match: own ? MATCHES : undefined, level: source.level, stream: source.stream });
 }
-$('guest').onsubmit = async (e) => {
-  e.preventDefault(); const nick = $('nick').value.trim(); wrongIn({}, ['nick']);
-  const r = await asking($('play'), $('waiting'), 'Starting…', () => post(direct ? '/nova/api/play/guest' : '../guest', nick ? { name: nick } : {})); if (!r) return;
-  if (r.ok) play(r); else if (r.field) wrongIn({ nick: r.message }, ['nick']); else $('waiting').textContent = r.message || NONE;
-};
+const NICK = 'nova-nick'; try { $('nick').value = localStorage.getItem(NICK) ?? ''; } catch { /* then without a name */ }
+async function now(button, line) { // plays, with the account that is signed in or as a guest under the name of last time
+  if (account) { void play(account); return; } const nick = $('nick').value.trim(); wrongIn({}, ['nick']);
+  const r = await asking(button, line, 'Starting…', () => post(direct ? '/nova/api/play/guest' : '../guest', nick ? { name: nick } : {})); if (!r) return;
+  if (r.ok) { try { localStorage.setItem(NICK, nick); } catch { /* it is asked again */ } void play(r); } else if (r.field) { ready(); wrongIn({ nick: r.message }, ['nick']); } else line.textContent = r.message || NONE;
+}
+$('guest').onsubmit = (e) => { e.preventDefault(); void now($('play'), $('waiting')); };
 $('sign').onclick = () => { view('account'); $('login').focus(); };
 $('asguest').onclick = () => { ready(); $('nick').focus(); };
 $('account').onsubmit = async (e) => {
   e.preventDefault(); const login = $('login').value.trim(), password = $('password').value, both = ['login', 'password'];
   wrongIn({ ...(!login && { login: 'Enter your username or email.' }), ...(!password && { password: 'Enter your password.' }) }, both); if (!login || !password) return;
   const r = await asking($('enter'), $('signing'), 'Signing in…', () => post(direct ? '/nova/api/launcher/login' : '../sign-in', { login, password })); if (!r) return;
-  if (r.ok) { $('password').value = ''; account = r; ready(); $('go').focus(); } else if (r.field) wrongIn({ [r.field === 'login' ? 'login' : 'password']: r.message }, both); else $('signing').textContent = r.message || NONE;
+  if (r.ok) { $('password').value = ''; account = r; remember(r); ready(); $('go').focus(); } else if (r.field) wrongIn({ [r.field === 'login' ? 'login' : 'password']: r.message }, both); else $('signing').textContent = r.message || NONE;
 };
 $('go').onclick = () => play(account);
-$('leave').onclick = () => { account = null; ready(); $('nick').focus(); };
+$('leave').onclick = () => { account = null; remember(null); ready(); $('nick').focus(); };
 
 if (!globalThis.crossOriginIsolated) { view(''); $('say').textContent = 'This page needs a newer browser, or an address that starts with https.'; }
 else try {
-  const l = await (await fetch('../game/')).json(); direct = !!l.direct; server = direct || l.nova ? location.origin : '';
+  const l = await (await fetch('../game/')).json(); direct = !!l.direct; client = l.drive || null; for (const b of document.querySelectorAll('.todrive')) b.hidden = !client; server = direct || l.nova ? location.origin : '';
   if (l.files?.length) { const g = await look(l.files.map(({ url, size }) => ({ url, size, path: decodeURIComponent(url.slice('/game/'.length)) }))); if (g) { source = g; ready(); } else view(''); }
-  else if (direct) { kept = await folder.last(); await home(); await scanned(); } else throw new Error('no game here');
+  else if (direct) { kept = await folder.last(); await home(); await scanned(); if (client) await cameBack(); if (hand && !source && !flowing && bonded()) stream(null, true); } else throw new Error('no game here');
 } catch { // a server that only has the small programs
   view(''); $('title').textContent = START.title = 'Windows programs, inside this tab'; $('say').textContent = START.say = 'Nova turns a program’s 64-bit Windows code into code your browser runs itself. It isn’t streamed, and nothing gets installed.'; $('more').open = true;
 }
@@ -647,11 +729,11 @@ $('file').onchange = () => {
   const files = [...$('file').files], exe = files.find((f) => /\.exe$/i.test(f.name)); $('file').value = '';
   if (exe) start({ name: exe.name, program: exe.name, files: files.map((file) => ({ path: file.name, size: file.size, file })) }); else if (files.length) { trouble('Choose a file that ends in .exe. You can add the files it needs at the same time.'); }
 };
-$('stop').onclick = () => { back(START.title, START.say); if (source) ready(); };
+$('stop').onclick = () => { back(START.title, START.say); if (source) { if (flowing?.complete) { const f = flowing; flowing = null; source = null; f.stop(); setTimeout(() => void home(), 1000); view('looking'); } else ready(); } else if (direct) void home(); }; // once it is all here, the next match needs no computer
 $('again').onclick = () => { if (once) { end(); start(once); } }; // the game may still be there, standing still
 // In full screen the browser leaves keys like Ctrl+W to the game, where it can. Crouching and walking forward at the same time is exactly that.
 $('full').onclick = async () => { try { await $('stage').requestFullscreen(); await navigator.keyboard?.lock?.().catch(() => {}); } catch { $('full').hidden = true; } canvas.focus(); };
-addEventListener('beforeunload', (e) => { if (keeper || sharing || bringing || (worker && game)) e.preventDefault(); }); // asks before a match or a copy is lost
+addEventListener('beforeunload', (e) => { if (keeper || sharing || storing || bringing || (flowing && !flowing.complete) || (worker && game)) e.preventDefault(); }); // asks before a match or a copy is lost
 </script>
 </body>
 </html>

@@ -667,7 +667,7 @@ bool ReadyToStartMatch(UObject* GameMode, UFunction* Function, void* Parameters)
 		static auto MaxPlayersOffset = GameSession->GetOffset("MaxPlayers");
 		*Get<int>(GameSession, MaxPlayersOffset) = 100; // We would get from playlist but playground max is 4 people..
 
-		if (Engine_Version >= 420)
+		if (Engine_Version >= 419)
 		{
 #ifdef TEST_NEW_LOOTING
 			Looting::bInitialized = true;

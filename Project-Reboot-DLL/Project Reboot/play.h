@@ -19,6 +19,7 @@
 #include <vector>
 #include "helper.h"
 #include "hooks.h"
+#include "inventory.h"
 #include "modes.h"
 #include "patterns.h"
 #include "perf.h"
@@ -276,6 +277,116 @@ namespace NovaPlay
 		std::cout << "[Play] the small map shows " << Picture->GetName() << std::endl;
 	}
 
+	// ---- the player's bag and hands ----------------------------------------------------------------------------------
+
+	inline bool Is(UObject* Object, const char* Name) // a yes or no of the game's
+	{
+		auto Property = Object ? Object->GetProperty(Name) : nullptr;
+		return Property && ReadBitfield((void*)(__int64(Object) + Part<int>(Property, OffsetAt)), GetFieldMask(Property));
+	}
+
+	// 1.10 counts wood, stone and ammunition on the screen again when its bag says what came, changed or went. A game that
+	// joined writes these three lists down as it hears of them. Here nobody does, and the numbers stayed at 0.
+	inline void TellBag(UObject* PC, UObject* World)
+	{
+		static std::map<UObject*, int> Had;
+		static auto Tell = FindObject<UFunction>("/Script/FortniteGame.FortInventory.HandleInventoryLocalUpdate");
+		auto Items = World && The110() && Tell ? Inventory::GetItemInstances(PC) : nullptr;
+
+		if (!Items)
+			return;
+
+		std::map<UObject*, int> Have;
+		auto Came = (TArray<UObject*>*)(__int64(World) + 0x510), Changed = Came + 1, Went = Came + 2;
+		Came->ArrayNum = Changed->ArrayNum = Went->ArrayNum = 0;
+
+		for (int i = 0; i < Items->Num(); i++)
+		{
+			auto One = Items->At(i);
+
+			if (!One)
+				continue;
+
+			const int Count = Have[One] = *FFortItemEntry::GetCount(UFortItem::GetItemEntry(One));
+			auto Known = Had.find(One);
+
+			if (Known == Had.end())
+				Came->Add(One);
+			else if (Known->second != Count)
+				Changed->Add(One);
+		}
+
+		for (auto& [One, Count] : Had)
+			if (!Have.contains(One))
+				Went->Add(One);
+
+		if (Came->Num() || Changed->Num() || Went->Num())
+		{
+			As(World, Tell);
+			Came->ArrayNum = Changed->ArrayNum = Went->ArrayNum = 0;
+		}
+
+		Had = std::move(Have);
+	}
+
+	// 1.10 switches its controls for building on and off in a game that joined a match, or that plays alone. This one hosts
+	// the match it is playing in, which 1.10 didn't think of: one could look at a wall, and a click did nothing.
+	inline void BuildControls(UObject* PC)
+	{
+		static UObject* For = nullptr;
+		static bool bOn = false;
+		auto Bars = The110() ? Read<UObject*>(PC, "QuickBars", nullptr) : nullptr;
+
+		if (!Bars || !Read<UObject*>(PC, "BuildPreviewModeInputComponent", nullptr))
+			return;
+
+		// The row in use is the one that has a slot in use, which is its first number. The second: walls, floors, stairs and roofs.
+		const bool bBuilds = Read<int>(Bars, "PrimaryQuickBar", -1) == -1 && Read<int>(Bars, "SecondaryQuickBar", -1) != -1;
+
+		if (For == PC && bOn == bBuilds)
+			return;
+
+		if (bBuilds)
+			(*(void(***)(UObject*))PC)[0x15a0 / 8](PC);
+		else if (For == PC)
+			((void(*)(UObject*))((uintptr_t)GetModuleHandleW(0) + 0x88a590))(PC);
+
+		For = PC;
+		bOn = bBuilds;
+		std::cout << "[Play] controls for building: " << (bOn ? "on" : "off") << std::endl;
+	}
+
+	// Whoever lands has empty hands until something is put into them. Later versions do that in the player's own game.
+	inline void TakePickaxe(UObject* Controller, UObject* Pawn)
+	{
+		static std::map<UObject*, double> Empty;
+		const double T = NovaPerf::Now();
+
+		if (!The110() || !Controller || !Pawn || Helper::GetCurrentWeapon(Pawn) || Is(Pawn, "bIsSkydiving") || Is(Pawn, "bIsParachuteOpen")
+			|| Is(Pawn, "bIsDying") || Helper::IsInAircraft(Controller))
+		{
+			Empty.erase(Pawn);
+			return;
+		}
+
+		auto& Since = Empty.try_emplace(Pawn, T).first->second;
+
+		if (T - Since < 0.25)
+			return;
+
+		Since = T + 1; // and not again at once
+		auto Items = Inventory::GetItemInstances(Controller);
+		auto Pickaxe = Helper::GetPickaxeDef(Controller);
+
+		for (int i = 0; Items && Pickaxe && i < Items->Num(); i++)
+			if (auto One = Items->At(i); One && *UFortItem::GetDefinition(One) == Pickaxe)
+			{
+				std::cout << "[Play] " << Pawn->GetName() << " takes the pickaxe" << std::endl;
+				Inventory::EquipWeapon(Controller, One);
+				return;
+			}
+	}
+
 	// ---- 1. saying "ready" ------------------------------------------------------------------------------------------
 
 	inline double IslandSince = 0;
@@ -415,9 +526,12 @@ namespace NovaPlay
 			Notice(Who);
 			Notice(Theirs);
 			Dress(Who, Theirs);
+			TakePickaxe(Read<UObject*>(Who, "Owner", nullptr), Theirs);
 			Notice(Read<UObject*>(Theirs, "CurrentWeapon", nullptr));
 		}
 
+		BuildControls(PC);
+		TellBag(PC, Read<UObject*>(PC, "WorldInventory", nullptr));
 		Notice(Read<UObject*>(PC, "WorldInventory", nullptr));
 		Notice(Read<UObject*>(PC, "QuickBars", nullptr));
 	}
