@@ -167,19 +167,19 @@ const bells = (shared, brush) => [[new Int32Array(shared), BELL], brush && [new 
 const named = (machine, windows) => { machine.naming = (a) => { const l = [windows.exe, ...windows.libraries.values()].find((x) => x && a >= x.base && a < x.base + x.size); return l ? `${l === windows.exe ? 'exe' : l.path.split('\\').pop()}+${(a - l.base).toString(16)}` : a.toString(16); }; }; // for profiles: functions by their place in the program
 
 // A core that helps: it has no program of its own to start, only the threads that it is given.
-async function help({ memory: given, shared, canvas, brush, name, size, watch, device, phone, shape }) {
+async function help({ memory: given, shared, sound, canvas, brush, name, size, watch, device, phone, shape }) {
   let file = null, drawn = null, machine;
   try {
     file = await shelf(name, size); machine = new Machine({ memory: given }); new Saved(machine, file && box(file));
     const g = CORE === 1 ? await graphics({ canvas, brush, name, size, memory: device, phone }) : { card: null, drawn: null }; drawn = g.drawn;
-    const windows = new Windows(machine, { memory: device, size: screen(device, shape), gpu: g.card, breathe, missing, short, note: (s) => postMessage({ note: s }), fit, bells: bells(shared, brush) }); windows.meter = !!watch && watch !== 'quiet';
+    const windows = new Windows(machine, { memory: device, size: screen(device, shape), gpu: g.card, breathe, missing, short, note: (s) => postMessage({ note: s }), fit, sound, bells: bells(shared, brush) }); windows.meter = !!watch && watch !== 'quiet';
     keep(windows, shared, () => { if (file) { if (machine.many >= 64) machine.gather(); file.flush(); } drawn?.flush(); });
     if (watch) watchThreads(windows, machine); if (watch === 'names') named(machine, windows);
     postMessage({ ready: CORE }); await windows.help();
   } catch (e) { failed(e, machine); }
 }
 
-async function run({ files, program, args = '', megabytes = 64, shared, canvas, brush, watch, reports, wire, nova, settings, phone = false, shape = 0, memory = navigator.deviceMemory ?? 4 }) {
+async function run({ files, program, args = '', megabytes = 64, shared, sound, canvas, brush, watch, reports, wire, nova, settings, phone = false, shape = 0, memory = navigator.deviceMemory ?? 4 }) {
   if (memory < 4) most = 64;
   const ring = new Int32Array(shared), heard = () => windows?.net?.heard ?? Atomics.load(ring, BELL), disk = new Disk();
   if (files.some((f) => f.first !== undefined)) try { await unpack(); } catch (e) { postMessage({ stopped: /access|lock|modif/i.test(`${e.name} ${e.message}`) ? 'the saved game is open in another tab' : e.message, where: e.stack }); return; }
@@ -201,10 +201,10 @@ async function run({ files, program, args = '', megabytes = 64, shared, canvas, 
   try {
     file = await shelf(name, own.size);
     machine = new Machine({ megabytes }); new Saved(machine, file && box(file));
-    if (MANY) { const all = together(); postMessage({ team: { memory: machine.memory, shared, name, size: own.size, brush, watch, device: memory, phone, shape }, canvas }, canvas ? [canvas] : []); await all; canvas = null; }
+    if (MANY) { const all = together(); postMessage({ team: { memory: machine.memory, shared, sound, name, size: own.size, brush, watch, device: memory, phone, shape }, canvas }, canvas ? [canvas] : []); await all; canvas = null; }
     const g = MANY ? { card: null, drawn: null } : await graphics({ canvas, brush, name, size: own.size, memory, phone }), { card } = g; drawn = g.drawn;
     const host = {
-      disk, letters, memory, size: screen(memory, shape), gpu: card, fit, bells: bells(shared, brush), heard: brush && heard, print: (text) => postMessage({ print: text }), wait: (ms, bell) => { doze(ring, BELL, bell ?? heard(), ms); }, breathe,
+      disk, letters, memory, sound, size: screen(memory, shape), gpu: card, fit, bells: bells(shared, brush), heard: brush && heard, print: (text) => postMessage({ print: text }), wait: (ms, bell) => { doze(ring, BELL, bell ?? heard(), ms); }, breathe,
       rest: (ms, bell) => { const r = Atomics.waitAsync(ring, BELL, bell ?? heard(), ms); return r.async ? r.value : null; },
       missing, short, wire: wire && { ...wire, bell: { cells: ring, at: BELL } }, nova, note: (s) => postMessage({ note: s }),
       screen: {

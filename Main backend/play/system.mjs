@@ -147,10 +147,10 @@ export const MORE = {
   MapVirtualKeyW(code, how) { if (how === 2) return (code >= 48 && code <= 57) || (code >= 65 && code <= 90) || code === 32 ? code : 0; return 0; }, SendInput: (n) => n,
   RegisterTouchWindow: yes, GetTouchInputInfo: nothing, CloseTouchInputHandle: yes, GetRawInputDeviceList(p, n) { this.set32(n, 0); return 0; }, GetRawInputDeviceInfoA: () => 0xffffffff,
 
-  // ---- devices: none. The page hands over keyboard, mouse and sound itself
+  // ---- devices: none. The page hands over keyboard and mouse itself, and for sound see sound.mjs
   SetupDiGetClassDevsW: () => -1, SetupDiGetClassDevsExW: () => -1, ...all('SetupDiDestroyDeviceInfoList SetupDiEnumDeviceInfo SetupDiEnumDeviceInterfaces SetupDiGetDeviceInterfaceDetailW', function () { return this.fail(259); }), SetupDiOpenDevRegKey: () => -1, CM_Get_Device_IDW: () => 13,
   HidD_GetHidGuid(p) { this.zero(p, 16); }, ...all('HidD_FreePreparsedData HidD_GetAttributes HidD_GetFeature HidD_GetManufacturerString HidD_GetPreparsedData HidD_GetProductString HidD_GetSerialNumberString HidD_SetFeature HidP_GetButtonCaps HidP_GetCaps HidP_GetValueCaps', nothing),
-  XInputGetState: () => 1167, XInputSetState: () => 1167, waveOutGetNumDevs: nothing, X3DAudioInitialize: nothing, X3DAudioCalculate: nothing, ...all('DirectSoundCaptureEnumerateW DirectSoundCreate8 DirectSoundCaptureCreate8', () => 0x88780078),
+  XInputGetState: () => 1167, XInputSetState: () => 1167, ...all('DirectSoundCaptureEnumerateW DirectSoundCreate8 DirectSoundCaptureCreate8', () => 0x88780078),
   ...all('wglCreateContext wglDeleteContext wglGetCurrentContext wglGetCurrentDC wglGetProcAddress wglMakeCurrent ChoosePixelFormat SetPixelFormat SwapBuffers ExtEscape', nothing),
   FlushConsoleInputBuffer: yes, SetConsoleScreenBufferSize: yes, SetConsoleTextAttribute: yes, SetConsoleWindowInfo: yes,
 

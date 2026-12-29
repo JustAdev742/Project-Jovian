@@ -76,10 +76,11 @@ const IMAGES = kind('IWICImagingFactory', ['ec5ec8a9-c395-4314-9c77-54d7a935ff70
   CreateFormatConverter(p, out) { this.set64(out, object(this, CONVERTER)); return 0; },
 });
 
-const CLASSES = { 'cacaf262-9370-4615-a13b-9f5539da4c0a': IMAGES };
+export const CLASSES = { 'cacaf262-9370-4615-a13b-9f5539da4c0a': IMAGES };
 export const OBJECTS = {
   CoCreateInstance(id, outer, where, wanted) { // the firewall, speech and the like are simply not installed
     const out = this.ptr(4), k = CLASSES[guid(this, id)]; this.set64(out, 0); if (!k) return 0x80040154;
+    if (typeof k === 'function') { const p = k(this); this.set64(out, p || 0); return p ? 0 : 0x80040154; } // sound, see sound.mjs
     if (!k.ids.includes(guid(this, wanted))) return NONE;
     this.set64(out, object(this, k)); return 0;
   },

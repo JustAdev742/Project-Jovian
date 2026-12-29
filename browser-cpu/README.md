@@ -10,9 +10,9 @@ and joins a match through the relay on a Nova server. The player walks and jumps
 
 ## Where it stands (29 December 2026)
 
-**Whole programs work.** Five ordinary Windows programs, built by Microsoft's compiler, print exactly what they print on
+**Whole programs work.** Six ordinary Windows programs, built by Microsoft's compiler, print exactly what they print on
 Windows: `probe` (the C++ library, files, maths), `crowd` (threads, locks and events), `faults` (deliberate errors), `places`
-(the size of the desktop, outlines and who has the mouse) and `hills` (Nova Hills, a landscape with its own window). Nova Hills also runs in a browser tab, with keyboard and mouse.
+(the size of the desktop, outlines and who has the mouse), `sounds` (see below) and `hills` (Nova Hills, a landscape with its own window). Nova Hills also runs in a browser tab, with keyboard and mouse.
 
 | Nova Hills, pictures a second | |
 |---|---|
@@ -28,6 +28,12 @@ match what the same program prints on Windows with Microsoft's own Direct3D.
 |---|---|
 | On Windows | 3,660 to 3,994 |
 | In the tab | 1,917 |
+
+**Sound works.** A program's XAudio2 2.7 and X3DAudio calls are answered by the layer's own mixer (`sound.mjs`, `mixer.mjs`). All voices lie in
+memory that the program and the browser's sound thread share. That thread mixes 128 frames at a time (`page/speaker.mjs`) and waits for nobody, so a slow picture
+doesn't make the sound stutter. A test program with 204 lines about voices, loops, filters, effects and directions prints the same as on Windows. The
+equalizer matches Windows' own within 0.1 dB. The echo is our own design: tuned beside Windows' reverb, it is within about 1 dB in loudness and about 20 % in length,
+but not the same echo. 32 sounds at once with filters and an echo take about 9 % of one processor core. If the browser allows no sound, the voices move on in silence, so a game never waits for one that doesn't end.
 
 **Connections work**, and so do the datagrams (UDP) that a match sends. A tab can't open either itself, so a second worker carries
 them. A test program that uses both prints the same 49 lines as on Windows. There are two ways out of the tab:
@@ -104,7 +110,7 @@ Still to build, roughly in this order:
 - **Shadows of lamps.** Four of the lobby's geometry shaders draw all six sides of a lamp's shadow at once. The layer can't do that
   yet and leaves those shadows out.
 - **C++ exceptions** (`catch` and `__try`). Handlers that a program registers itself already work.
-- **Sound and controllers.** The game is told there are none.
+- **Controllers and the microphone.** The game is told there are none.
 - **Memory.** A tab gives a program 4 GB at most. The game's own blocks reached 1.5 GB while it loaded the island.
 
 **What it needs.** Measured on a PC with 15 GB. In a match with three cores, the tab reached 4.6 GB and the browser's graphics process 2.3 GB. In phone mode with
@@ -188,6 +194,7 @@ node --experimental-wasm-jspi test/lost.mjs
 node test/pack.mjs
 node test/pace.mjs
 node test/touch.mjs
+node test/sound.mjs
 node --experimental-wasm-jspi test/mouse.mjs
 node --experimental-wasm-jspi test/cores.mjs 3
 node bench/run.mjs

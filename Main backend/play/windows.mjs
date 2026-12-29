@@ -12,6 +12,8 @@ import { MORE, ORDINALS, SCREEN, SYSTEM_WAITS, frame } from './system.mjs';
 import { NETWORK, NETWORK_WAITS } from './network.mjs';
 import { DRAWING } from './drawing.mjs';
 import { METHODS, OBJECTS, at, back } from './objects.mjs';
+import { Desk } from './mixer.mjs';
+import { SOUND, SOUNDS } from './sound.mjs';
 import { DIRECT3D, GRAPHICS_WAITS, bridge } from './direct3d.mjs';
 
 const dllName = (name) => name.toLowerCase().replace(/^.*[\\/]/, '').replace(/\.dll$/, '');
@@ -71,7 +73,7 @@ export class Windows {
     this.classes = new Map(); this.windows = new Map(); this.queue = []; this.quits = new Map(); this.timers = new Map(); this.keys = new Uint8Array(256); this.pointer = [0, 0]; this.moves = new Map(); this.used = new Map();
     this.kin = (o, id) => bridge(this, o, id); this.libraries = new Map(); this.unstarted = []; // DLLs from the program's own folder
     if (CORE) this.windows = { get: (id) => this.common.view(id), values: () => [], size: 0 };
-    this.began = performance.now();
+    this.began = performance.now(); this.sound = host.sound ? new Desk(host.sound) : null; // where its voices are, see mixer.mjs
     this.threads = new Threads(machine, { idle: (ms, bell) => this.idle(ms, bell), away: (ms, bell) => this.away(ms, bell), breathe: host.breathe, due: () => { let soon = Infinity; for (const t of this.timers.values()) soon = Math.min(soon, t.next); return soon; } });
     this.threads.guest = () => (this.gpu?.compiling ?? 0) > 0;
     if (MANY) { const { common: c, threads: t } = this; t.quiet = () => c.quiet(); t.busy = () => c.busy(); t.waiting = () => c.waiting() || machine.cells[CELL.NEWS] !== c.heard; t.serve = () => this.tend(); machine.lacks = (index) => this.adopt(index); }
@@ -442,7 +444,7 @@ export class Windows {
 }
 
 const whole = (n) => Math.ceil(n / 65536) * 65536, PLAIN = /^(function )?\(\) => \(?-?(0x)?[\da-f]+\)?$/i; // a function that always gives the same number
-const SYSTEM = /^(kernel32|kernelbase|user32|gdi32|ntdll|advapi32|winmm|shell32|ole32|oleaut32|ws2_32|shlwapi|version|psapi|dbghelp|msvcrt|x3daudio1_7|xapofx1_5|xaudio2_7|xinput1_3|dsound|dxgi|d3d9|d3d11|opengl32|setupapi|dwmapi|imm32|hid|bcrypt|powrprof|iphlpapi|wininet|winhttp|wldap32|normaliz)$/; // sound and controllers too: those are for the page to do
+const SYSTEM = /^(kernel32|kernelbase|user32|gdi32|ntdll|advapi32|winmm|shell32|ole32|oleaut32|ws2_32|shlwapi|version|psapi|dbghelp|msvcrt|x3daudio1_7|xapofx1_5|xaudio2_7|xinput1_3|dsound|dxgi|d3d9|d3d11|opengl32|setupapi|dwmapi|imm32|hid|bcrypt|powrprof|iphlpapi|wininet|winhttp|wldap32|normaliz)$/; // controllers too: those are for the page to do
 const TRUE = 1, nothing = () => 0, yes = () => 1;
 const both = (name, wide) => ({ [name + 'W']: function (...a) { return wide.call(this, (p, n) => this.wide(p, n), ...a); }, [name + 'A']: function (...a) { return wide.call(this, (p, n) => this.narrow(p, n), ...a); } });
 
@@ -610,7 +612,7 @@ const HERE = new Set(('TlsAlloc TlsGetValue TlsSetValue TlsFree TlsGetValue2 Fls
   + 'QueryPerformanceCounter QueryPerformanceFrequency GetTickCount GetTickCount64 timeGetTime GetSystemTimeAsFileTime GetSystemTimePreciseAsFileTime GetSystemTime GetLocalTime GetTimeZoneInformation FileTimeToSystemTime SystemTimeToFileTime '
   + 'HeapAlloc HeapSize HeapFree HeapReAlloc LocalAlloc LocalFree GlobalAlloc GlobalFree VirtualAlloc VirtualFree VirtualProtect VirtualQuery CoTaskMemAlloc CoTaskMemFree SysAllocString SysFreeString VariantInit VariantClear BCryptGenRandom SystemFunction036 CoCreateGuid UuidCreate '
   + 'EncodePointer DecodePointer MultiByteToWideChar WideCharToMultiByte LCMapStringW LCMapStringA LCMapStringEx GetStringTypeW IsProcessorFeaturePresent GetSystemInfo GetNativeSystemInfo GetProcessAffinityMask SetThreadAffinityMask GlobalMemoryStatusEx GlobalMemoryStatus K32GetProcessMemoryInfo '
-  + 'WSACreateEvent WSACloseEvent WSASetEvent WSAResetEvent WSAGetLastError WSASetLastError htons ntohs htonl ntohl StringFromGUID2 VerSetConditionMask').split(' '));
+  + 'WSACreateEvent WSACloseEvent WSASetEvent WSAResetEvent WSAGetLastError WSASetLastError htons ntohs htonl ntohl StringFromGUID2 VerSetConditionMask').split(' ').concat(SOUNDS));
 const CARD = new Set(Object.keys(DIRECT3D)); // and these where the graphics card is
 const ASKS = 'CreateEventA CreateEventW CreateEventExA CreateEventExW CreateMutexA CreateMutexW CreateSemaphoreA CreateSemaphoreW CloseHandle DuplicateHandle'.split(' '); // may have to go home all the same
 
@@ -852,7 +854,7 @@ export const FUNCTIONS = {
     this.picture(this.windows.get(dc), across, down, this.ptr(9), this.ptr(10), this.arg(5), this.arg(6)); return height; // the page stretches it to the window
   },
 };
-Object.assign(FUNCTIONS, MORE, NETWORK, DRAWING, OBJECTS, DIRECT3D);
+Object.assign(FUNCTIONS, MORE, NETWORK, DRAWING, OBJECTS, DIRECT3D, SOUND);
 FUNCTIONS.WSAWaitForMultipleEvents = function (n, list, all, ms) { this.net?.pull(); return waitMany.call(this, n, list, all, ms); };
 for (const name of [...SYSTEM_WAITS, ...NETWORK_WAITS, ...GRAPHICS_WAITS]) WAITS.add(name);
 WAITS.add('RaiseException'); if (CORE) for (const name of ASKS) WAITS.add(name);

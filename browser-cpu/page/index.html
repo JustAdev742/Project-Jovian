@@ -37,13 +37,16 @@ label { display: block; margin-bottom: .4rem; font-weight: 600; }
 .link { min-height: 2.75rem; padding: .4rem .5rem; margin-left: -.5rem; border: 0; background: none; color: var(--accent); font: inherit; text-decoration: underline; text-underline-offset: .2em; }
 .link:hover { color: var(--accent-hi); text-decoration-thickness: 2px; }
 #whose { overflow-wrap: anywhere; }
-button:focus-visible, .field input:focus-visible, summary:focus-visible, canvas:focus-visible, pre:focus-visible { outline: 3px solid var(--text); outline-offset: 3px; }
+button:focus-visible, .field input:focus-visible, summary:focus-visible, #volume:focus-visible, canvas:focus-visible, pre:focus-visible { outline: 3px solid var(--text); outline-offset: 3px; }
 
 /* While a program runs: its name and the buttons in one bar, and the rest of the tab is its window. */
 #run { position: fixed; inset: 0; display: grid; grid-template: auto minmax(0, 1fr) auto / minmax(0, 1fr); background: var(--bg); }
 header { display: flex; align-items: center; gap: .75rem; padding: .5rem .5rem .5rem 1rem; }
 h2 { flex: 1; min-width: 0; font: 600 1rem/1.4 "IBM Plex Sans", "Segoe UI", system-ui, sans-serif; font-variant-numeric: tabular-nums; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 header button { flex: none; min-height: 2.75rem; padding: .5rem 1rem; font-size: 1rem; }
+#volume { flex: none; width: 8rem; height: 2.75rem; margin: 0; accent-color: var(--accent); cursor: pointer; }
+#mute { min-width: 6rem; } /* as wide with either word */
+@media (max-width: 46rem) { #volume { display: none; } } /* the device has its own keys for it */
 #stage { position: relative; min-height: 0; background: #000; user-select: none; -webkit-user-select: none; }
 canvas { display: block; width: 100%; height: 100%; object-fit: contain; touch-action: none; }
 canvas:focus-visible { outline-offset: -3px; }
@@ -170,7 +173,7 @@ pre { margin-top: .5rem; max-height: 14rem; overflow: auto; padding: .75rem 1rem
 </dialog>
 
 <section id="run" aria-labelledby="name" hidden>
-  <header><h2 id="name" tabindex="-1"></h2><button id="again" class="first" type="button" hidden>Start again</button><button id="full" class="other" type="button">Full screen</button><button id="stop" class="other" type="button">Stop</button></header>
+  <header><h2 id="name" tabindex="-1"></h2><button id="again" class="first" type="button" hidden>Start again</button><button id="mute" class="other" type="button" hidden>Mute</button><input id="volume" type="range" min="0" max="100" step="5" aria-label="Volume" hidden><button id="full" class="other" type="button">Full screen</button><button id="stop" class="other" type="button">Stop</button></header>
   <div id="stage"><canvas id="screen" width="960" height="540" tabindex="0" aria-label="The program’s window"></canvas><div id="touch" role="group" aria-label="Controls for fingers" hidden></div><p id="hint" role="status">Starting…</p></div>
   <details id="log" hidden><summary id="about">What the program printed</summary><pre id="printed" tabindex="0" translate="no"></pre><div class="links"><button id="copylog" class="link" type="button">Copy the details</button></div></details>
 </section>
@@ -179,6 +182,7 @@ pre { margin-top: .5rem; max-height: 14rem; overflow: auto; padding: .75rem 1rem
 import { WRITTEN, SHOWN, BELL, PULSE, FIRST, EACH, PLACES } from './ring.mjs';
 import { paper } from '../brush.mjs';
 import { team } from '../core.mjs';
+import { RATE, room } from '../mixer.mjs';
 import { Ring } from '../wire.mjs';
 import { check, warning } from '../fort.mjs';
 import { Report, clean } from '../report.mjs';
@@ -195,11 +199,30 @@ let once = null, lacks = []; // what was started last, to start it again; and wh
 let worker, crew = [], painter = null, carrier, report = null, ring, label = '', game = false, slow = 0, hold = false, drag = false, dragged = false, next = null, arrived = 0, text = '', first = false, opened = false, loading = false, fingers = false, lit = null, frozen = false;
 
 function end() {
-  void report?.close(); report = null; for (const w of crew) w.terminate(); carrier?.terminate(); painter?.terminate(); crew = []; worker = carrier = painter = null; next = null; pace = asked = null; frozen = false; clearTimeout(slow);
+  void report?.close(); report = null; hush(); for (const w of crew) w.terminate(); carrier?.terminate(); painter?.terminate(); crew = []; worker = carrier = painter = null; next = null; pace = asked = null; frozen = false; clearTimeout(slow);
   navigator.keyboard?.unlock?.(); touch.show(false); lit?.release().catch(() => {}); lit = null;
   if (document.pointerLockElement) document.exitPointerLock();
   if (document.fullscreenElement) document.exitFullscreen();
 }
+/* Sound. The program's voices are mixed on the browser's own sound thread (speaker.mjs). How loud is up to the player, and is
+   remembered. Whatever goes wrong with it, the game goes on without sound. */
+const VOLUME = 'nova-volume', CAN = typeof AudioWorkletNode === 'function'; let sound = null, loud = { volume: 100, muted: false };
+try { const l = JSON.parse(localStorage.getItem(VOLUME)); if (l) loud = { volume: Math.max(0, Math.min(100, +l.volume || 0)), muted: !!l.muted }; } catch { /* as loud as the game makes it */ }
+function speak(memory) {
+  const context = new AudioContext({ sampleRate: RATE, latencyHint: hand ? 'balanced' : 'interactive' }), gain = new GainNode(context, { gain: 0 }), mine = sound = { context, gain, node: null, memory }; volume();
+  context.audioWorklet.addModule('./speaker.mjs').then(() => {
+    if (sound !== mine) return; mine.node = new AudioWorkletNode(context, 'nova', { numberOfInputs: 0, outputChannelCount: [2], processorOptions: { memory, bell: ring.buffer, at: BELL } });
+    mine.node.onprocessorerror = () => report?.add('P2', 'tab-note', 'the sound stopped: its thread failed'); mine.node.connect(gain).connect(context.destination); if (watching) window.sound = mine;
+  }).catch((e) => { console.warn('no sound', e); report?.add('P2', 'tab-note', `no sound: ${e.message}`); });
+}
+function hush() { if (!sound) return; sound.node?.port.postMessage(0); sound.context.close().catch(() => {}); sound = null; $('mute').hidden = $('volume').hidden = true; }
+function volume(news) {
+  if (news) { loud = { ...loud, ...news }; try { localStorage.setItem(VOLUME, JSON.stringify(loud)); } catch { /* it only lasts until the page is closed */ } }
+  const { volume: v, muted } = loud; $('volume').value = v; $('mute').textContent = muted ? 'Unmute' : 'Mute'; $('mute').hidden = $('volume').hidden = !sound;
+  if (sound) sound.gain.gain.setTargetAtTime(muted ? 0 : (v / 100) ** 2, sound.context.currentTime, .015); // squared: half way sounds about half as loud
+}
+$('volume').oninput = () => volume({ volume: +$('volume').value, muted: false }); $('volume').onpointerup = () => setTimeout(() => canvas.focus()); $('mute').onclick = (e) => { volume({ muted: !loud.muted }); if (e.detail) canvas.focus(); }; // after the mouse, the keys belong to the game again
+for (const e of ['pointerdown', 'pointerup', 'keydown']) addEventListener(e, () => { if (sound && sound.context.state !== 'running' && sound.context.state !== 'closed') sound.context.resume().catch(() => {}); }, true); // some browsers only allow it now, and a call may have taken it away
 function trouble(say) { $('wrong').textContent = say ?? ''; $('wrong').hidden = !say; }
 function back(title, say, wrong, detail) {
   end();
@@ -276,6 +299,7 @@ function start(what) {
   const beside = !location.hash.includes('together') && (big || location.hash.includes('beside')) && (navigator.hardwareConcurrency ?? 1) > 2, brush = beside ? paper((pretend ?? navigator.deviceMemory ?? 4) < 4) : null; // drawing gets a processor core of its own (brush.mjs)
   if (brush) painter = new Worker('./painter.mjs', { type: 'module' });
   for (const w of [...crew, painter]) if (w) { w.onmessage = heard; w.onerror = failed; }
+  const desk = CAN ? new SharedArrayBuffer(room(GB >= 8 ? 48 : 24)) : null; if (desk) speak(desk);
   let wire;
   if (nova) { // its connections, in a worker of their own (carrier.mjs)
     wire = { out: Ring.make().buffer, back: Ring.make().buffer }; carrier = new Worker('../carrier.mjs', { type: 'module' });
@@ -285,7 +309,7 @@ function start(what) {
   began = Date.now();
   const own = scene.transferControlToOffscreen(), watch = watching && (/names|quiet/.exec(location.hash)?.[0] ?? true);
   painter?.postMessage({ canvas: own, brush, shared, several: crew.length > 1, watch, name: program.split('/').pop(), size: files.find((f) => f.path === program).size, memory: pretend, phone }, [own]);
-  worker.postMessage({ files, program, args, megabytes, memory: pretend, phone, shape: fingers && big ? Math.max(screen.width, screen.height) / Math.min(screen.width, screen.height) : 0, shared, canvas: painter ? undefined : own, brush, watch, reports: !!report, wire, nova, settings: big ? { ...begin, ...settings(), ...lean(GB, level) } : {} }, painter ? [] : [own]);
+  worker.postMessage({ files, program, args, megabytes, memory: pretend, phone, shape: fingers && big ? Math.max(screen.width, screen.height) / Math.min(screen.width, screen.height) : 0, shared, sound: desk, canvas: painter ? undefined : own, brush, watch, reports: !!report, wire, nova, settings: big ? { ...begin, ...settings(), ...lean(GB, level) } : {} }, painter ? [] : [own]);
 }
 /* A game that stands still: no thread of it had a turn for a while, and there was no new picture. That happens when the device
    has no memory left and moves the game out to its disk. It often goes on after a while, so it is only said, not ended. */
@@ -333,9 +357,10 @@ from(1, 'Escape Digit1 Digit2 Digit3 Digit4 Digit5 Digit6 Digit7 Digit8 Digit9 D
 from(0x1a, 'BracketLeft BracketRight Enter ControlLeft'); letters(0x1e, 'ASDFGHJKL'); from(0x27, 'Semicolon Quote Backquote ShiftLeft Backslash'); letters(0x2c, 'ZXCVBNM');
 from(0x33, 'Comma Period Slash ShiftRight NumpadMultiply AltLeft Space CapsLock F1 F2 F3 F4 F5 F6 F7 F8 F9 F10 NumLock ScrollLock');
 Object.assign(SCAN, { ControlRight: 0x11d, AltRight: 0x138, Home: 0x147, ArrowUp: 0x148, PageUp: 0x149, ArrowLeft: 0x14b, ArrowRight: 0x14d, End: 0x14f, ArrowDown: 0x150, PageDown: 0x151, Insert: 0x152, Delete: 0x153 });
+const pressed = new Map(); // keys that the program thinks are down
 function key(e) {
   const scan = SCAN[e.code]; if (!scan || e.code === 'Tab' || /^(F5|F11|F12)$/.test(e.code) || e.metaKey) return; // Tab still leaves the program, so nobody gets stuck in it
-  e.preventDefault();
+  e.preventDefault(); if (e.type === 'keydown') pressed.set(e.code, [e.keyCode, scan]); else pressed.delete(e.code);
   tell(KEY, e.keyCode, scan, e.type === 'keydown' ? 1 : 0, e.key.length === 1 ? e.key.charCodeAt(0) : { Enter: 13, Escape: 27, Backspace: 8 }[e.key] ?? 0); // keyCode has the numbers Windows uses
 }
 canvas.addEventListener('keydown', key); canvas.addEventListener('keyup', key);
@@ -372,7 +397,11 @@ const button = (e) => {
 canvas.addEventListener('pointerdown', button); canvas.addEventListener('pointerup', button);
 canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 canvas.addEventListener('wheel', (e) => { e.preventDefault(); tell(WHEEL, -Math.sign(e.deltaY) * 120, ...spot(e)); }, { passive: false });
-canvas.addEventListener('focus', () => tell(FOCUS, 1)); canvas.addEventListener('blur', () => tell(FOCUS, 0));
+// Without the focus a game is silent. The bar above it still belongs to it, or nobody could hear how loud the slider makes it.
+canvas.addEventListener('focus', () => tell(FOCUS, 1));
+$('run').addEventListener('focusout', (e) => {
+  if (e.target === canvas) { for (const [k, scan] of pressed.values()) tell(KEY, k, scan, 0, 0); pressed.clear(); } if (!e.relatedTarget?.closest?.('header')) { if (e.relatedTarget !== canvas) tell(FOCUS, 0); }
+});
 // In a game's menus the pointer is the player's again. Back in the game it is caught without a click, if it was before.
 let ours = false; // the browser has caught the pointer, or would have if the game's menu weren't open
 function held(on) {
