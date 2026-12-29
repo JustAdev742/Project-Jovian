@@ -112,13 +112,11 @@ bool Moderation::Banning::IsBanned(UObject* PlayerController)
 		// Compare the stored record's IP field EXACTLY. The old `line.find(IP)` substring-matched the
 		// whole JSON line, so banning 12.34.56.7 also kicked 2.34.56.7, and an IP could match inside
 		// the Username field too.
-		try
 		{
-			auto j = nlohmann::json::parse(line);
-			if (j.contains("IP") && j["IP"].is_string() && j["IP"].get<std::string>() == IP)
+			auto j = nlohmann::json::parse(line, nullptr, false); // a malformed line is ignored
+			if (!j.is_discarded() && j.contains("IP") && j["IP"].is_string() && j["IP"].get<std::string>() == IP)
 				return true;
 		}
-		catch (...) { /* ignore a malformed line */ }
 	}
 
 	return false;

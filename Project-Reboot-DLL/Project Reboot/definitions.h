@@ -43,7 +43,11 @@ namespace Defines
 	// clients through the beacon. A local player never enters that flow, so the host ended up frozen
 	// with no inventory and a match that never started. Running dedicated and joining over the
 	// network uses the path Reboot actually supports.
+#ifdef NOVA_PLAY // [Nova] the browser version: one game runs the match and plays in it (play.h)
+	inline bool bHostCanPlay = true;
+#else
 	inline bool bHostCanPlay = false;
+#endif
 
 	// [Nova] The server's OWN local player controller, remembered at the moment ReadyToStartMatch drops
 	// it from LocalPlayers. After that drop GetLocalPlayerController() returns null, so a guard that

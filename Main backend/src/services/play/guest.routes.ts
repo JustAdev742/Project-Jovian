@@ -44,8 +44,8 @@ export async function guestRoutes(fastify: FastifyInstance): Promise<void> {
   };
 
   /**
-   * GET /nova/api/play/hosts — a tab cannot run a match itself, a PC with the Nova launcher does that for it. This says
-   * whether one is there, before the player waits for a match that nobody can start. Only two numbers, about nobody.
+   * GET /nova/api/play/hosts — a tab runs its own match, unless somebody else's can still be joined. This says whether
+   * there is one. Only numbers, about nobody.
    */
   fastify.get('/nova/api/play/hosts', async (_request, reply) => reply.header('cache-control', 'no-store').send({ ok: true, ...hostsFor('1.10', true) }));
 

@@ -21,7 +21,8 @@
 #include <string>
 #include <unordered_map>
 #include <set>
-#include <MinHook.h>
+#include "hooks.h"
+#include "mem.h"
 #include "definitions.h"
 #include "helper.h"
 #include "server.h"
@@ -132,7 +133,24 @@ namespace NovaModes
 
 	// The function that uses a given text. 7.40's code is encrypted on disk, so no byte pattern can be taken
 	// from the file; the text is not, and Windows' own unwind tables say where the function around it starts.
+	inline uintptr_t SearchFunctionUsing(const wchar_t* Text);
+
 	inline uintptr_t FindFunctionUsing(const wchar_t* Text)
+	{
+		std::string What = "uses ";
+
+		for (auto Letter = Text; *Letter; Letter++)
+			What += char(*Letter);
+
+		const auto Number = Memory::NumberOf(What);
+
+		if (unsigned long long Address; Memory::Recall(Number, Address))
+			return Address;
+
+		return Memory::Remember(Number, SearchFunctionUsing(Text));
+	}
+
+	inline uintptr_t SearchFunctionUsing(const wchar_t* Text)
 	{
 		const auto Base = reinterpret_cast<uint8_t*>(GetModuleHandleW(nullptr));
 		const auto Nt = reinterpret_cast<IMAGE_NT_HEADERS*>(Base + reinterpret_cast<IMAGE_DOS_HEADER*>(Base)->e_lfanew);
@@ -201,7 +219,7 @@ namespace NovaModes
 		if (!bTeams)
 			return;
 
-		__try
+		NOVA_TRY
 		{
 			const uintptr_t Address = FindFunctionUsing(L"PickTeam for [%s] used beacon value [%d]");
 
@@ -217,7 +235,7 @@ namespace NovaModes
 			bTeams = Created == MH_OK && MH_EnableHook(PVOID(Address)) == MH_OK;
 			printf("[Nova] separate teams: %s\n", bTeams ? "installed" : MH_StatusToString(Created));
 		}
-		__except (EXCEPTION_EXECUTE_HANDLER)
+		NOVA_CAUGHT
 		{
 			bTeams = false;
 			printf("[Nova] could not look for PickTeam - leaving teams to the game\n");

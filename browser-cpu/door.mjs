@@ -5,6 +5,7 @@
 //
 // make(port, { send(bytes), end(), fail() }) -> { data(bytes), end(), close() } or null when nothing is behind that port.
 import { createSplitter, plainNames, toStream } from './chat.mjs';
+import { Matchmaker, wantsMatch } from './matchmaker.mjs';
 
 const text = new TextDecoder(), latin = new TextDecoder('latin1'), utf8 = new TextEncoder(), NONE = new Uint8Array(0);
 const join = (a, b) => { if (!a.length) return b; const all = new Uint8Array(a.length + b.length); all.set(a); all.set(b, a.length); return all; };
@@ -22,7 +23,9 @@ export const hello = (asked, headers) => [...new Set(asked.map((s) => s.trim()).
 // What the game reports about itself all the time: Nova's server throws it away, so it does not have to travel.
 const UNREAD = [['POST', '/datarouter/']];
 
-export function doors({ nova, fetch = globalThis.fetch.bind(globalThis), Socket = globalThis.WebSocket, log = () => {} }) {
+// match: starts a match in this tab (see matchmaker.mjs). Without it the player waits for a match on somebody else's computer.
+// elsewhere(): a promise of whether somebody else's match can be joined right now. Then the player is sent there instead.
+export function doors({ nova, fetch = globalThis.fetch.bind(globalThis), Socket = globalThis.WebSocket, log = () => {}, match = null, elsewhere = async () => false }) {
   const base = nova.replace(/\/$/, ''), sockets = base.replace(/^http/, 'ws');
 
   // ---- HTTP: requests come one after another on the same connection, and are answered in that order
@@ -57,7 +60,8 @@ export function doors({ nova, fetch = globalThis.fetch.bind(globalThis), Socket 
       const asked = (headers.get('sec-websocket-protocol') ?? '').split(',').map((s) => s.trim()).filter(Boolean), pass = headers.get('authorization');
       // A page cannot add a line to a WebSocket's hello, except the list of protocols: there go the ones the server needs.
       const list = hello([...asked, 'nova'], { ...(pass && { authorization: pass }), 'user-agent': headers.get('user-agent') ?? '' });
-      const s = socket = new Socket(sockets + path, list); s.binaryType = 'arraybuffer';
+      const own = match && wantsMatch(pass) && !(await elsewhere()); if (closed) return;
+      const s = socket = own ? new Matchmaker(match) : new Socket(sockets + path, list); s.binaryType = 'arraybuffer';
       const early = []; let parts = [], first = 0, up = false;
       socket.take = () => { // what the game says: always scrambled, and perhaps in pieces
         for (;;) {

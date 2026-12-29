@@ -4,11 +4,11 @@ import type { IncomingHttpHeaders, IncomingMessage } from 'http';
 //   - fetch() cannot set User-Agent, which is how the server knows a game's version. The tab sends the game's own as
 //     `x-nova-agent`, and it is put back here, before anything reads it.
 //   - a WebSocket cannot carry headers at all, except the list of subprotocols. The tab adds one entry to that list,
-//     `nova.<base64url of a JSON object>`, with the two headers the server needs.
+//     `nova.<base64url of a JSON object>`, with the headers the server needs.
 // Neither says anything a program could not already send, so nothing here is trusted more than before.
 
 const HELLO = /^nova\.([A-Za-z0-9_-]{1,8192})$/;
-const FROM_HELLO = ['authorization', 'user-agent'] as const;
+const FROM_HELLO = ['authorization', 'user-agent', 'x-nova-relay'] as const; // the last one: a tab that runs a match others can join
 
 /** Is this a player whose game runs in a tab? Such a player can only reach a match through the relay. */
 export const isTab = (headers: IncomingHttpHeaders | Record<string, unknown>): boolean => typeof headers['x-nova-agent'] === 'string';

@@ -1,6 +1,6 @@
 #include "processevent.h"
 #include "helper.h"
-#include <MinHook.h>
+#include "hooks.h"
 #include "inventory.h"
 #include "abilities.h"
 #include "patterns.h"
@@ -18,6 +18,10 @@
 
 #ifdef MILXNOR_H
 #include "milxnor.h"
+#endif
+
+#ifdef NOVA_PLAY
+#include "play.h"
 #endif
 
 // bool ReceivedDestroyed(UObject* Effect, UFunction*, void* Parameters) { return true; }
@@ -41,6 +45,10 @@ bool ServerAcknowledgePossession(UObject* Object, UFunction* Function, void* Par
 
 bool HandleStartingNewPlayer(UObject* Object, UFunction* Function, void* Parameters)
 {
+#ifdef NOVA_PLAY
+	if (NovaPlay::InTheMenu(Object))
+		return false;
+#endif
 	ProcessEventO(Object, Function, Parameters);
 
 	if (!Parameters) // possible?
@@ -48,7 +56,7 @@ bool HandleStartingNewPlayer(UObject* Object, UFunction* Function, void* Paramet
 
 	static int LastTime = 931249515401;
 
-	if (LastTime != Defines::AmountOfRestarts)
+	if (LastTime != Defines::AmountOfRestarts && !Defines::bHostCanPlay) // the first one is the server's own, who does not play
 	{
 		LastTime = Defines::AmountOfRestarts;
 		return false;
@@ -537,6 +545,10 @@ bool ReadyToStartMatch(UObject* GameMode, UFunction* Function, void* Parameters)
 	if (AthenaGameMode && !GameMode->IsA(AthenaGameMode))
 	{
 		static bool bSaid = false;
+#ifdef NOVA_PLAY
+		if (NovaPlay::bInMatch)
+			NovaPlay::BackInTheMenu();
+#endif
 
 		if (!bSaid)
 			std::cout << "[Nova] asked to start a match in the menu - waiting for the island\n";
@@ -1724,7 +1736,7 @@ bool OnGamePhaseChanged(UObject* MatchAnaylitics, UFunction*, void* Parameters)
 
 	std::cout << "Phase: " << (int)Phase << '\n';
 
-	if (Phase == EAthenaGamePhase::EndGame && Defines::bAutoRestartAfterMatch && !Defines::bIsRestarting)
+	if (!Defines::bHostCanPlay && Phase == EAthenaGamePhase::EndGame && Defines::bAutoRestartAfterMatch && !Defines::bIsRestarting)
 	{
 		static bool bRestartQueued = false;
 
@@ -2184,11 +2196,27 @@ bool ServerPlayEmoteItem(UObject* Controller, UFunction*, void* Parameters)
 
 bool SpawnDefaultPawnFor(UObject* GameMode, UFunction*, void* Parameters)
 {
+#ifdef NOVA_PLAY
+	if (NovaPlay::InTheMenu(GameMode))
+		return false;
+#endif
 	struct parmas { UObject* PlayerController; UObject* StartSpot; UObject* Pawn;  };
 
 	auto Params = (parmas*)Parameters;
 
 	std::cout << "[Spawn] SpawnDefaultPawnFor\n";
+
+#ifdef NOVA_PLAY
+	// The player of this game gets their pawn from ServerReadyToStartMatch, like everyone else: with a pickaxe, a hero and the
+	// countdown to the bus. Depending on how long the island took to load, the game asks here first. A pawn made here has none
+	// of that, and then ServerReadyToStartMatch finds a pawn and does nothing.
+	if (Params->PlayerController && Helper::GetLocalPlayerController() == Params->PlayerController)
+	{
+		std::cout << "[Play] the pawn comes with 'ready'\n";
+		Params->Pawn = nullptr;
+		return true;
+	}
+#endif
 
 	// In listen-server mode the host IS a player and must get a pawn like everyone else. Only the
 	// dedicated build skips the local controller (there, it isn't a participant at all) — seeing

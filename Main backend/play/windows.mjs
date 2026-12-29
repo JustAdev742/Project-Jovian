@@ -1,5 +1,6 @@
 // The part of Windows that a program sees: its memory, files, clock, windows and messages. Written from Microsoft's public
 // documentation. A function that is not here stops the program with its name, so it is always clear what is missing.
+import { turns } from './turns.mjs';
 import { CELL, CORE, COUNT, LEFT, MANY, PROCESS, Stop, now } from './core.mjs';
 import { CALL, Common, doze, KIND, LATER, LIFE, THING, USE } from './common.mjs';
 import { THREAD, OWN, OWNS } from './decode.mjs';
@@ -215,11 +216,11 @@ export class Windows {
   learn(o) { // something that every core has to know
     const { m } = this, find = (base) => [...this.libraries.values()].find((l) => l.base === base);
     if (o.file) { if (o.exe) this.exe = o.file; else this.libraries.set(o.file.path, o.file); m.images.push(...o.images); m.wary.push(...o.wary); m.image ??= o.image; if (o.map) m.map ??= { ...o.map, at: o.map.at + CORE * o.map.count * 4 }; }
-    if (o.ready) find(o.ready).ready = true; if (o.quiet) find(o.quiet).quiet = true; if (o.handlers) this.handlers = o.handlers; if (o.called) this.called.set(...o.called); if (o.forget) m.forget(...o.forget); if (o.fixed) { m.fixed = o.fixed; this.paged = true; }
+    if (o.ready) find(o.ready).ready = true; if (o.quiet) find(o.quiet).quiet = true; if (o.handlers) this.handlers = o.handlers; if (o.called) this.called.set(...o.called); if (o.forget) m.forget(...o.forget); if (o.turnable) m.turnable(o.turnable); if (o.turn) m.turn(...o.turn); if (o.fixed) { m.fixed = o.fixed; this.paged = true; }
   }
   loaded(file, find) { // loads a program or a DLL; `news` is what the other cores have to know of it
     const { m } = this, map = m.map, f = m.load(file, find), { base, size, entry, stack, tls } = f, fresh = (l) => l.filter((o) => !this.sent.has(o) && this.sent.add(o)); this.common.mark(base, whole(size), USE.FILE);
-    f.news = { file: { base, size, entry, stack, tls: tls && { calls: tls.calls } }, images: fresh(m.images), wary: fresh(m.wary), image: m.image, map: map ? null : m.map }; return f;
+    f.news = { file: { base, size, entry, stack, tls: tls && { calls: tls.calls } }, images: fresh(m.images), wary: fresh(m.wary), image: m.image, map: map ? null : m.map }; if (!map) f.turns = turns(file, base); return f;
   }
 
   // A DLL that came with the program. Windows' own are never loaded, also where a program brings a copy: they talk to
@@ -344,7 +345,8 @@ export class Windows {
     this.file = this.home + '\\' + name; this.line = `"${this.file}"` + (args ? ' ' + args : '');
     this.set64(PROCESS + 0x10, exe.base); this.own(exe); this.modules.begin(exe, this.file); for (const lib of this.libraries.values()) this.modules.add(lib, lib.path);
     if (m.wary.length) this.page();
-    this.common.tell({ ...exe.news, exe: true }); delete exe.news;
+    const turnable = this.host.turns?.(exe) ?? exe.turns; if (turnable.length) m.turnable(turnable); // before the first of its functions is translated
+    this.common.tell({ ...exe.news, turnable, exe: true }); delete exe.news;
     this.thread(Math.max(1 << 20, exe.stack), { body: async () => {
       m.regs[4] = BigInt(main.stack);
       await this.start();
@@ -378,8 +380,20 @@ export class Windows {
   post(w, message, a = 0, b = 0, more) { this.queue.push({ to: this.windows.get(w?.id)?.thread ?? this.me.id, w: w?.id ?? 0, message, a, b, more, time: performance.now() - this.began }); }
   spot(x, y) { return ((y & 0xffff) << 16) | (x & 0xffff); }
   held() { const k = this.keys; return (k[1] >> 7) | ((k[2] >> 7) << 1) | ((k[16] >> 7) << 2) | ((k[17] >> 7) << 3) | ((k[4] >> 7) << 4); }
+  // A DLL for a program that is already running, on a thread of its own: Nova's match server, when the player's game is going
+  // to run the match it plays in. Each match has a copy of its own.
+  bring(path) {
+    this.libraries.delete(dllName(path)); // the one of the match before has stopped, and is not used again: a fresh one knows nothing of it
+    this.thread(1 << 20, { body: async () => {
+      this.m.regs[4] = BigInt(this.me.stack);
+      try { if (!this.library(path)) throw new Error('it is not there'); await this.start(); } catch (e) { if (e instanceof Ended || e instanceof Exit) throw e; this.notice('match', `the match server would not start: ${e.message}`); this.host.brought?.(e.message); return 1; }
+      this.host.brought?.(''); return 0;
+    } });
+  }
+
   // Something the player did, from the page: turns into the messages Windows would send.
   happened(e) {
+    if (e.kind === 'match') { this.bring(this.host.match); return; }
     const w = this.focus; if (!w) return;
     switch (e.kind) {
       case 'key': {
@@ -604,7 +618,7 @@ const register = (text, proc, name) => function (p) { const n = this.u64(p + nam
 const className = (text, p) => (p < 65536 ? p : text(p).toLowerCase());
 
 // What runs on the core that calls it: these need only the program's memory, the thread's own block and what all cores share.
-const HERE = new Set(('TlsAlloc TlsGetValue TlsSetValue TlsFree TlsGetValue2 FlsAlloc FlsGetValue FlsSetValue FlsFree FlsGetValue2 GetCurrentThreadId GetLastError SetLastError '
+const HERE = new Set(('NovaTurn GetModuleHandleA GetModuleHandleW TlsAlloc TlsGetValue TlsSetValue TlsFree TlsGetValue2 FlsAlloc FlsGetValue FlsSetValue FlsFree FlsGetValue2 GetCurrentThreadId GetLastError SetLastError '
   + 'InitializeCriticalSection InitializeCriticalSectionAndSpinCount InitializeCriticalSectionEx DeleteCriticalSection EnterCriticalSection LeaveCriticalSection TryEnterCriticalSection InitializeSRWLock AcquireSRWLockExclusive AcquireSRWLockShared ReleaseSRWLockExclusive ReleaseSRWLockShared '
   + 'TryAcquireSRWLockExclusive TryAcquireSRWLockShared InitializeConditionVariable WakeConditionVariable WakeAllConditionVariable SleepConditionVariableCS SleepConditionVariableSRW WaitOnAddress WakeByAddressSingle WakeByAddressAll CreateEventA CreateEventW CreateEventExA CreateEventExW SetEvent ResetEvent '
   + 'CreateMutexA CreateMutexW ReleaseMutex CreateSemaphoreA CreateSemaphoreW ReleaseSemaphore WaitForSingleObject WaitForSingleObjectEx WaitForMultipleObjects WaitForMultipleObjectsEx Sleep SleepEx SwitchToThread InitOnceExecuteOnce InitOnceInitialize InitOnceBeginInitialize InitOnceComplete '
@@ -614,7 +628,7 @@ const HERE = new Set(('TlsAlloc TlsGetValue TlsSetValue TlsFree TlsGetValue2 Fls
   + 'EncodePointer DecodePointer MultiByteToWideChar WideCharToMultiByte LCMapStringW LCMapStringA LCMapStringEx GetStringTypeW IsProcessorFeaturePresent GetSystemInfo GetNativeSystemInfo GetProcessAffinityMask SetThreadAffinityMask GlobalMemoryStatusEx GlobalMemoryStatus K32GetProcessMemoryInfo '
   + 'WSACreateEvent WSACloseEvent WSASetEvent WSAResetEvent WSAGetLastError WSASetLastError htons ntohs htonl ntohl StringFromGUID2 VerSetConditionMask').split(' ').concat(SOUNDS));
 const CARD = new Set(Object.keys(DIRECT3D)); // and these where the graphics card is
-const ASKS = 'CreateEventA CreateEventW CreateEventExA CreateEventExW CreateMutexA CreateMutexW CreateSemaphoreA CreateSemaphoreW CloseHandle DuplicateHandle'.split(' '); // may have to go home all the same
+const ASKS = 'CreateEventA CreateEventW CreateEventExA CreateEventExW CreateMutexA CreateMutexW CreateSemaphoreA CreateSemaphoreW CloseHandle DuplicateHandle GetModuleHandleA GetModuleHandleW'.split(' '); // may have to go home all the same
 
 // Functions during which others may go on, or that call the program back: these are the ones that may return a promise.
 const LEAPS = new Set(['RaiseException']);
@@ -637,7 +651,7 @@ export const FUNCTIONS = {
   FreeEnvironmentStringsW(p) { this.release(p); return TRUE; },
   GetEnvironmentVariableW(name, to, room) { const v = this.variables.get(this.wide(name)); if (v === undefined) return this.fail(203); if (v.length >= room) return v.length + 1; this.putWide(to, v); return v.length; },
   SetEnvironmentVariableW(name, value) { if (value) this.variables.set(this.wide(name), this.wide(value)); else this.variables.delete(this.wide(name)); return TRUE; },
-  ...both('GetModuleHandle', function (text, p) { if (!p) return this.exe.base; return this.module(text(p), false) || this.fail(NO_MODULE); }),
+  ...both('GetModuleHandle', function (text, p) { if (!p) return this.exe.base; if (CORE) return this.far(); return this.module(text(p), false) || this.fail(NO_MODULE); }),
   GetModuleHandleExW(flags, p, to) { const a = flags & 4 ? [...this.libraries.values()].find((l) => p >= l.base && p < l.base + l.size)?.base ?? this.exe.base : p ? this.module(this.wide(p), false) : this.exe.base; this.set64(to, a); return a ? TRUE : this.fail(NO_MODULE); },
   GetModuleFileNameW(h, to, room) { const s = ([...this.libraries.values()].find((l) => l.base === h)?.path ?? this.file).slice(0, room - 1); this.putWide(to, s); return s.length; },
   GetModuleFileNameA(h, to, room) { const s = this.file.slice(0, room - 1); this.putNarrow(to, s); return s.length; },
@@ -702,6 +716,11 @@ export const FUNCTIONS = {
     return this.region(n);
   },
   VirtualFree(p, n, how) { if (how & 0x8000) this.release(p); return TRUE; },
+  // Not a function of Windows: how Nova's match server (Project-Reboot-DLL, tab.cpp) answers for a function of the game.
+  // Gives back where the game's own is from now on, and 1, or 2 when some calls to it may have been made direct already.
+  GetThreadDesktop: () => 0x40, // there is one, and it is not looked at
+  NovaTell(phase, players) { this.host.told?.(phase, players); return TRUE; }, // the match server: how its match is going
+  NovaTurn(a, to, own) { const early = this.m.far.has(a); this.m.turn(a, to); this.common.tell({ turn: [a, to] }); if (own) this.set64(own, this.m.far.get(a)); if (!early) this.notice('redirect', `a function was redirected that is not in turns.mjs: ${(a - this.exe.base).toString(16)}`); return early ? 1 : 2; },
   VirtualProtect(p, n, how, old) { this.set32(old, 4); const all = [p - (p % 4096), Math.ceil((p + n) / 4096) * 4096]; this.m.forget(...all); if (CORE || this.spread) this.common.tell({ forget: all }); return TRUE; },
   VirtualQuery(p, to, n) { return this.query(p, to, n); },
 

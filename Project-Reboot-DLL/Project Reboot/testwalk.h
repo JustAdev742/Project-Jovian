@@ -8,7 +8,7 @@
 #include <cmath>
 #include <format>
 #include <iostream>
-#include <MinHook.h>
+#include "hooks.h"
 #include "helper.h"
 #include "patterns.h"
 #include "perf.h"

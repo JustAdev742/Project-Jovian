@@ -57,6 +57,8 @@ export class Net {
     if (s.other) { if (!s.other.gone) this.came(s.other, data.slice()); return; }
     for (let k = 0; k < data.length; k += PIECE) this.out.push(s.id, DATA, data.subarray(k, k + PIECE));
   }
+  // A port the program chose itself: there others may speak first. The carrier hears of it when this tab can run a match.
+  waits(s) { if (!s.id && this.w.host.match) { s.id = this.next++; this.open.set(s.id, s); this.out.push(s.id, OPEN, text.encode(`${UDP} ${s.port}`)); } }
   // A datagram that leaves the program. When there is no room it is lost, which may happen to any datagram.
   away(s, [ip, port], data) {
     if (!s.id) { s.id = this.next++; this.open.set(s.id, s); this.out.push(s.id, OPEN, text.encode(UDP)); }
@@ -121,7 +123,7 @@ export const NETWORK = {
   bind: about(function (n, s, p, length) {
     const at = address(this, p, length); if (!at) return this.fail(10014, ERROR); if (s.bound) return this.fail(E.BAD, ERROR);
     const key = s.kind === DGRAM ? 'u' + at[1] : at[1]; if (at[1] && n.ports.has(key)) return this.fail(E.USED, ERROR);
-    n.take(s, at[1]); s.at = at[0]; if (s.kind === DGRAM) n.ports.set('u' + s.port, s); return 0;
+    n.take(s, at[1]); s.at = at[0]; if (s.kind === DGRAM) { n.ports.set('u' + s.port, s); if (at[1]) n.waits(s); } return 0;
   }),
   listen: about(function (n, s) { if (s.kind !== STREAM) return this.fail(10045, ERROR); if (!s.bound) return this.fail(E.BAD, ERROR); if (!s.queue) { s.queue = []; n.ports.set(s.port, s); } return 0; }),
   accept: about(function (n, s, p, length) {

@@ -28,7 +28,7 @@ export class Saved {
     this.m = machine; this.box = box; this.end = 0; this.cells = 0; this.at = new Map(); this.pieces = 0; this.used = 0; machine.saved = this;
     if (box) try { this.read(); } catch { this.at.clear(); this.end = 0; this.pieces = 0; box.cut(0); }
   }
-  get same() { const m = this.m.map; return m ? [m.start, m.low, m.count, m.at].join() : ''; }
+  get same() { const m = this.m.map; return m ? [m.start, m.low, m.count, m.at].join() + this.m.farList : ''; }
 
   // ---- while the program runs
   about(f, facts) { const p = parts(f); return { address: f.address, parts: p, sum: sum(this.m.bytes, p), facts, group: 0 }; }
@@ -54,7 +54,7 @@ export class Saved {
       for (const g of kin) if (!m.slots.has(g.address)) {
         m.slots.set(g.address, o.first + g.n); m.facts.set(g.address, g.facts); m.called.add(g.address);
         m.spans.set(g.address, [g.parts[0], g.parts.at(-1)]);
-        const cell = m.cell(g.address); if (cell) m.view.setUint32(cell, o.first + g.n, true);
+        m.aim(g.address, o.first + g.n);
         this.used++;
       }
       return true;

@@ -5,6 +5,7 @@
 #include <set>
 #include <intrin.h>
 #include "definitions.h"
+#include "hooks.h"
 
 std::string FName::ToString()
 {
@@ -36,11 +37,11 @@ bool TryNameToString(FName* Name, std::string* Out)
 	if (!Name || !Out)
 		return false;
 
-	__try
+	NOVA_TRY
 	{
 		return NameToStringInner(Name, Out);
 	}
-	__except (EXCEPTION_EXECUTE_HANDLER)
+	NOVA_CAUGHT
 	{
 		// The crash handler in dllmain.cpp is a VECTORED handler, so it already ran and wrote
 		// crash.log/crash.dmp before we got here. That is deliberate: we still want the evidence, we

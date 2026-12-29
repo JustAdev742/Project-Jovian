@@ -75,7 +75,7 @@ const withCobalt = injecting ? ['--with-cobalt'] : [];
 const compile = (name, out) => execFileSync('rustc', ['--edition', '2021', '-O', '-o', out, fileURLToPath(new URL(name, import.meta.url))], { stdio: 'inherit' });
 compile('hidden.rs', runner);
 if (hosting) compile('inject.rs', path.join(work, 'inject.exe'));
-const reboot = path.join(root, 'Project-Reboot-DLL/x64/Release/Project Reboot.dll');
+const reboot = process.env.NOVA_TEST_REBOOT || path.join(root, 'Project-Reboot-DLL/x64/Release/Project Reboot.dll'); // another one: a build for a test
 if (hosting && !fs.existsSync(reboot)) { console.error('no built match server'); process.exit(2); }
 const joinDll = path.join(path.dirname(reboot), 'nova-join-test.dll');
 if (joining && !fs.existsSync(joinDll)) { console.error('no test-only DLL to join with'); process.exit(2); }

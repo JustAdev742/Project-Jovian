@@ -77,7 +77,7 @@ dialog h2 { font-size: 1.375rem; white-space: normal; }
 dialog p { margin-top: .75rem; color: var(--text-2); }
 dialog ol, main ol { margin: 1rem 0 0; padding-left: 1.4rem; color: var(--text-2); } li { margin-top: .5rem; padding-left: .25rem; } li::marker { color: var(--text); font-weight: 600; } li b { color: var(--text); font-weight: 600; overflow-wrap: anywhere; }
 #bring > p:first-child { margin-top: 0; } main ol + .field { margin-top: 1.5rem; }
-#share-code { margin-top: 1.5rem; min-height: 1.1em; color: var(--text); font: 700 clamp(2.5rem, 12vw, 3.5rem)/1.1 Archivo, "Segoe UI", system-ui, sans-serif; font-variant-numeric: tabular-nums; letter-spacing: .04em; white-space: nowrap; }
+#share-qr { display: block; width: min(15rem, 100%); aspect-ratio: 1; margin: 1.25rem auto 0; border-radius: .5rem; } #share-type b { color: var(--text); font-weight: 600; overflow-wrap: anywhere; } #share-code { font-size: 1.25rem; font-variant-numeric: tabular-nums; letter-spacing: .04em; white-space: nowrap; }
 #code { font-size: 1.5rem; font-variant-numeric: tabular-nums; letter-spacing: .12em; }
 details { margin-top: 1.5rem; color: var(--text-2); }
 #run details { margin: 0; padding: .5rem 1rem; }
@@ -88,7 +88,7 @@ pre { margin-top: .5rem; max-height: 14rem; overflow: auto; padding: .75rem 1rem
 <body>
 <main id="start">
   <h1 id="title" tabindex="-1">Fortnite 1.10, inside this tab</h1>
-  <p id="say">Your own copy of the game runs in this tab. It isn’t streamed, and nothing gets installed.</p>
+  <p id="say">Your own copy of the game runs in this tab, and so do your matches. Nothing is streamed or installed.</p>
   <p id="wrong" class="wrong" role="alert" hidden></p>
   <p id="looking" role="status">Looking for your game…</p>
 
@@ -100,8 +100,8 @@ pre { margin-top: .5rem; max-height: 14rem; overflow: auto; padding: .75rem 1rem
 
   <form id="bring" novalidate hidden>
     <p>You need your own copy of Fortnite 1.10. If it’s on your computer, Nova sends the part this device needs, straight over your Wi-Fi.</p>
-    <ol><li>On your computer, open this page and save your game there.</li><li>Choose “Put it on my phone”. You get a code.</li></ol>
-    <div class="field"><label for="code">Code from your computer</label><input id="code" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="7" aria-describedby="code-wrong code-more"><p id="code-wrong" class="wrong"></p><p id="code-more">Both devices need to be on the same Wi-Fi. The game needs about 1.8 GB here.</p></div>
+    <ol><li>On your computer, open this page and save your game there.</li><li>Choose “Put it on my phone”.</li><li>Point this phone’s camera at the code you see, or type its six numbers here.</li></ol>
+    <div class="field"><label for="code">Code from your computer</label><input id="code" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="7" aria-describedby="code-wrong code-more"><p id="code-wrong" class="wrong"></p><p id="code-more">Both devices need to be on the same Wi-Fi. The game needs about 2.2 GB here.</p></div>
     <button id="fetch" class="first" type="submit">Get the game</button>
     <p id="reaching" role="status"></p>
     <div class="links"><button id="fromfile" class="link" type="button">Open a copy from a file…</button><button id="ownfolder" class="link" type="button">Choose a folder on this device…</button></div>
@@ -128,9 +128,9 @@ pre { margin-top: .5rem; max-height: 14rem; overflow: auto; padding: .75rem 1rem
 
   <form id="guest" novalidate hidden>
     <div class="field"><label for="nick">Your name in the match (optional)</label><input id="nick" name="nickname" type="text" autocomplete="nickname" autocapitalize="none" spellcheck="false" maxlength="16" aria-describedby="nick-wrong nick-more"><p id="nick-wrong" class="wrong"></p><p id="nick-more">You play as a guest. Your locker, stats and friends aren’t saved.</p></div>
-    <button id="play" class="first" type="submit">Play</button>
+    <div class="row"><button id="play" class="first" type="submit">Play</button><button class="other tophone" type="button" hidden>Put it on my phone…</button></div>
     <p id="waiting" role="status"></p>
-    <div class="links"><button id="sign" class="link" type="button">Sign in to keep your progress</button><button class="link tophone" type="button" hidden>Put it on my phone…</button><button id="delete" class="link" type="button" hidden>Delete the saved game</button></div>
+    <div class="links"><button id="sign" class="link" type="button">Sign in to keep your progress</button><button id="delete" class="link" type="button" hidden>Delete the saved game</button></div>
   </form>
 
   <form id="account" novalidate hidden>
@@ -143,10 +143,9 @@ pre { margin-top: .5rem; max-height: 14rem; overflow: auto; padding: .75rem 1rem
 
   <div id="mine" hidden>
     <p id="whose"></p>
-    <div class="row"><button id="go" class="first" type="button">Play</button></div>
-    <div class="links"><button class="link tophone" type="button" hidden>Put it on my phone…</button><button id="leave" class="link" type="button">Sign out</button></div>
+    <div class="row"><button id="go" class="first" type="button">Play</button><button class="other tophone" type="button" hidden>Put it on my phone…</button></div>
+    <div class="links"><button id="leave" class="link" type="button">Sign out</button></div>
   </div>
-  <p id="hosts" role="status" hidden></p>
 
   <details id="report" hidden><summary>Details</summary><pre id="detail" tabindex="0" translate="no"></pre><div class="links"><button id="copy" class="link" type="button">Copy the details</button></div></details>
   <details id="more" hidden><summary>Other programs</summary><div class="row"><button id="hills" class="other" type="button">Start Nova Hills</button><button id="lanterns" class="other" type="button">Start Nova Lanterns</button><button id="open" class="other" type="button">Open a program…</button></div></details>
@@ -164,8 +163,11 @@ pre { margin-top: .5rem; max-height: 14rem; overflow: auto; padding: .75rem 1rem
 
 <dialog id="share" aria-labelledby="share-title">
   <h2 id="share-title">Put the game on your phone</h2>
-  <ol id="share-steps"><li>Connect your phone to the same Wi-Fi as this computer.</li><li>On your phone, open <b id="share-where"></b> in Chrome.</li><li>Type this code there:</li></ol>
-  <p id="share-code"></p>
+  <div id="share-steps">
+    <p>Connect your phone to the same Wi-Fi as this computer. Then point its camera at this code and open the link. The rest happens by itself.</p>
+    <svg id="share-qr" role="img" aria-label="QR code that opens this page on your phone" shape-rendering="crispEdges"><rect width="100%" height="100%" fill="#fff"/><path fill="#0a0c10"/></svg>
+    <p id="share-type">Camera won’t scan it? Open <b id="share-where"></b> on your phone and type <b id="share-code"></b></p>
+  </div>
   <progress id="sent" max="1" value="0" aria-labelledby="share-say" hidden></progress>
   <p id="share-say" class="numbers" role="status"></p>
   <div class="row"><button id="share-again" class="first" type="button" hidden>Get a new code</button><button id="share-close" class="other" type="button">Close</button></div>
@@ -189,6 +191,7 @@ import { Report, clean } from '../report.mjs';
 import * as folder from './folder.mjs';
 import * as pack from '../pack.mjs';
 import { give, take, toFile, fromFile } from './share.mjs';
+import { drawn as qr } from './qr.mjs';
 import { Pace } from './pace.mjs';
 import { KEYS, Touch } from './touch.mjs';
 const $ = (id) => document.getElementById(id), canvas = $('screen'), pen = canvas.getContext('2d', { alpha: false });
@@ -265,6 +268,8 @@ function start(what) {
   const heard = ({ data: m }) => {
     if (m.pace !== undefined && game && first) { fit(...m.pace); if (watching) (window.paced ??= []).push([Math.round(performance.now() / 1000), +m.pace[0].toFixed(1), pace?.at ?? 0, +m.pace[1].toFixed(2)]); }
     else if (m.fit) tell(SIZE, ...m.fit);
+    else if (m.told) carrier?.postMessage({ how: m.told });
+    else if (m.brought !== undefined) { carrier?.postMessage({ match: m.brought }); if (m.brought) report?.add('P1', 'tab-match', `The match server would not start: ${m.brought}`); }
     if (m.drawn) { window.drawn = m.drawn; if (canvas.width !== m.width || canvas.height !== m.height) { canvas.width = m.width; canvas.height = m.height; } if (scene.hidden) { scene.hidden = false; $('stage').className = ''; first = true; loading = false; hint(); } }
     else if (m.team) crew.forEach((w, k) => { if (k) w.postMessage(k === 1 ? { ...m.team, canvas: m.canvas } : m.team, k === 1 && m.canvas ? [m.canvas] : []); });
     else if (m.ready) { if (++ready === crew.length) worker.postMessage({ ready: true }); }
@@ -286,7 +291,7 @@ function start(what) {
     else if (m.open) { opened = true; const bare = m.open.bare && scene.hidden; $('stage').className = bare ? 'bare' : ''; $('name').textContent = bare ? label : m.open.title || label; /* later on, a window without a frame is the game in full screen */ canvas.width = m.open.width; canvas.height = m.open.height; loading = game && scene.hidden && !m.open.bare; hint(); }
     else if (m.title !== undefined) { if ($('stage').className !== 'bare') $('name').textContent = m.title || label; }
     else if (m.hold !== undefined) held(m.hold);
-    else if (m.print !== undefined) { text = (text + m.print).slice(-200000); if (!game) { $('printed').textContent = text; $('log').hidden = false; } }
+    else if (m.print !== undefined) { text = (text + m.print).slice(-200000); if (watching) window.printed = text; if (!game) { $('printed').textContent = text; $('log').hidden = false; } }
     else if (m.ended !== undefined) back('The program has ended', opened ? 'Start it again, or open another one.' : `It ran to the end${m.ended ? ` with code ${m.ended}` : ''}.`, '', text);
     else if (m.stopped) {
       report?.add('P1', 'tab-stopped', `${label} stopped in a tab after ${Math.round((Date.now() - began) / 1000)} s: ${m.stopped}`);
@@ -303,13 +308,14 @@ function start(what) {
   let wire;
   if (nova) { // its connections, in a worker of their own (carrier.mjs)
     wire = { out: Ring.make().buffer, back: Ring.make().buffer }; carrier = new Worker('../carrier.mjs', { type: 'module' });
-    carrier.postMessage({ ...wire, bell: shared, at: BELL, ...(direct ? { nova: location.origin, token: what.who.token } : { url: `${location.origin.replace('http', 'ws')}/net` }) });
+    carrier.postMessage({ ...wire, bell: shared, at: BELL, ...(direct ? { nova: location.origin, token: what.who.token, hosts: what.match && GAME.version } : { url: `${location.origin.replace('http', 'ws')}/net` }) });
+    carrier.onmessage = ({ data: m }) => { if (m.match) tell(MATCH); }; // Play was pressed: this tab runs the match itself
     if (server) report = new Report({ nova: server, token: what.who.token });
   }
   began = Date.now();
   const own = scene.transferControlToOffscreen(), watch = watching && (/names|quiet/.exec(location.hash)?.[0] ?? true);
   painter?.postMessage({ canvas: own, brush, shared, several: crew.length > 1, watch, name: program.split('/').pop(), size: files.find((f) => f.path === program).size, memory: pretend, phone }, [own]);
-  worker.postMessage({ files, program, args, megabytes, memory: pretend, phone, shape: fingers && big ? Math.max(screen.width, screen.height) / Math.min(screen.width, screen.height) : 0, shared, sound: desk, canvas: painter ? undefined : own, brush, watch, reports: !!report, wire, nova, settings: big ? { ...begin, ...settings(), ...lean(GB, level) } : {} }, painter ? [] : [own]);
+  worker.postMessage({ files, program, args, megabytes, memory: pretend, phone, shape: fingers && big ? Math.max(screen.width, screen.height) / Math.min(screen.width, screen.height) : 0, shared, sound: desk, canvas: painter ? undefined : own, brush, watch, reports: !!report, wire, nova, match: what.match, settings: big ? { ...begin, ...settings(), ...lean(GB, level) } : {} }, painter ? [] : [own]);
 }
 /* A game that stands still: no thread of it had a turn for a while, and there was no new picture. That happens when the device
    has no memory left and moves the game out to its disk. It often goes on after a while, so it is only said, not ended. */
@@ -337,7 +343,7 @@ requestAnimationFrame(function show() {
 });
 
 /* What the player does, into the shared memory. The order of the kinds is the one in worker.mjs. */
-const KEY = 0, MOVE = 1, BUTTON = 2, WHEEL = 3, FOCUS = 4, SIZE = 5;
+const KEY = 0, MOVE = 1, BUTTON = 2, WHEEL = 3, FOCUS = 4, SIZE = 5, MATCH = 7;
 let pace = null, asked = null; // the picture's size follows the device's speed (pace.mjs). asked: the size the game was last told
 function fit(ms, share) {
   const { width, height } = canvas; if (asked && (asked.width !== width || asked.height !== height) && ++asked.waits < 30) return; // it is still changing, and a game that loads takes its time
@@ -461,7 +467,7 @@ grass.DiscardDataOnLoad=1
 !TextureLODGroups=ClearArray
 ${WORLD.map((g) => `+TextureLODGroups=(Group=TEXTUREGROUP_${g},MinLODSize=1,MaxLODSize=${side},LODBias=0,MinMagFilter=linear,MipFilter=point)`).join('\n')}
 `}) }; };
-const GAME = { name: 'Fortnite', first: { 'C:\\Users\\Player\\AppData\\Local\\FortniteGame\\Saved\\Config\\WindowsClient\\GameUserSettings.ini': LIGHT }, program: 'FortniteGame/Binaries/Win64/FortniteClient-Win64-Shipping.exe', megabytes: 512, big: true, args: '-epicapp=Fortnite -epicenv=Prod -epiclocale=en-us -epicportal -skippatchcheck -nobe -fromfl=eac -fltoken=3db3ba5dcbd2e16703f3978d' };
+const GAME = { name: 'Fortnite', version: '1.10', first: { 'C:\\Users\\Player\\AppData\\Local\\FortniteGame\\Saved\\Config\\WindowsClient\\GameUserSettings.ini': LIGHT }, program: 'FortniteGame/Binaries/Win64/FortniteClient-Win64-Shipping.exe', megabytes: 512, big: true, args: '-epicapp=Fortnite -epicenv=Prod -epiclocale=en-us -epicportal -skippatchcheck -nobe -fromfl=eac -fltoken=3db3ba5dcbd2e16703f3978d' };
 // Two homes for this page. On the player's own PC (serve.mjs) its server offers the game and carries the connections.
 // On Nova's server the player brings the game, and the tab does everything itself (`direct`). Either way the game's files
 // are the player's own and stay on their device.
@@ -476,16 +482,9 @@ let pieces; const known = async () => (pieces ??= await fetch('./pieces-1.10.jso
 const size = (n) => (n >= 1e9 ? `${(n / 1e9).toFixed(1)} GB` : `${Math.max(1, Math.round(n / 1e6))} MB`), HALF = 0.47; // HALF: what 1.10 becomes, measured on the whole of it
 
 const VIEWS = ['looking', 'add', 'bring', 'found', 'saving', 'paused', 'guest', 'account', 'mine'];
-function view(name) { for (const id of VIEWS) $(id).hidden = id !== name; $('hosts').hidden = name !== 'guest' && name !== 'mine'; if (!$('hosts').hidden) void hosts(); }
-// A tab plays a match, but a PC with the Nova launcher runs it. Whether one is there is better known before waiting for it.
-let hostsAt = 0; // when that was asked last
-async function hosts() {
-  if (!direct || worker || document.hidden || $('hosts').hidden || Date.now() - hostsAt < 20000) return; hostsAt = Date.now();
-  let r = null; try { r = await (await fetch('/nova/api/play/hosts')).json(); } catch { /* then nothing is said about it */ }
-  $('hosts').textContent = !r?.ok ? '' : r.ready + r.open ? 'A PC is online to run your match.' : 'No PC is online to run a match right now. You can still visit the lobby. Matches start once someone opens the Nova launcher on a PC that has 1.10.';
-}
-setInterval(hosts, 60000); document.addEventListener('visibilitychange', hosts);
+function view(name) { for (const id of VIEWS) $(id).hidden = id !== name; }
 function ready() { // there is a game: who plays?
+  if (direct) void runs();
   for (const b of document.querySelectorAll('.tophone')) b.hidden = !(direct && source.saved && !hand && globalThis.RTCPeerConnection);
   if (account) { $('whose').textContent = `Signed in as ${account.displayName}.`; view('mine'); } else { $('delete').hidden = !source.saved; view('guest'); }
 }
@@ -525,7 +524,7 @@ $('straight').onclick = () => { trouble(''); source = brought; ready(); (account
 // ---- saving it, compressed (keeper.mjs)
 let awake = null;
 function far(what) { // -> says how much is done, and once it is known, how long it still takes
-  let from = 0, begun = 0; return (part) => { if (!from) { from = performance.now(); begun = part; } const spent = (performance.now() - from) / 1000, left = spent > 5 && part > begun ? (1 - part) * spent / (part - begun) : 0; return `${what}: ${Math.floor(part * 100)}%${left ? `, about ${left < 90 ? 'a minute' : `${Math.round(left / 60)} minutes`} left` : ''}`; };
+  let from = 0, begun = 0; return (part) => { if (!from) { from = performance.now(); begun = part; } const spent = (performance.now() - from) / 1000, left = spent > 5 && part > begun ? (1 - part) * spent / (part - begun) : 0; return `${what}: ${Math.floor(part * 100)}%${left ? `, ${left < 45 ? 'less than a minute' : left < 90 ? 'about a minute' : `about ${Math.round(left / 60)} minutes`} left` : ''}`; };
 }
 function waiting() { // the screen while the copy is made
   view('saving'); trouble(''); $('bar').value = 0; $('doing').textContent = 'Getting ready…'; $('pause').focus();
@@ -555,13 +554,13 @@ $('delete').onclick = $('drop').onclick = () => void remove();
 // ---- between the player's own devices (share.mjs)
 function send(how) { // on the computer. how: give, or toFile
   sharing?.stop(); const tell = far(how === give ? 'Sending the game' : 'Writing the file'), line = (t) => { $('share-say').textContent = t; }; let mine = null, wrong = false;
-  $('share-steps').hidden = $('share-code').hidden = how !== give; $('sent').hidden = true; $('sent').value = 0; $('share-again').hidden = true; $('share-code').textContent = ''; line(how === give ? 'Getting a code…' : 'Getting ready…');
+  $('share-steps').hidden = true; $('sent').hidden = true; $('sent').value = 0; $('share-again').hidden = true; line(how === give ? 'Getting a code…' : 'Getting ready…');
   const say = (m) => {
     if (mine !== sharing) return;
-    if (m.code) { $('share-code').textContent = `${m.code.slice(0, 3)}\u00a0${m.code.slice(3)}`; line('Waiting for your phone. The code works for ten minutes.'); }
+    if (m.code) { const { size, path } = qr(`${location.origin}${location.pathname}#${m.code}`); $('share-qr').setAttribute('viewBox', `0 0 ${size} ${size}`); $('share-qr').querySelector('path').setAttribute('d', path); $('share-code').textContent = `${m.code.slice(0, 3)}\u00a0${m.code.slice(3)}`; $('share-steps').hidden = false; line('Waiting for your phone. The code works for ten minutes.'); }
     else if (m.reaching) line('Connecting…');
-    else if (m.joined || m.part >= 0) { $('share-steps').hidden = $('share-code').hidden = true; $('sent').hidden = false; $('sent').value = m.part ?? 0; line(m.joined ? 'Connected. Getting ready…' : tell(m.part)); }
-    else if (m.done || m.wrong) { wrong = !!m.wrong; sharing = null; $('sent').hidden = true; $('share-steps').hidden = $('share-code').hidden = true; line(m.wrong ?? (m.file ? `${m.file} is saved. Copy it to your phone, open this page there and choose “Open a copy from a file”.` : 'The game is on your phone. You can close this and play there.')); $('share-again').hidden = !wrong; }
+    else if (m.joined || m.part >= 0) { $('share-steps').hidden = true; $('sent').hidden = false; $('sent').value = m.part ?? 0; line(m.joined ? 'Connected. Getting ready…' : tell(m.part)); }
+    else if (m.done || m.wrong) { wrong = !!m.wrong; sharing = null; $('sent').hidden = true; $('share-steps').hidden = true; line(m.wrong ?? (m.file ? `${m.file} is saved. Copy it to your phone, open this page there and choose “Open a copy from a file”.` : 'The game is on your phone. You can close this and play there.')); $('share-again').hidden = !wrong; }
   };
   return Promise.resolve(how(SMALL, say)).then((x) => { mine = sharing = x; });
 }
@@ -578,6 +577,13 @@ function bring(from) { // on the phone. from: (say) => what share.mjs starts
     if (m.wrong && !shown) { wrongIn({ code: m.wrong }, ['code']); return; } void home().then(() => { if (m.wrong) trouble(m.wrong); });
   });
 }
+// A phone that scanned the code on the computer's screen comes here with it in the address, and needs to do nothing more.
+async function scanned() {
+  const code = /^#(\d{6})$/.exec(location.hash)?.[1]; if (!code) return; history.replaceState(null, '', location.pathname); // a code works once
+  if (!direct || !pack.able() || worker || bringing || keeper || source) return;
+  trouble(''); view('bring'); $('code').value = `${code.slice(0, 3)} ${code.slice(3)}`; wrongIn({}, ['code']); bring((say) => take(code, GAME.program, say));
+}
+addEventListener('hashchange', () => void scanned());
 $('bring').onsubmit = (e) => { e.preventDefault(); if (bringing) return; trouble(''); const code = $('code').value.replace(/\D/g, ''); wrongIn(code.length === 6 ? {} : { code: 'Type the six numbers that your computer shows.' }, ['code']); if (code.length === 6) bring((say) => take(code, GAME.program, say)); };
 $('fromfile').onclick = () => $('copyfile').click(); $('copyfile').onchange = () => { const [f] = $('copyfile').files; $('copyfile').value = ''; if (f && !bringing) { wrongIn({}, ['code']); trouble(''); bring((say) => fromFile(f, GAME.program, say)); } };
 $('ownfolder').onclick = () => choose($('ownfolder')); $('tobring').onclick = () => { trouble(''); view('bring'); $('code').focus(); };
@@ -600,7 +606,12 @@ async function asking(button, line, busy, ask) { // one question to the server, 
   try { return await ask(); } finally { clearTimeout(waking); line.textContent = ''; button.removeAttribute('aria-disabled'); button.textContent = was; }
 }
 function wrongIn(fields, names) { for (const id of names) { const say = fields[id] ?? ''; $(`${id}-wrong`).textContent = say; if (say) $(id).setAttribute('aria-invalid', 'true'); else $(id).removeAttribute('aria-invalid'); } names.map($).find((e) => e.hasAttribute('aria-invalid'))?.focus(); }
-function play(who) { start({ ...GAME, nova: 'http://127.0.0.1:3551', args: `-AUTH_TYPE=epic -AUTH_LOGIN=${who.accountId} -AUTH_PASSWORD=${who.token} ${GAME.args}`, who, files: source.files, level: source.level }); }
+// Nova's match server: what turns the player's own game into the one that runs the match. It is Nova's own file, not the game's.
+const MATCHES = 'FortniteGame/Binaries/Win64/NovaMatch.dll'; let matches; const runs = async () => (matches ??= await fetch('../match/1.10.dll').then((r) => (r.ok ? r.blob() : null), () => null));
+async function play(who) {
+  const own = direct ? await runs() : null;
+  start({ ...GAME, nova: 'http://127.0.0.1:3551', args: `-AUTH_TYPE=epic -AUTH_LOGIN=${who.accountId} -AUTH_PASSWORD=${who.token} ${GAME.args}`, who, files: own ? [...source.files, { path: MATCHES, size: own.size, file: own }] : source.files, match: own ? MATCHES : undefined, level: source.level });
+}
 $('guest').onsubmit = async (e) => {
   e.preventDefault(); const nick = $('nick').value.trim(); wrongIn({}, ['nick']);
   const r = await asking($('play'), $('waiting'), 'Starting…', () => post(direct ? '/nova/api/play/guest' : '../guest', nick ? { name: nick } : {})); if (!r) return;
@@ -621,7 +632,7 @@ if (!globalThis.crossOriginIsolated) { view(''); $('say').textContent = 'This pa
 else try {
   const l = await (await fetch('../game/')).json(); direct = !!l.direct; server = direct || l.nova ? location.origin : '';
   if (l.files?.length) { const g = await look(l.files.map(({ url, size }) => ({ url, size, path: decodeURIComponent(url.slice('/game/'.length)) }))); if (g) { source = g; ready(); } else view(''); }
-  else if (direct) { kept = await folder.last(); await home(); } else throw new Error('no game here');
+  else if (direct) { kept = await folder.last(); await home(); await scanned(); } else throw new Error('no game here');
 } catch { // a server that only has the small programs
   view(''); $('title').textContent = START.title = 'Windows programs, inside this tab'; $('say').textContent = START.say = 'Nova turns a program’s 64-bit Windows code into code your browser runs itself. It isn’t streamed, and nothing gets installed.'; $('more').open = true;
 }
@@ -641,6 +652,6 @@ $('again').onclick = () => { if (once) { end(); start(once); } }; // the game ma
 // In full screen the browser leaves keys like Ctrl+W to the game, where it can. Crouching and walking forward at the same time is exactly that.
 $('full').onclick = async () => { try { await $('stage').requestFullscreen(); await navigator.keyboard?.lock?.().catch(() => {}); } catch { $('full').hidden = true; } canvas.focus(); };
 addEventListener('beforeunload', (e) => { if (keeper || sharing || bringing || (worker && game)) e.preventDefault(); }); // asks before a match or a copy is lost
-</script></script>
+</script>
 </body>
 </html>

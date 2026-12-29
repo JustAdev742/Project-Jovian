@@ -6,6 +6,22 @@
 #include "memcury.h"
 #include "mem.h"
 
+// Where the program uses a text. Remembered like the searches of mem.cpp: this one goes through the whole program byte by byte.
+inline uintptr_t FindTextUse(const wchar_t* Text)
+{
+	std::string Name = "text ";
+
+	for (auto Letter = Text; *Letter; Letter++)
+		Name += (char)*Letter;
+
+	const auto Number = Memory::NumberOf(Name);
+
+	if (unsigned long long Address; Memory::Recall(Number, Address))
+		return Address;
+
+	return Memory::Remember(Number, Memcury::Scanner::FindStringRef(Text).Get());
+}
+
 inline FString(*GetEngineVersion)();
 
 inline uint64_t InitHostAddress = 0;
@@ -771,12 +787,12 @@ static bool InitializePatterns()
 	// force the context to CXC_Public. Located by the log string inside the function, then walking
 	// backwards to the prologue. (Technique from Erbium's FindSendRequestNow.)
 	{
-		auto StringRef = Memcury::Scanner::FindStringRef(L"MCP-Profile: Dispatching request to %s");
+		auto Used = FindTextUse(L"MCP-Profile: Dispatching request to %s");
 
-		if (!StringRef.Get())
-			StringRef = Memcury::Scanner::FindStringRef(L"MCP-Profile: Dispatching request to %s - ContextCredentials: %s");
+		if (!Used)
+			Used = FindTextUse(L"MCP-Profile: Dispatching request to %s - ContextCredentials: %s");
 
-		if (auto Addr = StringRef.Get())
+		if (auto Addr = Used)
 		{
 			for (int i = 0; i < 1000; i++)
 			{
@@ -804,15 +820,15 @@ static bool InitializePatterns()
 
 	if (Engine_Version < 427)
 	{
-		auto StringRef = Memcury::Scanner::FindStringRef(L"GiveAbilityAndActivateOnce called on ability %s that is non instanced or won't execute on server, not allowed!");
+		const auto Used = FindTextUse(L"GiveAbilityAndActivateOnce called on ability %s that is non instanced or won't execute on server, not allowed!");
 
-		if (StringRef.Get())
+		if (Used)
 		{
 			// GiveAbilityAndActivateOnceAddress = StringRef.FindFunctionBoundary().Get();
 
 			// if (false)
 			{
-				auto Addr = StringRef.Get();
+				auto Addr = Used;
 
 				for (int i = 400; i >= 0; i--)
 				{
@@ -846,9 +862,7 @@ static bool InitializePatterns()
 
 		if (Engine_Version >= 421 && Engine_Version < 427) // stats were added
 		{
-			auto StringRef = Memcury::Scanner::FindStringRef(L"STAT_NetTickFlush");
-
-			auto addy = StringRef.Get();
+			auto addy = FindTextUse(L"STAT_NetTickFlush");
 
 			std::cout << "Addy: " << addy << '\n';
 
@@ -876,9 +890,7 @@ static bool InitializePatterns()
 
 		if (Engine_Version < 427)
 		{
-			auto StringRef = Memcury::Scanner::FindStringRef(L"Illegal call to StaticFindObject() while serializing object data!");
-
-			auto addy = StringRef.Get();
+			auto addy = FindTextUse(L"Illegal call to StaticFindObject() while serializing object data!");
 
 			std::cout << "StaticAddy: " << addy << '\n';
 

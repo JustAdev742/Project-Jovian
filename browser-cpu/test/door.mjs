@@ -17,19 +17,20 @@ const until = async (what) => { for (let k = 0; k < 400; k++) { if (what()) retu
 const said = (list) => { const entry = list.find((p) => p.startsWith('nova.')); return entry && JSON.parse(Buffer.from(entry.slice(5), 'base64url')); };
 
 // ---- what stands in for Nova's server
-let asked = [], hellos = [];
+let asked = [], hellos = [], told = [], host = null;
 const nova = http.createServer((q, r) => {
   asked.push(`${q.method} ${q.url}`);
   if (q.url === '/none') { r.writeHead(204).end(); return; }
   if (q.url === '/large') { r.end(Buffer.alloc(3 << 20, 7)); return; }
   if (q.url === '/missing') { r.writeHead(404, { 'content-type': 'application/json', 'x-epic-error-name': 'errors.nova.none' }).end('{"no":1}'); return; }
-  let body = []; q.on('data', (d) => body.push(d)); q.on('end', () => setTimeout(() => r.end(JSON.stringify({ url: q.url, method: q.method, agent: q.headers['x-nova-agent'], pass: q.headers.authorization, own: q.headers['x-own'], body: Buffer.concat(body).toString() })), q.url === '/slow' ? 80 : 0));
+  let body = []; q.on('data', (d) => body.push(d)); q.on('end', () => q.url.startsWith('/nova/api/gameserver/') ? (told.push([q.url.split('/').at(-1), JSON.parse(Buffer.concat(body))]), r.end('{}')) : setTimeout(() => r.end(JSON.stringify({ url: q.url, method: q.method, agent: q.headers['x-nova-agent'], pass: q.headers.authorization, own: q.headers['x-own'], body: Buffer.concat(body).toString() })), q.url === '/slow' ? 80 : 0));
 });
 const sockets = new WebSocketServer({ server: nova, handleProtocols: (p) => (p.has('xmpp') ? 'xmpp' : p.has('nova') ? 'nova' : false) });
 sockets.on('connection', (s, q) => {
   const list = (q.headers['sec-websocket-protocol'] ?? '').split(',').map((p) => p.trim()); hellos.push({ url: q.url, list, said: said(list) });
   if (q.url === '/bye') { s.close(1000); return; }
   if (q.url === '/nova/api/relay/play') { s.on('message', (m) => { s.send(Buffer.concat([m.subarray(0, 6), Buffer.from(m.subarray(6)).reverse()])); }); return; }
+  if (q.url === '/nova/api/relay/host') { host = { s, got: [], open: true }; s.on('message', (m) => host.got.push(m)); s.on('close', () => { host.open = false; }); return; }
   s.send('first'); s.on('message', (m, binary) => s.send(m, { binary }));
 });
 nova.listen(0, '127.0.0.1'); await once(nova, 'listening'); const server = `http://127.0.0.1:${nova.address().port}`;
@@ -75,4 +76,35 @@ await check('the carrier without a go-between: a question, a match, and a port w
   const answer = place(got.find((r) => r.id === 3 && r.kind === DATA).data); assert.deepEqual([answer.ip, answer.port, dec.decode(answer.data)], [ip, 7777, 'cba']); assert.equal(hellos.find((h) => h.url.endsWith('/play')).said.authorization, 'bearer secret');
   out.push(1, END); out.push(1, CLOSE); await w.terminate(); void CELL;
 });
+// ---- a tab that runs its own match answers the game's matchmaker itself, and Nova's server hears nothing of it
+await check('a match in this tab', async () => {
+  let began = 0, go; const own = (match) => net.createServer({ allowHalfOpen: true }, (line) => { line.on('error', () => {}); const d = doors({ nova: server, Socket: globalThis.WebSocket, match })(3551, { send: (b) => line.write(b), end: () => line.end(), fail: () => line.destroy() }); line.on('data', (b) => d.data(new Uint8Array(b))); line.on('end', () => d.end()); line.on('close', () => d.close()); });
+  const one = own(() => { began++; return new Promise((r) => { go = r; }); }); one.listen(0, '127.0.0.1'); await once(one, 'listening'); const before = hellos.length, at = `ws://127.0.0.1:${one.address().port}/`;
+  const s = new WebSocket(at, { headers: { authorization: 'Epic-Signed mms-player e30= abc' } }), heard = []; let closed = 0; s.on('message', (m) => heard.push(JSON.parse(m))); s.on('close', (c) => { closed = c; });
+  await until(() => began === 1 && heard.length > 2); assert.deepEqual(heard.map((m) => m.payload.state), ['Connecting', 'Waiting', 'Queued']); assert.ok(heard.every((m) => m.name === 'StatusUpdate')); assert.match(heard[2].payload.ticketId, /^nova-ticket-/);
+  await sleep(100); assert.equal(closed, 0); assert.equal(hellos.length, before); // it waits for as long as the match server needs
+  go('it is not there'); await until(() => closed); assert.equal(closed, 1013); // and the game goes back to its lobby when that fails
+  const chat = new WebSocket(at); await once(chat, 'message'); assert.equal(hellos.length, before + 1); chat.close(); // everything else still goes to the server
+  const left = new WebSocket(at, { headers: { authorization: 'Epic-Signed mms-player e30= abc' } }); await once(left, 'open'); left.close(); await once(left, 'close'); await sleep(1400); assert.equal(began, 1); // a player who changed their mind
+  one.close();
+});
+await check('a match elsewhere comes before one of this tab\'s own', async () => {
+  let began = 0; const one = net.createServer({ allowHalfOpen: true }, (line) => { line.on('error', () => {}); const d = doors({ nova: server, Socket: globalThis.WebSocket, match: async () => { began++; return ''; }, elsewhere: async () => true })(3551, { send: (b) => line.write(b), end: () => line.end(), fail: () => line.destroy() }); line.on('data', (b) => d.data(new Uint8Array(b))); line.on('close', () => d.close()); });
+  one.listen(0, '127.0.0.1'); await once(one, 'listening'); const before = hellos.length, s = new WebSocket(`ws://127.0.0.1:${one.address().port}/`, { headers: { authorization: 'Epic-Signed mms-player e30= abc' } });
+  assert.equal(String((await once(s, 'message'))[0]), 'first'); assert.equal(hellos.length, before + 1); assert.equal(began, 0); s.close(); one.close();
+});
+await check('others join a match of this tab through the relay', async () => {
+  const bell = new Int32Array(new SharedArrayBuffer(4)), out = Ring.make(1 << 17), back = Ring.make(1 << 17), w = new Worker(new URL('../carrier.mjs', import.meta.url)), got = [], enc = new TextEncoder(), dec = new TextDecoder();
+  const came = async (enough) => { for (let k = 0; k < 400 && !enough(); k++) { let r; while ((r = back.take())) got.push(r); if (!enough()) await sleep(10); } assert.ok(enough(), `nothing came: ${enough}`); };
+  w.postMessage({ out: out.buffer, back: back.buffer, bell: bell.buffer, at: 0, nova: server, token: 'secret', agent: 'Fortnite/1.10', hosts: '1.10' }); out.push(5, OPEN, enc.encode(`${UDP} 7777`)); await came(() => got.length === 1); assert.equal(host, null);
+  w.postMessage({ how: [2, 1] }); await came(() => told.length); const key = hellos.at(-1).said['x-nova-relay']; assert.match(key, /^[0-9a-f]{48}$/); assert.equal(hellos.at(-1).said.authorization, undefined);
+  assert.deepEqual([told[0][0], told[0][1].tab, told[0][1].relay, told[0][1].playlist, told[0][1].closed], ['register', true, key, 'playlist_defaultsolo@1.10', false]);
+  host.s.send(Buffer.from([7, 1, 104, 105])); await came(() => got.length === 2); const from = place(got[1].data); assert.equal(got[1].id, 5); assert.equal(dec.decode(from.data), 'hi'); assert.equal(from.ip, new DataView(Uint8Array.of(10, 111, 1, 7).buffer).getUint32(0, true));
+  out.push(5, DATA, datagram(from.ip, from.port, enc.encode('hello'))); await came(() => host.got.length); assert.deepEqual([...host.got[0]], [7, 1, ...enc.encode('hello')]);
+  w.postMessage({ how: [3, 2] }); await came(() => told.length === 2); assert.deepEqual([told[1][1].closed, told[1][1].players], [true, 2]); // the bus has left: nobody new, but the one who is here stays
+  host.s.send(Buffer.from([7, 1])); await sleep(50); w.postMessage({ how: [4, 1] }); await came(() => told.length === 3 && !host.open); assert.equal(told[2][0], 'unregister'); // nobody is left
+  w.postMessage({ how: [2, 1] }); await came(() => host.open); w.postMessage({ how: [3, 1] }); await came(() => !host.open); // nobody came at all
+  await w.terminate();
+});
+
 console.log(`${done.length} checks, all right: ${done.join('; ')}`); process.exit(0);

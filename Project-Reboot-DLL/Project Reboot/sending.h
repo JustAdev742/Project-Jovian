@@ -14,6 +14,8 @@
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
+#include "hooks.h"
+#include "mem.h"
 #include "helper.h"
 
 namespace NovaSending
@@ -62,14 +64,18 @@ namespace NovaSending
 	{
 		for (int Offset = 0x28; Offset < 0x200; Offset += 8)
 		{
-			__try
+			NOVA_TRY
 			{
 				auto List = (TArray<UObject*>*)(__int64(Level) + Offset);
+#ifdef NOVA_TAB
+				if (!Memory::CanRead(List->Data, sizeof(UObject*)))
+					continue;
+#endif
 
 				if (List->Data && List->ArrayNum > 0 && List->ArrayMax >= List->ArrayNum && List->ArrayNum < 4000000 && List->Data[0] == Settings)
 					return Offset;
 			}
-			__except (EXCEPTION_EXECUTE_HANDLER) {}
+			NOVA_CAUGHT {}
 		}
 
 		return -1;

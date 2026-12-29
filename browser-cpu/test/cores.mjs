@@ -18,7 +18,7 @@ if (!isMainThread) {
     try { await w.help(); } catch (e) { parentPort.postMessage({ error: `core ${index}: ${e.stack}` }); }
   } else {
     const m = new Machine({ megabytes: 64 }); let text = '', turn = 0;
-    const w = new Windows(m, { print: (s) => { text += s; }, seat: () => turn++ % count }); parentPort.postMessage({ memory: count > 1 ? m.memory : 'its own' });
+    const w = new Windows(m, { print: (s) => { text += s; }, seat: () => turn++ % count, turns: file.endsWith('turns.exe') ? (exe) => Object.entries(exe.names).filter(([n, a]) => n[0] !== '#' && typeof a === 'number').map(([, a]) => a) : undefined }); parentPort.postMessage({ memory: count > 1 ? m.memory : 'its own' });
     await new Promise((go) => { parentPort.once('message', go); });
     const from = performance.now(); let code, error;
     try { code = await w.run(new Uint8Array(fs.readFileSync(file)), { name: path.basename(file), args }); } catch (e) { error = e.stack; }
@@ -38,7 +38,7 @@ if (!isMainThread) {
     start(0);
   });
   const strip = { race: (s) => s.replace(/^.*[\d.]+ ms.*$/gm, '#') }; // how long something took is not compared
-  for (const [name, args] of [['probe', 'one two'], ['crowd', ''], ['faults', ''], ['places', ''], ['regions', ''], ['race', '']]) {
+  for (const [name, args] of [['probe', 'one two'], ['crowd', ''], ['faults', ''], ['places', ''], ['regions', ''], ['race', ''], ['turns', '']]) {
     const file = path.join(out, name + '.exe'); if ((only && only !== name) || !fs.existsSync(file)) continue;
     const r = spawnSync(file, args.split(' ').filter(Boolean), { encoding: 'utf8', cwd: out }), a = { text: r.stdout.replace(/\r\n/g, '\n'), code: r.status }; let bad = 0, ms = [];
     for (let n = 0; n < times; n++) {

@@ -6,7 +6,7 @@
 #include "abilities.h"
 
 #include <intrin.h>
-#include <MinHook.h>
+#include "hooks.h"
 
 inline __int64 rettruae() 
 { 

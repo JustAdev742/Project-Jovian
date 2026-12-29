@@ -46,6 +46,10 @@ interface GameServerEntry {
   lastSeen: number;             // ms epoch of last heartbeat/registration
   /** Its agent's key for the relay. A secret between that agent and this server: never listed anywhere. */
   relayKey?: string;
+  /** The match runs in somebody's browser tab, next to the game they play it with. Only the relay reaches it, so only
+   *  players in tabs can join. It says itself when its bus has left, instead of the clock (see matchInProgress). */
+  tab?: boolean;
+  closed?: boolean;
 }
 
 /** Registered gameservers, keyed by `address:port:playlist`. */
@@ -267,12 +271,14 @@ const agentsSeen = new Map<string, { at: number; build: string; relay: boolean }
 const AGENT_SEEN_MS = 20_000; // they ask every 3 seconds
 
 /** For somebody who cannot host themselves, such as a player on a phone: can a match start right now, and is one open? */
-export function hostsFor(build: string, relay: boolean): { ready: number; open: number } {
+export function hostsFor(build: string, relay: boolean): { ready: number; open: number; joinable: number } {
   const now = Date.now();
   for (const [id, a] of agentsSeen) if (now - a.at > AGENT_SEEN_MS) agentsSeen.delete(id);
   return {
     ready: [...agentsSeen.values()].filter((a) => a.build === build && (a.relay || !relay)).length,
     open: [...gameServers.values()].filter((e) => isLive(e) && buildOf(e.playlist) === build && (!!e.relayKey || !relay)).length,
+    // A tab asks this when its player presses Play: join one of these, or run a match of its own?
+    joinable: [...gameServers.values()].filter((e) => isJoinable(e) && buildOf(e.playlist) === build && (relay ? reachable(e.relayKey) : !e.tab)).length,
   };
 }
 
@@ -393,7 +399,7 @@ function isJoinable(e: GameServerEntry): boolean {
   // `|| 100` would be wrong here: a server reporting maxPlayers = 0 is FULL, not unconfigured.
   const max = Number.isFinite(e.maxPlayers) ? e.maxPlayers : 100;
   if (occupancyFor(e) >= max) return false;
-  if (matchInProgress(e)) return false;
+  if (e.tab ? e.closed : matchInProgress(e)) return false;
   return true;
 }
 
@@ -430,7 +436,7 @@ function resolveGameServer(
   const ready = (requireJoinable
     ? [...gameServers.values()].filter(isJoinable)
     : [...gameServers.values()].filter(isLive).filter(e => e.status === 'ready')
-  ).filter(e => (want ? modeKey(e.playlist) === want : !buildOf(e.playlist)) && (!relay || reachable(e.relayKey)));
+  ).filter(e => (want ? modeKey(e.playlist) === want : !buildOf(e.playlist)) && (relay ? reachable(e.relayKey) : !e.tab));
 
   const regionOk = (e: GameServerEntry) => e.region === '*' || !rg || e.region === rg;
   const byPlaylist = pl ? ready.filter(e => e.playlist === pl && regionOk(e)) : [];
@@ -905,7 +911,7 @@ function decideHost(
     (e) =>
       isLive(e) &&
       e.status === 'starting' &&
-      (!forTabs || !!e.relayKey) &&
+      (forTabs ? !!e.relayKey : !e.tab) &&
       modeKey(e.playlist) === pl &&
       (e.region === '*' || !rg || e.region === rg),
   );
@@ -1202,7 +1208,13 @@ export async function matchmakingRoutes(fastify: FastifyInstance): Promise<void>
     if (registerGateRefuses(b.secret)) {
       return reply.status(403).send({ error: 'invalid or missing registration secret' });
     }
-    let address = String(b.address || '').trim();
+    const port = parseInt(String(b.port ?? 7777), 10);
+    const relayKey = KEY.test(String(b.relay || '')) ? String(b.relay) : undefined;
+    // A match in a browser tab has no address of its own. It goes by the one the relay gives it, so its connection to
+    // the relay comes first: without one nobody could reach it.
+    const tab = b.tab === true;
+    if (tab && !reachable(relayKey)) return reply.status(409).send({ error: 'connect to the relay first' });
+    let address = tab ? placeOf(relayKey!, port).address : String(b.address || '').trim();
     if (!address) return reply.status(400).send({ error: 'address required' });
     // Fortnite parses serverAddress as a NUMERIC IP — it won't resolve/parse a hostname (e.g. a
     // playit *.ply.gg address → "Failed to parse ip address" / FindSessionFailure). Resolve
@@ -1216,7 +1228,6 @@ export async function matchmakingRoutes(fastify: FastifyInstance): Promise<void>
         console.warn(`[Matchmaking] Could not resolve ${address}: ${e?.message}`);
       }
     }
-    const port = parseInt(String(b.port ?? 7777), 10);
     const playlist = String(b.playlist || '*').trim().toLowerCase();
     const region = String(b.region || '*').trim().toUpperCase();
     const key = serverKey(address, port, playlist);
@@ -1230,7 +1241,9 @@ export async function matchmakingRoutes(fastify: FastifyInstance): Promise<void>
       used: existing?.used,
       status: b.status === 'starting' ? 'starting' : 'ready',
       lastSeen: Date.now(),
-      relayKey: KEY.test(String(b.relay || '')) ? String(b.relay) : undefined,
+      relayKey,
+      tab: tab || undefined,
+      closed: (tab && b.closed === true) || undefined,
     };
     gameServers.set(key, entry);
     // Only a READY server releases the host reservation.
@@ -1252,8 +1265,8 @@ export async function matchmakingRoutes(fastify: FastifyInstance): Promise<void>
     if (registerGateRefuses(b.secret)) {
       return reply.status(403).send({ error: 'invalid or missing registration secret' });
     }
-    const address = String(b.address || '').trim();
     const port = parseInt(String(b.port ?? 7777), 10);
+    const address = b.tab === true && KEY.test(String(b.relay || '')) ? placeOf(String(b.relay), port).address : String(b.address || '').trim();
     const playlist = String(b.playlist || '*').trim().toLowerCase();
 
     // "*" means "this machine is no longer hosting ANYTHING" — remove every entry for that

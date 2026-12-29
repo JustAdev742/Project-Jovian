@@ -18,7 +18,7 @@ import { box, shelf } from './shelf.mjs';
 // Lets the browser do its own work for a moment: finish a picture, bring an answer of the graphics card.
 const door = new MessageChannel(), through = []; door.port1.onmessage = () => through.shift()(); const breathe = () => new Promise((r) => { through.push(r); door.port2.postMessage(0); });
 
-const KINDS = ['key', 'move', 'button', 'wheel', 'focus', 'size', 'close'];
+const KINDS = ['key', 'move', 'button', 'wheel', 'focus', 'size', 'close', 'match'];
 
 function events(ring, heard) {
   return (wait, seen) => {
@@ -33,6 +33,7 @@ function events(ring, heard) {
       case 'wheel': return { kind: 'wheel', by: a, x: b, y: c };
       case 'focus': return { kind: 'focus', on: !!a };
       case 'size': return { kind: 'size', width: a, height: b };
+      case 'match': return { kind: 'match' };
       default: return { kind: 'close' };
     }
   };
@@ -179,7 +180,7 @@ async function help({ memory: given, shared, sound, canvas, brush, name, size, w
   } catch (e) { failed(e, machine); }
 }
 
-async function run({ files, program, args = '', megabytes = 64, shared, sound, canvas, brush, watch, reports, wire, nova, settings, phone = false, shape = 0, memory = navigator.deviceMemory ?? 4 }) {
+async function run({ files, program, args = '', megabytes = 64, shared, sound, canvas, brush, watch, reports, wire, nova, match, settings, phone = false, shape = 0, memory = navigator.deviceMemory ?? 4 }) {
   if (memory < 4) most = 64;
   const ring = new Int32Array(shared), heard = () => windows?.net?.heard ?? Atomics.load(ring, BELL), disk = new Disk();
   if (files.some((f) => f.first !== undefined)) try { await unpack(); } catch (e) { postMessage({ stopped: /access|lock|modif/i.test(`${e.name} ${e.message}`) ? 'the saved game is open in another tab' : e.message, where: e.stack }); return; }
@@ -206,7 +207,7 @@ async function run({ files, program, args = '', megabytes = 64, shared, sound, c
     const host = {
       disk, letters, memory, sound, size: screen(memory, shape), gpu: card, fit, bells: bells(shared, brush), heard: brush && heard, print: (text) => postMessage({ print: text }), wait: (ms, bell) => { doze(ring, BELL, bell ?? heard(), ms); }, breathe,
       rest: (ms, bell) => { const r = Atomics.waitAsync(ring, BELL, bell ?? heard(), ms); return r.async ? r.value : null; },
-      missing, short, wire: wire && { ...wire, bell: { cells: ring, at: BELL } }, nova, note: (s) => postMessage({ note: s }),
+      missing, short, wire: wire && { ...wire, bell: { cells: ring, at: BELL } }, nova, match: match && 'C:\\nova\\' + match.replaceAll('/', '\\'), brought: (wrong) => postMessage({ brought: wrong }), told: (phase, players) => postMessage({ told: [phase, players] }), note: (s) => postMessage({ note: s }),
       screen: {
         open: (title, width, height, bare) => postMessage({ open: { title, width, height, bare } }), title: (title) => postMessage({ title }), hold: (on) => postMessage({ hold: on }), next: events(ring, heard),
         frame(pixels, width, height) {

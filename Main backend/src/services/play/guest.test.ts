@@ -30,8 +30,8 @@ test('a guest cannot take a name that belongs to somebody, or one the game canno
   for (const name of ['Owner', 'owner']) { const r = await guest({ name }); assert.equal(r.statusCode, 409, name); assert.equal(r.json().field, 'name'); }
   for (const name of ['ab', 'has space', '<b>x</b>', 'x'.repeat(17), '-dash']) assert.equal((await guest({ name })).statusCode, 400, name);
 });
-test('the page can ask whether a PC is there to run a match, and hears two numbers and nothing about anyone', async () => {
-  const r = await app.inject('/nova/api/play/hosts'); assert.equal(r.statusCode, 200); assert.deepEqual(r.json(), { ok: true, ready: 0, open: 0 }); assert.equal(r.headers['cache-control'], 'no-store');
+test('the page can ask whether a match can be joined, and hears only numbers and nothing about anyone', async () => {
+  const r = await app.inject('/nova/api/play/hosts'); assert.equal(r.statusCode, 200); assert.deepEqual(r.json(), { ok: true, ready: 0, open: 0, joinable: 0 }); assert.equal(r.headers['cache-control'], 'no-store');
 });
 test('one network cannot fill the server with guests', async () => {
   const all = []; for (let k = 0; k < 14; k++) all.push((await guest({}, '10.9.9.9')).statusCode);

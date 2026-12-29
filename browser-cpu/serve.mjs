@@ -15,7 +15,7 @@ const PROXY = port + 1, CHAT = port + 2, pages = [`http://127.0.0.1:${port}`, `h
 const FILES = {
   '/page/': 'page/index.html', ...Object.fromEntries(fs.readdirSync(path.join(here, 'page')).filter((f) => /\.(mjs|json)$/.test(f)).map((f) => [`/page/${f}`, `page/${f}`])), '/programs/hills.exe': 'bench/out/hills.exe',
   '/programs/lanterns.exe': 'bench/out/lanterns.exe', '/programs/lanterns-windows.txt': 'bench/out/lanterns-windows.txt', '/test/graphics.mjs': 'test/graphics.mjs', '/test/repack.mjs': 'test/repack.mjs', '/test/carry.mjs': 'test/carry.mjs',
-  ...Object.fromEntries(fs.readdirSync(here).filter((f) => f.endsWith('.mjs') && f !== 'serve.mjs').map((f) => ['/' + f, f])),
+  ...Object.fromEntries(fs.readdirSync(here).filter((f) => f.endsWith('.mjs') && f !== 'serve.mjs').map((f) => ['/' + f, f])), '/match/1.10.dll': 'match/1.10.dll',
   '/fonts/archivo.woff2': path.join(fonts, 'archivo/files/archivo-latin-wdth-normal.woff2'), '/fonts/plex.woff2': path.join(fonts, 'ibm-plex-sans/files/ibm-plex-sans-latin-wght-normal.woff2'),
 };
 const TYPES = { '.html': 'text/html; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.woff2': 'font/woff2', '.json': 'application/json' };

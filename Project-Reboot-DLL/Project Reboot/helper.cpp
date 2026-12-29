@@ -7,7 +7,9 @@
 #include <windows.h>
 #include <winhttp.h>
 #include "health.h"
+#ifndef NOVA_TAB
 #pragma comment(lib, "winhttp.lib")
+#endif
 
 UObject* Helper::Easy::SpawnActor(UObject* Class, FVector Location, FRotator Rotation, UObject* Owner)
 {
@@ -363,6 +365,9 @@ bool Helper::ApplyCID(UObject* Pawn, UObject* CID)
 				}
 
 				auto PartType = *(TEnumAsByte<EFortCustomPartType>*)(__int64(CharacterPart) + CharacterPartTypeOffset);
+#ifdef NOVA_PLAY
+				std::cout << "[Locker] part " << (int)PartType.Get() << ": " << PartPath << '\n';
+#endif
 				Helper::ChoosePart(Pawn, PartType, CharacterPart);
 				bSuceeded = true;
 			}
@@ -430,6 +435,10 @@ static std::string NovaBackendGet(const std::wstring& Path)
 {
 	std::string Result;
 
+#ifdef NOVA_TAB // the player's own game knows what they wear; nobody listens on this port in a tab
+	return Result;
+#else
+
 	HINTERNET Session = WinHttpOpen(L"NovaReboot/1.0", WINHTTP_ACCESS_TYPE_NO_PROXY,
 		WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
 
@@ -470,6 +479,7 @@ static std::string NovaBackendGet(const std::wstring& Path)
 
 	WinHttpCloseHandle(Session);
 	return Result;
+#endif
 }
 
 /** The character this player has equipped in their Nova locker, or nullptr if unknown. */
@@ -519,6 +529,34 @@ Helper::EquippedLoadout Helper::GetEquippedLoadout(UObject* Controller)
 
 	if (!Controller)
 		return Loadout;
+
+#ifdef NOVA_PLAY
+	// The player of this very game: it knows itself what they chose in their locker, and nobody has to be asked.
+	if (Controller == Helper::GetLocalPlayerController())
+	{
+		static const std::string Struct = "ScriptStruct /Script/FortniteGame.FortAthenaLoadout";
+		static auto CharacterOffset = FindOffsetStruct2(Struct, "Character"), PickaxeOffset = FindOffsetStruct2(Struct, "Pickaxe");
+
+		if (auto At = Controller->GetOffset("CustomizationLoadout", false, false, false))
+		{
+			auto Chosen = __int64(Controller) + At;
+
+			if (CharacterOffset > 0)
+				Loadout.Character = *(UObject**)(Chosen + CharacterOffset);
+
+			if (PickaxeOffset > 0)
+				Loadout.Pickaxe = *(UObject**)(Chosen + PickaxeOffset);
+		}
+
+		std::cout << "[Locker] this game's player wears " << (Loadout.Character ? Loadout.Character->GetName() : "nothing yet")
+		          << " and holds " << (Loadout.Pickaxe ? Loadout.Pickaxe->GetName() : "the usual pickaxe") << '\n';
+
+		if (!Loadout.Character) // what Nova gives everyone who has not chosen (athena.ts)
+			Loadout.Character = Helper::FindCIDByName("CID_001_Athena_Commando_F_Default");
+
+		return Loadout;
+	}
+#endif
 
 	auto PlayerName = Helper::GetPlayerName(Controller);
 

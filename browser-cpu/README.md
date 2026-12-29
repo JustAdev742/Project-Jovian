@@ -49,7 +49,7 @@ helper core. How much time that leaves to the main one hasn't been measured. Wit
 them. A test program that uses both prints the same 49 lines as on Windows. There are two ways out of the tab:
 
 - **From Nova's server, with nothing else on the PC.** The part of the launcher's proxy that 1.10 needs runs inside the tab
-  (`door.mjs`) and talks to Nova directly. A match's datagrams go through a relay on Nova's server to the PC that hosts it.
+  (`door.mjs`) and talks to Nova directly. When several players share a match, its datagrams go through a relay on Nova's server.
 - **From `serve.mjs` on the player's own PC.** A small go-between there passes on what is meant for Nova, and nothing else.
 
 **It gives the same answers as the real processor.** More than 100,000 random pieces of machine code since the last large
@@ -105,7 +105,8 @@ needs, and no file of the game is in this repository. Nova's server has a page l
 13. **joined a real match** on a hidden host, through the relay of a test copy of Nova's server on the same PC. The island, the map, the timer,
     health and items are drawn, and the player walks and jumps,
 14. **rode the bus, jumped out, opened its glider and landed** in that match,
-15. been **played with fingers** on a phone-sized screen, from the small copy that a phone keeps: menus, walking, looking, jumping, building.
+15. been **played with fingers** on a phone-sized screen, from the small copy that a phone keeps: menus, walking, looking, jumping, building,
+16. **run a match by itself**, with no launcher and no other PC: island, bus, jump, glider, landing and the storm.
 
 See [How fast it is](#how-fast-it-is) for the speeds.
 
@@ -114,9 +115,7 @@ and is only used while both the layer and the game's code are unchanged.
 
 Still to build, roughly in this order:
 
-- **A whole match.** Nobody has played one to its end in the tab yet. The host needs launcher 2.3.0 or newer.
-- **Hosting in a tab.** Not started. The match server is a DLL that needs C++ exceptions and Windows' HTTP functions (WinHTTP). It also
-  patches the game's code while it runs, and in the layer 1.10 closes when its code has changed.
+- **A whole match.** Nobody has played one to its end in the tab yet.
 - **Shadows of lamps.** Four of the lobby's geometry shaders draw all six sides of a lamp's shadow at once. The layer can't do that
   yet and leaves those shadows out.
 - **C++ exceptions** (`catch` and `__try`). Handlers that a program registers itself already work.
@@ -181,7 +180,13 @@ format of phone chips. The two find each other with a code. Nova's server only i
 same network, or by way of a file. In a match there are buttons for fingers (`page/touch.mjs`). They step aside when the game shows a menu.
 1.10 has no touch controls of its own to switch on. Its program holds only Unreal's general touch code, and the pictures for that aren't in the game's files.
 
-**Hosting.** A tab can't run a match, on a phone or a computer. When someone presses Play in a tab, a PC with launcher 2.3.0 or newer that is idle runs the match by itself. The page says whether one is online.
+**Hosting.** The tab runs the match itself. No PC and no launcher are needed. Pressing Play loads Nova's match server (`match/1.10.dll`, built from
+`Project-Reboot-DLL` with `NOVA_PLAY` and `NOVA_TAB`) into the game that is already running, and the player is both host and player.
+
+- The match server has to take over functions of the game. On Windows it rewrites the game's code. Here it asks the layer (`NovaTurn`), which
+  sends the call elsewhere while translating. `turns.mjs` lists the places where 1.10 needs that.
+- `matchmaker.mjs` answers the game's matchmaker inside the tab. If somebody else's match can still be joined, the tab joins that one instead.
+- Others can join until the bus leaves. Their traffic goes through the relay on Nova's server (`home` in `carrier.mjs`).
 
 ## When something is missing
 

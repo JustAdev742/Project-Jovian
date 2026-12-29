@@ -1,4 +1,4 @@
-#include <MinHook.h>
+#include "hooks.h"
 
 #include "patterns.h"
 #include "server.h"
@@ -8,6 +8,13 @@
 #include "replication.h"
 #include "perf.h"
 #include "health.h"
+#ifdef NOVA_PLAY
+#include "modes.h"
+#include "play.h"
+#endif
+#ifdef NOVA_TEST_PLAY
+#include "testplay.h"
+#endif
 
 void Server::PauseBeaconRequests(bool bPause)
 {
@@ -131,6 +138,8 @@ DWORD WINAPI PauseThread(LPVOID)
 // [Nova] The launcher starts a match server on its own hidden desktop when that version of the game draws even as a
 // server (see hidden_run.rs). Nobody sees those pictures, but they take the graphics card and the processor away from
 // the match and from the host's own game, so they are made as small and as plain as the game allows.
+// Not FX.AllowGPUParticles: the game lets go of what those particles use only while that is on. With it off, the next change of map
+// ended the thread that draws ("A FRenderResource was deleted without being released first!") and the game waited for it for ever.
 static void DrawAsLittleAsPossible()
 {
 	wchar_t Desktop[64]{};
@@ -139,7 +148,7 @@ static void DrawAsLittleAsPossible()
 		return;
 
 	for (auto Setting : { L"t.MaxFPS 60", L"r.VSync 0", L"r.ScreenPercentage 10", L"r.ViewDistanceScale 0.01", L"r.ShadowQuality 0", L"r.PostProcessAAQuality 0",
-		L"r.DetailMode 0", L"foliage.DensityScale 0", L"grass.Enable 0", L"FX.AllowGPUParticles 0", L"r.Streaming.PoolSize 100" })
+		L"r.DetailMode 0", L"foliage.DensityScale 0", L"grass.Enable 0", L"r.Streaming.PoolSize 100" })
 	{
 		FString Command = Setting;
 		Helper::ExecuteConsoleCommand(Command);
@@ -811,6 +820,12 @@ void Server::Hooks::TickFlush(UObject* thisNetDriver, float DeltaSeconds)
 		{
 			NovaPerf::Update();
 			NovaHealth::Update();
+#ifdef NOVA_PLAY
+			NovaPlay::Step();
+#endif
+#ifdef NOVA_TEST_PLAY
+			NovaTestPlay::Step();
+#endif
 			const double SendingSince = NovaPerf::Now();
 
 			if (Fortnite_Version <= 3.3 || Fortnite_Version >= 19.40)

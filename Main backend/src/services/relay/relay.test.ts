@@ -80,3 +80,23 @@ test('a player in a tab waits for a host it can reach, and an older agent is not
   assert.equal(routes.getHostDemand(mode, undefined, true).needsHost, true); assert.equal(routes.getHostDemand(mode, undefined, false).waiting, 0);
   routes.matchmakingEnded(id); routes.unregisterDynamicServer('100.64.0.9', 7777, mode);
 });
+
+test('a match in somebody\'s tab: other tabs find it and get in, and nobody else is sent there', async () => {
+  const key = 'ab'.repeat(24), mode = 'playlist_defaultsolo@1.11', app = (await import('fastify')).default();
+  await app.register(routes.matchmakingRoutes);
+  const post = (path: string, more = {}) => app.inject({ method: 'POST', url: `/nova/api/gameserver/${path}`, payload: { tab: true, relay: key, port: 7777, playlist: mode, players: 1, ...more } });
+  assert.equal((await post('register')).statusCode, 409, 'the relay comes first');
+  const mine = new WebSocket(`ws://127.0.0.1:${port}/nova/api/relay/host`, ['nova', 'nova.' + Buffer.from(JSON.stringify({ 'x-nova-relay': key })).toString('base64url')]), heard: Buffer[] = [];
+  mine.on('message', (m: Buffer) => { heard.push(m); if (m.length > 2) mine.send(Buffer.concat([m.subarray(0, 2), Buffer.from('hello ' + m.subarray(2))])); }); await once(mine, 'open');
+  assert.equal((await post('register')).statusCode, 200);
+  assert.equal(routes.hostsFor('1.11', true).joinable, 1); assert.equal(routes.hostsFor('1.11', false).joinable, 0);
+  assert.equal(routes.hasLiveGameServer(mode, undefined, true), true); assert.equal(routes.hasLiveGameServer(mode), false, 'a game on a PC could not reach it');
+  const place = relay.placeOf(key, 7777), a = await tab(token('player-e'));
+  a.ws.send(to(place, 'you')); await wait(() => a.got.length === 1);
+  assert.equal(String(a.got[0].subarray(6)), 'hello you'); a.ws.close(); await wait(() => heard.at(-1)?.length === 2);
+  await post('register', { closed: true }); // the bus has left
+  assert.equal(routes.hostsFor('1.11', true).joinable, 0); assert.equal(routes.hostsFor('1.11', true).open, 1); assert.equal(routes.hasLiveGameServer(mode, undefined, true), false);
+  assert.equal((await post('unregister')).json().removed, 1); assert.equal(routes.hostsFor('1.11', true).open, 0);
+  const list = (await app.inject('/nova/api/gameservers')).body; assert.ok(!list.includes(key), 'the key is nobody else\'s business');
+  mine.close(); await app.close();
+});

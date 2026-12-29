@@ -15,7 +15,7 @@
 #include <Windows.h>
 #include <cstdint>
 #include <iostream>
-#include <MinHook.h>
+#include "hooks.h"
 #include "definitions.h"
 #include "modes.h"
 
@@ -54,7 +54,7 @@ namespace NovaLetIn
 		if (Fortnite_Version > 7.39 && Fortnite_Version < 7.41)
 			return;
 
-		__try
+		NOVA_TRY
 		{
 			const uintptr_t Base = uintptr_t(GetModuleHandleW(nullptr));
 			const uintptr_t Answer = NovaModes::FindFunctionUsing(L"UWorld::SendChallengeControlMessage: encryption failure [%s] %s");
@@ -71,7 +71,7 @@ namespace NovaLetIn
 			bOk = bOk && MH_CreateHook(PVOID(Answer), AnswerDetour, (PVOID*)&AnswerO) == MH_OK && MH_EnableHook(PVOID(Answer)) == MH_OK;
 			std::cout << "[Nova] joining without a key: " << (bOk ? "installed" : "could not be installed") << std::hex << " (0x" << Answer - Base << ", 0x" << SwitchOn - Base << ")\n" << std::dec;
 		}
-		__except (EXCEPTION_EXECUTE_HANDLER)
+		NOVA_CAUGHT
 		{
 			std::cout << "[Nova] joining without a key: could not look for it\n";
 		}

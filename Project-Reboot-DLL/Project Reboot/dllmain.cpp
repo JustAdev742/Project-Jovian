@@ -1,4 +1,4 @@
-#include <MinHook.h>
+#include "hooks.h"
 #include "diagnostics.h"
 #include <Windows.h>
 #include <iostream>
@@ -9,6 +9,9 @@
 #include "server.h"
 #include "helper.h"
 #include "processevent.h"
+#ifdef NOVA_PLAY
+#include "play.h"
+#endif
 #include "inventory.h"
 #include "abilities.h"
 #include "build.h"
@@ -25,7 +28,9 @@
 #include <intrin.h>
 #include <DbgHelp.h>
 #include <ctime>
+#ifndef NOVA_TAB
 #pragma comment(lib, "Dbghelp.lib")
+#endif
 
 #ifdef MILXNOR_H
 #include "milxnor.h"
@@ -190,8 +195,10 @@ static LONG CALLBACK RebootCrashHandler(EXCEPTION_POINTERS* Info)
                 MiniDumpWithDataSegs |
                 MiniDumpWithThreadInfo |
                 MiniDumpWithUnloadedModules;
+#ifndef NOVA_TAB
             MiniDumpWriteDump(GetCurrentProcess(), GetCurrentProcessId(), File,
                 (MINIDUMP_TYPE)DumpFlags, (Info ? &Mei : nullptr), nullptr, nullptr);
+#endif
             CloseHandle(File);
         }
     }
@@ -220,7 +227,9 @@ DWORD WINAPI Initialize(LPVOID)
 {
     // Install FIRST, before any hook runs, so even an early crash is captured. First arg 1 = run
     // before any previously-registered vectored handler.
+#ifndef NOVA_TAB // in a tab the page itself says what went wrong and where
     AddVectoredExceptionHandler(1, RebootCrashHandler);
+#endif
 
     // No AllocConsole. This used to open a second console window for the server, separate from the
     // launcher — closing it killed the server with it, and nothing was recorded.
@@ -232,6 +241,9 @@ DWORD WINAPI Initialize(LPVOID)
     // If Cobalt is somehow not present, std::cout simply goes nowhere; nothing breaks.
 
     std::ios::sync_with_stdio(false);
+#ifdef NOVA_TAB // nothing takes the output over here: each line goes out by itself
+    std::cout << std::unitbuf;
+#endif
 
     // Log::Init();
 
@@ -736,6 +748,9 @@ DWORD WINAPI Initialize(LPVOID)
         AddHook("/Script/Engine.PlayerController.ServerUpdateMultipleLevelsVisibility", NovaSending::ServerUpdateMultipleLevelsVisibility);
     }
     AddHook("/Script/FortniteGame.FortPlayerController.ServerReadyToStartMatch", ServerReadyToStartMatch);
+#ifdef NOVA_PLAY
+    AddHook("/Script/FortniteGame.FortPlayerController.ServerReturnToMainMenu", NovaPlay::LetGo);
+#endif
 
 #ifdef MILXNOR_H
     InitializeMilxnorHooks();
