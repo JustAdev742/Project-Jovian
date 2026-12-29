@@ -17,8 +17,9 @@ export const able = () => !!globalThis.navigator?.storage?.getDirectory && 'Comp
 export const place = async (create = false) => (await navigator.storage.getDirectory()).getDirectoryHandle(PLACE, { create });
 export const count = (size) => Math.ceil(size / PIECE);
 
-// What a tab cannot use anyway: anti-cheat drivers, films (there is no player for them here), crash files and installers.
-export const NOT_NEEDED = /(^|\/)(EasyAntiCheat|BattlEye|NVaftermath|\.egstore|_?CommonRedist|Redist|Content\/Movies)\/|\.(dmp|pdb|tmp)$/i;
+// What a tab cannot use anyway: anti-cheat drivers, films (there is no player for them here), crash files, installers, and
+// what Google Drive's own program puts into a folder while it uploads it.
+export const NOT_NEEDED = /(^|\/)(EasyAntiCheat|BattlEye|NVaftermath|\.egstore|\.tmp\.drive(up|down)load|_?CommonRedist|Redist|Content\/Movies)\/|\.(dmp|pdb|tmp)$/i;
 
 // Which pieces a match can need is the same for everyone who has this version of the game, so it is a list that comes with
 // the layer (page/pieces-1.10.json, made by tools/pick-pieces.mjs): per pak its size and runs of [level, how many pieces].

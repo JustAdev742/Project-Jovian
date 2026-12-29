@@ -15,7 +15,7 @@ for (const make of kinds) for (const n of [0, 1, 2, 300, 70000]) for (const opti
 { // what is not whole, or does not fit, is noticed
   const b = kinds[3](5000), z = zlib.deflateRawSync(b); assert.equal(inflate(z, new Uint8Array(4999)), -1); assert.equal(inflate(z.subarray(0, z.length >> 1), new Uint8Array(5000)), -1); assert.equal(inflate(Uint8Array.of(7), new Uint8Array(10)), -1);
 }
-const files = [['b/two.pak', kinds[3](PIECE * 2 + 1234)], ['a/one.exe', kinds[1](PIECE + 5)], ['c/none', kinds[0](0)], ['b/exact', kinds[2](PIECE)], ['x/Content/Movies/film.mp4', kinds[0](10)], ['crash.dmp', kinds[0](10)]];
+const files = [['b/two.pak', kinds[3](PIECE * 2 + 1234)], ['a/one.exe', kinds[1](PIECE + 5)], ['c/none', kinds[0](0)], ['b/exact', kinds[2](PIECE)], ['x/Content/Movies/film.mp4', kinds[0](10)], ['crash.dmp', kinds[0](10)], ['.tmp.driveupload/12', kinds[0](10)], ['1.10/.tmp.drivedownload/3', kinds[0](10)]];
 const list = plan(files.map(([path, b]) => ({ path, size: b.length })), { name: 'Test' }), sizes = [], data = [];
 assert.deepEqual(list.files.map((f) => [f.path, f.first]), [['a/one.exe', 0], ['b/exact', 2], ['b/two.pak', 3], ['c/none', 6]]); assert.equal(list.pieces, 6);
 for (const f of list.files) for (let k = 0; k < count(f.size); k++) { const b = files.find(([p]) => p === f.path)[1].subarray(k * PIECE, (k + 1) * PIECE), z = zlib.deflateRawSync(b), raw = z.length > b.length * WORTH; data.push(raw ? b : z); sizes.push(raw ? b.length + RAW : z.length); }

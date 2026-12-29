@@ -9,7 +9,7 @@ export const forget = async () => { try { await kept('readwrite', (s) => s.delet
 export async function choose() { const folder = await showDirectoryPicker({ id: 'fortnite', mode: 'read' }); try { await kept('readwrite', (s) => s.put(folder, 'game')); } catch { /* then it is asked again next time */ } return folder; }
 export const allowed = async (folder) => (await folder.queryPermission({ mode: 'read' })) === 'granted' || (await folder.requestPermission({ mode: 'read' })) === 'granted';
 
-const NOT_NEEDED = /^(EasyAntiCheat|BattlEye|NVaftermath|\.egstore)$/i;
+const NOT_NEEDED = /^(EasyAntiCheat|BattlEye|NVaftermath|\.egstore|\.tmp\.drive(up|down)load)$/i;
 export async function files(folder) {
   const all = [];
   const walk = async (dir, path) => {
