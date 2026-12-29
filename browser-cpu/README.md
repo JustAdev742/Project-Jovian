@@ -42,7 +42,7 @@ gaps in 15 seconds, and in time to the end.
 
 In whole matches of 1.10, from the lobby over the bus to the glider, 33 voices sounded at once. Recordings of 12 to 14 seconds on the bus, in the fall and after it have no gap. The sound
 only breaks for up to 0.1 seconds when the game stands still for seconds, as it does while it loads the lobby or the island. With several cores the game works out its sounds on the
-helper core, and the main one spends no measurable time on them. With one core they took a sixth of the speed. So there the game plays 16 sounds at once instead of 32
+helper core. How much time that leaves to the main one hasn't been measured. With one core they took a sixth of the speed. So there the game plays 16 sounds at once instead of 32
 (`au.SetAudioChannelCount`, its own setting), and what is left costs about a twentieth.
 
 **Connections work**, and so do the datagrams (UDP) that a match sends. A tab can't open either itself, so a second worker carries
@@ -145,7 +145,8 @@ Pictures a second of the real 1.10, on a Ryzen 7 250 with its small built-in gra
 | In the air and on the ground | 40 | 32 to 53, by how much is in view |
 
 These were measured before there was sound. With sound, and while another program was compiling on the same PC, it was 58 to 60 in the lobby, 29 to 37 on the bus, 37 to 47 high in the air and 25 to 34 low over trees (up to 2,700 draws) on a
-computer with three cores (held to 4 GB of memory), and 24 to 31 in busy views in phone mode.
+computer with three cores (held to 4 GB of memory), and 24 to 31 in busy views in phone mode. The bus was
+slower than in the table. The views differed and the other program took part of the processor, so this doesn't say how much of that is the sound.
 
 With the picture stepped down to 1200 × 672, computer mode ran at 51 to 58 on the starting island, with 1,520 draws. Gliding over open sea, with about 430 draws, it is 58 to 59. "Phone mode" is this PC held to what a phone gets. A phone's processor is slower, and **no real phone or old
 laptop has been tried.**
