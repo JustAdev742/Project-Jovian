@@ -1,6 +1,6 @@
 // What changes the sound of a whole room: an equalizer with four bands, and an echo (reverb) with the settings that Windows'
-// own one has. Both work on 48,000 frames a second, in place. The equalizer
-// does what Windows' own does. The echo is a design of its own, tuned beside Windows' one: as loud, as long and as dull, but not the same.
+// own one has. Both work on 48,000 frames a second, in place. The equalizer does what Windows' own does. The echo is a design
+// of its own, tuned beside Windows' one: about as loud, as long and as dull, but not the same.
 const QUIET = 1e-18; // so small that nobody hears it, but large enough that processors stay fast with it
 
 export class Equalizer {

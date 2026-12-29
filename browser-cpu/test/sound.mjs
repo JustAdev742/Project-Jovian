@@ -1,7 +1,7 @@
 // node test/sound.mjs : the mixer without a program. Is a tone as high, as loud and as clean as it should be, does nothing
 // click, does no memory get lost, and does it hold when the program and the sound thread work on the same voices at once?
 import { Worker, isMainThread, workerData } from 'node:worker_threads';
-import { BLOCK, D, Desk, E, EFFECT, KIND, Mixer, RATE, S, V, room } from '../mixer.mjs';
+import { BLOCK, D, Desk, E, EFFECT, HAPPENED, KIND, Mixer, RATE, S, V, room } from '../mixer.mjs';
 
 if (!isMainThread) { // the sound thread of the last test
   const desk = new Desk(workerData.memory), mixer = new Mixer(desk), stop = new Int32Array(workerData.stop), left = new Float32Array(BLOCK), right = new Float32Array(BLOCK); let bad = 0, blocks = 0;
@@ -26,6 +26,14 @@ for (const [rate, ratio] of [[48000, 1], [44100, 1], [22050, 1], [44100, 2], [48
 { const d = fresh(), v = source(d, 2, 48000); d.desk.submit(v, pcm(48000, 2, (k, c) => .4 * Math.sin(2 * Math.PI * (c ? 3000 : 700) * k / 48000))); start(d, v); d.F.set([.5, 0, 0, 1], d.desk.at(v) + V.SEND + S.LEVELS); const [l, r] = play(d, 100); say(Math.abs(tone(l, 700, 1024).much - .2) < .01 && tone(l, 3000, 1024).much < .001 && Math.abs(tone(r, 3000, 1024).much - .4) < .01 && tone(r, 700, 1024).much < .001, 'left and right stay apart', `${tone(l, 700, 1024).much.toFixed(3)} and ${tone(r, 3000, 1024).much.toFixed(3)}`); }
 { // a loop and buffers one after the other must join without a click
   const d = fresh(), v = source(d, 1, 48000), wave = (k) => .5 * Math.sin(2 * Math.PI * k / 96); d.desk.submit(v, pcm(4800, 1, wave), { loops: 7, loop: 960, loopLength: 1920 }); for (let n = 0; n < 5; n++) d.desk.submit(v, pcm(960, 1, wave)); start(d, v); const [l] = play(d, 180), t = tone(l, 500, 1024, 20000); say(jump(l) < .034 && Math.abs(t.much - .5) < .005 && t.rest < -80, 'loops and buffers join', `largest step ${jump(l).toFixed(4)} of 0.0327, everything else ${t.rest.toFixed(0)} dB`);
+}
+{ // the next piece is only submitted when the program hears that the last one has ended, and the browser asks for several blocks at once
+  const wave = (k) => .5 * Math.sin(2 * Math.PI * k / 48), all = 48000, one = 8192, run = (late, burst) => {
+    const d = fresh(), v = source(d, 1, 24000, undefined, 1), views = []; let at = 0, seen = d.I[D.EVENTS], ends = 0, due = []; const give = () => { if (at >= all) return; const from = at; at += one; d.desk.submit(v, pcm(Math.min(one, all - from), 1, (k) => wave(from + k))); };
+    give(); start(d, v); const [l] = play(d, 900, (k) => { if (k % burst) return; seen = d.desk.events(seen, (_, mark, what) => { if (what === HAPPENED.ENDS) { ends++; views.push([d.desk.state(v, true)[0], d.desk.state(v)[0], d.desk.state(v, true)[1]]); due.push(k + late); } }); while (due.length && due[0] <= k) { due.shift(); give(); } }); return { d, l, v, ends, views };
+  };
+  for (const [late, burst, what] of [[0, 4, 'at once'], [70, 8, '187 ms late']]) { const { d, l, ends, views } = run(late, burst), t = tone(l, 500, 1024, 90000); let last = l.length; while (last && Math.abs(l[last - 1]) < 1e-3) last--; say(jump(l) < .04 && t.rest < -50 && !d.I[D.LATE] && ends === 6 && Math.abs(last - all * 2) < 60 && views.every(([a, b], k) => a === 0 && b === 1) && views[0][2] === one, `pieces that are only asked for at the end, answered ${what}, join without a gap`, `largest step ${jump(l).toFixed(3)}, everything else ${t.rest.toFixed(0)} dB, ${ends} ends, heard until frame ${last} of ${all * 2}`); }
+  const { d, l } = run(120, 4); say(d.I[D.LATE] === 5 && jump(l) > .1, 'one that comes far too late is counted', `${d.I[D.LATE]} times`);
 }
 { // stopping, starting, a sudden change of volume
   const d = fresh(), v = source(d, 1, 48000), at = d.desk.at(v); d.desk.submit(v, pcm(960, 1, (k) => .5 * Math.cos(2 * Math.PI * k / 480)), { loops: 255 }); start(d, v); const [l] = play(d, 90, (k) => { if (k === 20) d.F[at + V.VOLUME] = .1; if (k === 40) d.F[at + V.VOLUME] = 1; if (k === 60) start(d, v, 0); }); say(jump(l, 300) < .014 && l.subarray(62 * BLOCK).every((x) => x === 0), 'louder, softer and stop without a click', `largest step ${jump(l, 300).toFixed(4)}, then silence`);

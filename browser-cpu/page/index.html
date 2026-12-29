@@ -436,13 +436,14 @@ bMotionBlur=False
 `; // the first time, without the game's question whether to look for better ones: low, because a tab has less memory and speed than a program of its own. Whatever the player then chooses in the game stays
 // A phone or an old laptop: the engine keeps fewer and smaller pictures of the world in memory, plants no grass, and changes to
 // simpler shapes a little sooner. Menus and text stay sharp. What is hidden behind something is known two pictures later on
-// every device, because waiting for the graphics card to say so took a quarter of the time. These are the engine's own settings. This game never opens the
+// every device, because waiting for the graphics card to say so took a quarter of the time. Where one processor core does it
+// all, 16 sounds play at once instead of 32, and the game picks the most important ones. These are the engine's own settings. This game never opens the
 // Engine.ini beside its other settings, but it does ask for these two files, which count for every game of the engine.
 const LEAN = 'C:\\Users\\Player\\AppData\\Local\\Unreal Engine\\Engine\\Config\\', WORLD = ['World', 'WorldNormalMap', 'WorldSpecular', 'Character', 'CharacterNormalMap', 'CharacterSpecular', 'Weapon', 'WeaponNormalMap', 'WeaponSpecular', 'Vehicle', 'VehicleNormalMap', 'VehicleSpecular', 'Cinematic', 'Effects', 'EffectsNotFiltered', 'Skybox', 'HierarchicalLOD'];
 const lean = (gb, level = 3) => { const pool = gb >= 8 ? 0 : gb >= 4 ? 400 : gb >= 3 ? 250 : 160, side = Math.min(gb >= 8 ? Infinity : gb >= 4 ? 1024 : 512, pack.SIDES[level]); return { // level: what the saved copy has (pack.mjs)
   [LEAN + 'UserEngine.ini']: `[SystemSettings]
 r.NumBufferedOcclusionQueries=3
-${pool ? `r.Streaming.PoolSize=${pool}
+${cores() === 1 ? 'au.SetAudioChannelCount=16\n' : ''}${pool ? `r.Streaming.PoolSize=${pool}
 r.Streaming.LimitPoolSizeToVRAM=1
 r.Streaming.MaxTempMemoryAllowed=16
 r.Streaming.FullyLoadUsedTextures=0

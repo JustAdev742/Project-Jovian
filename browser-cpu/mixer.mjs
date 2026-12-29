@@ -4,9 +4,14 @@
 //
 // If the sound thread stands still, because the browser doesn't allow sound yet or an incoming call took it away, the program
 // itself moves the voices on without mixing them. A game that waits for the end of a sound is never stuck.
+//
+// Windows tells a program in the middle of its mixing that a piece of a sound has ended, and what the program submits right
+// then still plays without a gap. Games count on that. This sound thread can't wait for an answer, so it says so AHEAD of
+// time. Only the function that is told sees the piece as over; to the rest of the program it still plays, and nobody cuts
+// off the end of a sound.
 import { Equalizer, Reverb } from './effects.mjs';
 
-export const RATE = 48000, BLOCK = 128, VOICES = 256, CHANNELS = 8, SENDS = 4, EFFECTS = 4, QUEUE = 64;
+export const RATE = 48000, BLOCK = 128, VOICES = 256, CHANNELS = 8, SENDS = 4, EFFECTS = 4, QUEUE = 64, AHEAD = .25;
 const PAGE = 4096, EVENTS = 1024, SEND_SIZE = 72, EFFECT_SIZE = 28, BUFFER_SIZE = 12, GOES_ON = 255;
 
 // The desk begins with these numbers (4 bytes each, some of them floats).
@@ -14,7 +19,7 @@ export const D = {
   MIXING: 0, // held while a block is mixed
   BLOCKS: 1, BEAT: 2, SILENT: 3, // how many blocks were mixed, when the last one was, and whether the program does it itself
   TOP: 4, MASTER: 5, ON: 6, HEARD: 7, // voices that were ever used, the last one of all (+ 1), whether the engine runs, voices that want to hear what happens
-  EVENTS: 8, LOCK: 9, FULL: 10, SOUNDING: 11, LEFT: 12, RIGHT: 13, ENGINES: 14, CALLING: 15, // what happened, how many times there was no room, voices that sound, how loud it is, engines that a program holds, and the voice that a program hears of right now (+ 1)
+  EVENTS: 8, LOCK: 9, FULL: 10, SOUNDING: 11, LEFT: 12, RIGHT: 13, ENGINES: 14, CALLING: 15, LATE: 16, // what happened, how many times there was no room, voices that sound, how loud it is, engines that a program holds, the voice that a program hears of right now (+ 1), and how many times what comes next came too late
 };
 // Each voice: what it is, how it plays, where it goes, what changes it, and what waits to be played.
 export const V = {
@@ -25,7 +30,7 @@ export const V = {
 export const KIND = { NONE: 0, SOURCE: 1, MIX: 2, MASTER: 3 }; // MARK: changes each time the place is used again
 export const S = { TO: 0, MARK: 1, FILTER: 2, FLAGS: 6, LEVELS: 8, SIZE: SEND_SIZE }; // TO: -1 for the master
 export const E = { KIND: 0, ON: 1, NEWS: 2, VALUES: 4, SIZE: EFFECT_SIZE }, EFFECT = { OTHER: 0, EQUALIZER: 1, REVERB: 2 };
-export const B = { PLACE: 0, PAGES: 1, BEGIN: 2, END: 3, LOOP: 4, LOOP_END: 5, LOOPS: 6, FLAGS: 7, CONTEXT: 8, GONE: 10 };
+export const B = { PLACE: 0, PAGES: 1, BEGIN: 2, END: 3, LOOP: 4, LOOP_END: 5, LOOPS: 6, FLAGS: 7, CONTEXT: 8, GONE: 10, TOLD: 11 }; // TOLD: the program already knows that it ends
 export const HAPPENED = { STREAM_ENDS: 1, BEGINS: 2, ENDS: 3, LOOPS: 4 };
 const EACH = V.FLAGS + 8, HEAD = 64, LAST = 0x40; // LAST: a buffer that ends a stream
 
@@ -101,13 +106,14 @@ export class Desk {
     const q = this.buffer(at, n), all = Math.floor(data.length / (I[at + V.CHANNELS] * I[at + V.FORM])), place = data.length ? this.take(data.length) : -1;
     if (place >= 0) this.bytes.set(data, this.pool + place * PAGE); else if (data.length) I[D.FULL]++;
     begin = Math.min(begin >>> 0, all); const end = length ? Math.min(all, begin + (length >>> 0)) : all; loop = Math.max(begin, Math.min(loop >>> 0, end)); const turn = loopLength ? Math.min(end, loop + (loopLength >>> 0)) : end;
-    I[q + B.PLACE] = place; I[q + B.PAGES] = place < 0 ? 0 : Math.ceil(data.length / PAGE); I[q + B.BEGIN] = begin; I[q + B.END] = end; I[q + B.LOOP] = loop; I[q + B.LOOP_END] = turn; I[q + B.LOOPS] = turn > loop ? Math.min(loops, GOES_ON) : 0; I[q + B.FLAGS] = flags; I[q + B.CONTEXT] = low; I[q + B.CONTEXT + 1] = high; I[q + B.GONE] = 0;
+    I[q + B.PLACE] = place; I[q + B.PAGES] = place < 0 ? 0 : Math.ceil(data.length / PAGE); I[q + B.BEGIN] = begin; I[q + B.END] = end; I[q + B.LOOP] = loop; I[q + B.LOOP_END] = turn; I[q + B.LOOPS] = turn > loop ? Math.min(loops, GOES_ON) : 0; I[q + B.FLAGS] = flags; I[q + B.CONTEXT] = low; I[q + B.CONTEXT + 1] = high; I[q + B.GONE] = I[q + B.TOLD] = 0;
     Atomics.add(I, at + V.WAITING, 1); Atomics.store(I, at + V.WRITTEN, (n + 1) | 0); return true;
   }
   flush(v) { const { I } = this, at = this.at(v); Atomics.store(I, at + V.FLUSH_TO, I[at + V.WRITTEN]); Atomics.add(I, at + V.FLUSH, 1); }
-  state(v) { // -> [how many wait or play, how many frames were played, where the first one's context is or 0]
-    const { I } = this, at = this.at(v); let c = 0; for (let n = Atomics.load(I, at + V.READ); n !== I[at + V.WRITTEN]; n = (n + 1) | 0) { const q = this.buffer(at, n); if (!I[q + B.GONE]) { c = q + B.CONTEXT; break; } }
-    return [Atomics.load(I, at + V.WAITING), Atomics.load(I, at + V.PLAYED) >>> 0, c];
+  state(v, told = false) { // -> [how many wait or play, how many frames were played, where the first one's context is or 0]. told: as the function sees it that is told what happens
+    const { I } = this, at = this.at(v); let c = 0, more = 0, waiting = 0, played = Atomics.load(I, at + V.PLAYED);
+    for (let n = Atomics.load(I, at + V.READ); n !== I[at + V.WRITTEN]; n = (n + 1) | 0) { const q = this.buffer(at, n); if (I[q + B.GONE]) continue; if (told && I[q + B.TOLD]) { more = Math.max(0, I[q + B.END] - I[at + V.POSITION]); continue; } waiting++; c ||= q + B.CONTEXT; }
+    return [told ? waiting : Atomics.load(I, at + V.WAITING), (played + more) >>> 0, c];
   }
   // Called now and then by the program's threads: moves everything on if the browser's sound thread doesn't.
   tend() {
@@ -162,7 +168,7 @@ export class Mixer {
   speed(at) { return this.I[at + V.RATE] * this.F[at + V.RATIO] / RATE; }
   mine(v, at) {
     const { I } = this, mark = I[at + V.MARK]; let l = this.own[v]; if (l?.mark === mark) return l;
-    const n = I[at + V.CHANNELS], out = Math.max(n, I[at + V.OUT]); l = this.own[v] = { mark, on: false, fresh: true, loud: false, data: l?.data.length === out ? l.data : lines(out), tape: null, have: 3, phase: 0, rest: 0, empty: 4, sift: new Float32Array(CHANNELS * 2), sends: [], effects: [], number: v }; for (const x of l.data) x.fill(0);
+    const n = I[at + V.CHANNELS], out = Math.max(n, I[at + V.OUT]); l = this.own[v] = { mark, on: false, fresh: true, loud: false, data: l?.data.length === out ? l.data : lines(out), tape: null, have: 3, phase: 0, rest: 0, empty: 4, began: false, sift: new Float32Array(CHANNELS * 2), sends: [], effects: [], number: v }; for (const x of l.data) x.fill(0);
     if (I[at] === KIND.SOURCE) l.tape = Array.from({ length: n }, () => new Float32Array(BLOCK * 3)); return l;
   }
   event(at, what, q) {
@@ -183,7 +189,7 @@ export class Mixer {
     const { I, desk } = this, asked = Atomics.load(I, at + V.FLUSH); if (asked === I[at + V.FLUSHED]) return; I[at + V.FLUSHED] = asked; const first = I[at + V.READ];
     for (let n = first; ((I[at + V.FLUSH_TO] - n) | 0) > 0; n = (n + 1) | 0) {
       const q = desk.buffer(at, n), plays = n === first && I[at + V.BEGUN]; if (I[q + B.GONE] || (plays && I[at + V.PLAYING])) continue; if (plays) I[at + V.BEGUN] = 0;
-      desk.free(q); I[q + B.GONE] = 1; this.event(at, HAPPENED.ENDS, q); Atomics.sub(I, at + V.WAITING, 1);
+      desk.free(q); I[q + B.GONE] = 1; if (!I[q + B.TOLD]) this.event(at, HAPPENED.ENDS, q); Atomics.sub(I, at + V.WAITING, 1);
     }
     for (let n = first; n !== Atomics.load(I, at + V.WRITTEN) && I[desk.buffer(at, n) + B.GONE]; Atomics.store(I, at + V.READ, n = (n + 1) | 0)); // their places are free again
   }
@@ -196,10 +202,14 @@ export class Mixer {
       if (run > 0) { if (tape) this.read(at, q, p, run, tape, to + got); got += run; I[at + V.POSITION] = p + run; I[at + V.PLAYED] += run; }
       if (p + run < end) continue;
       if (I[at + V.LOOPS]) { I[at + V.POSITION] = I[q + B.LOOP]; if (I[at + V.LOOPS] !== GOES_ON) I[at + V.LOOPS]--; this.event(at, HAPPENED.LOOPS, q); continue; }
-      this.desk.free(q); this.event(at, HAPPENED.ENDS, q); I[at + V.BEGUN] = 0; if (I[q + B.FLAGS] & LAST) { I[at + V.PLAYED] = 0; this.event(at, HAPPENED.STREAM_ENDS, 0); }
+      this.desk.free(q); if (!I[q + B.TOLD]) this.event(at, HAPPENED.ENDS, q); I[at + V.BEGUN] = 0; if (I[q + B.FLAGS] & LAST) { I[at + V.PLAYED] = 0; this.event(at, HAPPENED.STREAM_ENDS, 0); }
       Atomics.store(I, at + V.READ, (I[at + V.READ] + 1) | 0); Atomics.sub(I, at + V.WAITING, 1);
     }
     return got;
+  }
+  ahead(at, speed) { // says that a piece ends before it does, except the last one of a stream
+    const { I, desk } = this, n = I[at + V.READ]; if (!I[at + V.HEARD] || !I[at + V.BEGUN] || I[at + V.LOOPS] || n === Atomics.load(I, at + V.WRITTEN)) return;
+    const q = desk.buffer(at, n); if (I[q + B.TOLD] || I[q + B.FLAGS] & LAST || I[q + B.END] - I[at + V.POSITION] > AHEAD * RATE * speed) return; I[q + B.TOLD] = 1; this.event(at, HAPPENED.ENDS, q);
   }
   read(at, q, p, n, tape, to) {
     const { I, desk } = this, wide = tape.length, form = I[at + V.FORM], place = I[q + B.PLACE]; if (place < 0) { for (const t of tape) t.fill(0, to, to + n); return; }
@@ -218,7 +228,7 @@ export class Mixer {
     if (playing) this.flush(at); if (!l.on) { l.on = l.fresh = true; }
     const speed = this.speed(at), last = Math.floor(l.phase + (BLOCK - 1) * speed), want = Math.max(l.have, last + 4), fetch = want - l.have;
     if (want > l.tape[0].length) l.tape = l.tape.map((t) => { const b = new Float32Array(want + BLOCK); b.set(t.subarray(0, l.have)); return b; });
-    const { tape } = l, got = fetch ? this.pull(at, fetch, tape, l.have) : 0; if (got < fetch) for (const t of tape) t.fill(0, l.have + got, want); l.empty = got ? 0 : fetch ? l.empty + fetch : l.empty;
+    const { tape } = l, got = fetch ? this.pull(at, fetch, tape, l.have) : 0; if (got < fetch) for (const t of tape) t.fill(0, l.have + got, want); if (playing) this.ahead(at, speed); if (got) { if (l.began && l.empty && l.empty < RATE / 4 && I[at + V.HEARD]) I[D.LATE]++; l.began = true; } l.empty = got ? 0 : fetch ? l.empty + fetch : l.empty;
     const heard = l.empty < 4 + BLOCK * speed, straight = speed === 1 && l.phase === 0;
     if (heard) for (let c = 0; c < tape.length; c++) {
       const t = tape[c], out = l.data[c]; if (straight) { for (let i = 0; i < BLOCK; i++) out[i] = t[i + 1]; continue; }

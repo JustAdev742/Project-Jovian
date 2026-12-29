@@ -6,7 +6,7 @@ that sits the part of Windows a program sees: memory, files, DLLs, a window, key
 scratch in plain JavaScript and uses nothing from other projects.
 
 **The real 1.10 joins a match in it.** It starts inside a browser tab, signs in to a Nova server, opens its Battle Royale lobby
-and joins a match through the relay on a Nova server. The player walks and jumps on the island. There is no sound yet, and a whole match hasn't been played to its end. See [How far 1.10 gets](#how-far-110-gets).
+and joins a match through the relay on a Nova server. The player walks and jumps on the island. It has sound. A whole match hasn't been played to its end. See [How far 1.10 gets](#how-far-110-gets).
 
 ## Where it stands (29 December 2026)
 
@@ -34,6 +34,16 @@ memory that the program and the browser's sound thread share. That thread mixes 
 doesn't make the sound stutter. A test program with 204 lines about voices, loops, filters, effects and directions prints the same as on Windows. The
 equalizer matches Windows' own within 0.1 dB. The echo is our own design: tuned beside Windows' reverb, it is within about 1 dB in loudness and about 20 % in length,
 but not the same echo. 32 sounds at once with filters and an echo take about 9 % of one processor core. If the browser allows no sound, the voices move on in silence, so a game never waits for one that doesn't end.
+
+Windows tells a program in the middle of its own mixing that a piece of music has ended, and what the program submits right then still plays without a gap. 1.10 counts on that:
+it submits each next piece at that moment. A browser's sound thread can't wait for an answer, so the layer announces the end 250 ms ahead. Only the function that is told sees the
+piece as over. The music on 1.10's sign-in screen and in its lobby was recorded in the tab and compared with the game's own files, decoded by Chrome: a likeness of 0.99 to 1.00, no
+gaps in 15 seconds, and in time to the end.
+
+In whole matches of 1.10, from the lobby over the bus to the glider, 33 voices sounded at once. Recordings of 12 to 14 seconds on the bus, in the fall and after it have no gap. The sound
+only breaks for up to 0.1 seconds when the game stands still for seconds, as it does while it loads the lobby or the island. With several cores the game works out its sounds on the
+helper core, and the main one spends no measurable time on them. With one core they took a sixth of the speed. So there the game plays 16 sounds at once instead of 32
+(`au.SetAudioChannelCount`, its own setting), and what is left costs about a twentieth.
 
 **Connections work**, and so do the datagrams (UDP) that a match sends. A tab can't open either itself, so a second worker carries
 them. A test program that uses both prints the same 49 lines as on Windows. There are two ways out of the tab:
@@ -114,7 +124,7 @@ Still to build, roughly in this order:
 - **Memory.** A tab gives a program 4 GB at most. The game's own blocks reached 1.5 GB while it loaded the island.
 
 **What it needs.** Measured on a PC with 15 GB. In a match with three cores, the tab reached 4.6 GB and the browser's graphics process 2.3 GB. In phone mode with
-one core it was 3.5 GB and 2.3 GB. The game's own data is about 1.9 GB of that, so a match can't get below 2 GB. Phones with less than 6 GB will probably run out.
+one core it was 3.5 GB and 2.3 GB. Sound adds about 0.3 GB. The game's own data is about 1.9 GB of that, so a match can't get below 2 GB. Phones with less than 6 GB will probably run out.
 
 On a device with less than 4 GB for the browser, or with four processor threads or fewer, the game gets a smaller screen: 1280 × 720 on a computer, and on a phone 1280 dots across in the
 shape of its own screen. It is also told how little memory there is, and the layer keeps fewer pieces of files at hand. The browser has to support pausing WebAssembly
@@ -133,6 +143,9 @@ Pictures a second of the real 1.10, on a Ryzen 7 250 with its small built-in gra
 | On the bus | 54 | 42 to 46 |
 | Jumping out, with over 2,000 draws | 34 | 28 to 35 |
 | In the air and on the ground | 40 | 32 to 53, by how much is in view |
+
+These were measured before there was sound. With sound, and while another program was compiling on the same PC, it was 58 to 60 in the lobby, 29 to 37 on the bus and 37 to 47 in the air on a
+computer with three cores (held to 4 GB of memory), and 24 to 31 in busy views in phone mode.
 
 With the picture stepped down to 1200 × 672, computer mode ran at 51 to 58 on the starting island, with 1,520 draws. Gliding over open sea, with about 430 draws, it is 58 to 59. "Phone mode" is this PC held to what a phone gets. A phone's processor is slower, and **no real phone or old
 laptop has been tried.**

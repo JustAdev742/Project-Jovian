@@ -77,7 +77,7 @@ const MIXER = kind('IXAudio2Voice', VOICE, voice), SOURCE = kind('IXAudio2Source
   }),
   FlushSourceBuffers: on((desk, v) => { desk.flush(v); return 0; }), ExitLoop: on((desk, v) => { Atomics.add(desk.I, desk.at(v) + V.EXIT, 1); return 0; }),
   Discontinuity: on((desk, v) => { const at = desk.at(v), n = desk.I[at + V.WRITTEN]; if (n !== desk.I[at + V.READ]) desk.I[desk.buffer(at, n - 1) + B.FLAGS] |= 0x40; return 0; }),
-  GetState: on(function (desk, v, to) { const [waiting, played, context] = desk.state(v); this.set32(to, context ? desk.I[context] : 0); this.set32(to + 4, context ? desk.I[context + 1] : 0); this.set32(to + 8, waiting); this.set64(to + 12, played); }),
+  GetState: on(function (desk, v, to) { const [waiting, played, context] = desk.state(v, this.teller === this.me.id); this.set32(to, context ? desk.I[context] : 0); this.set32(to + 4, context ? desk.I[context + 1] : 0); this.set32(to + 8, waiting); this.set64(to + 12, played); }),
   SetFrequencyRatio: on(function (desk, v) { const at = desk.at(v); desk.F[at + V.RATIO] = between(given(this, 1), 1 / 1024, desk.F[at + V.MOST]) || 1; return 0; }), GetFrequencyRatio: on(function (desk, v, to) { setFloat(this, to, desk.F[desk.at(v) + V.RATIO]); }),
   SetSourceSampleRate: on((desk, v, rate) => { desk.I[desk.at(v) + V.RATE] = between(rate, 1000, 200000); return 0; }),
 });
@@ -112,7 +112,7 @@ const ENGINE = kind('IXAudio2', 'QueryInterface AddRef Release GetDeviceCount Ge
 // ends, the stream ends, a buffer begins, a buffer ends, a loop begins again.
 const PLACE = { [HAPPENED.STREAM_ENDS]: 2, [HAPPENED.BEGINS]: 3, [HAPPENED.ENDS]: 4, [HAPPENED.LOOPS]: 5 };
 async function tell(w) {
-  const desk = w.sound, { I } = desk; let seen = Atomics.load(I, D.EVENTS); w.m.regs[4] = BigInt(w.threads.now.stack);
+  const desk = w.sound, { I } = desk; let seen = Atomics.load(I, D.EVENTS); w.m.regs[4] = BigInt(w.threads.now.stack); w.teller = w.me.id;
   while (Atomics.load(I, D.ENGINES)) {
     await w.threads.wait(() => (Atomics.load(I, D.EVENTS) !== seen || !Atomics.load(I, D.ENGINES) ? 0 : undefined), I[D.SILENT] ? 10 : 100, HEAR); desk.tend(); const all = []; seen = desk.events(seen, (...e) => all.push(e));
     for (const [v, mark, what, low, high] of all) {
@@ -128,11 +128,16 @@ const FXS = { 'a90bc001-e897-e897-7439-435500000000': EFFECT.EQUALIZER, 'a90bc00
 
 // ---- where a sound comes from. Speakers stand around the listener; a sound between two of them is heard in both.
 const SPEAKERS = [[1, -45], [2, 45], [4, 0], [8, null], [16, -135], [32, 135], [64, -22.5], [128, 22.5], [256, 180], [512, -90], [1024, 90]], stands = new Map();
-const speakers = (mask) => { if (!stands.has(mask)) stands.set(mask, SPEAKERS.filter(([bit]) => mask & bit).map(([, a], k, all) => (all.length === 2 && (mask & 3) === 3 ? a * 2 : a))); return stands.get(mask); };
+// all: where each speaker stands, deep: which one is only for deep tones, ring and who: the others in a circle. The game asks for
+// every sound in every picture, so all of this is worked out once, and nothing below makes lists that are thrown away.
+const speakers = (mask) => {
+  let s = stands.get(mask); if (s) return s; const all = SPEAKERS.filter(([bit]) => mask & bit).map(([, a], k, l) => (l.length === 2 && (mask & 3) === 3 ? a * 2 : a)), circle = all.map((a, k) => [a, k]).filter(([a]) => a !== null).sort((a, b) => a[0] - b[0]);
+  stands.set(mask, s = { all, deep: all.indexOf(null), ring: circle.map(([a]) => a), who: circle.map(([, k]) => k) }); return s;
+}, HEARS = new Float64Array(16); // how loud one channel is in each speaker
 const share = (x) => (1 + Math.tan(x * Math.PI / 4)) / 2; // from -1, all in the other one, to 1
-function spread(at, angle, much, out) { // adds a sound from that direction, in degrees
-  const l = at.map((a, k) => [a, k]).filter(([a]) => a !== null).sort((a, b) => a[0] - b[0]); if (l.length === 1) { out[l[0][1]] += much; return; }
-  let n = l.findIndex(([a]) => a > angle); if (n < 0) n = 0; const [b, right] = l[n], [a, left] = l[(n + l.length - 1) % l.length], wide = (b - a + 360) % 360 || 360, x = ((angle - a + 720) % 360) / wide * 2 - 1, s = share(between(x, -1, 1)); out[right] += much * s; out[left] += much * (1 - s);
+function spread({ ring, who }, angle, much, out) { // adds a sound from that direction, in degrees
+  const many = ring.length; if (many === 1) { out[who[0]] += much; return; } let n = 0; while (n < many && ring[n] <= angle) n++; if (n === many) n = 0;
+  const p = (n || many) - 1, a = ring[p], wide = (ring[n] - a + 360) % 360 || 360, x = ((angle - a + 720) % 360) / wide * 2 - 1, s = share(between(x, -1, 1)); out[who[n]] += much * s; out[who[p]] += much * (1 - s);
 }
 const curve = (w, p, d, other) => { // a line through points; other: what counts without one
   if (!p) return other(d); const at = w.u64(p), n = w.u32(p + 8); let [x, y] = [float(w, at), float(w, at + 4)]; if (d <= x) return y;
@@ -141,21 +146,21 @@ const curve = (w, p, d, other) => { // a line through points; other: what counts
 const three = (w, p) => [float(w, p), float(w, p + 4), float(w, p + 8)], dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2], cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
 const turn = (x, z) => Math.atan2(x, z) * 180 / Math.PI;
 const FIELD = {
-  X3DAudioInitialize(mask, speed, to) { const list = speakers(mask); this.set32(to, mask); this.set32(to + 4, list.length); this.set32(to + 8, list.indexOf(null)); const v = given(this, 1); setFloat(this, to + 12, v); setFloat(this, to + 16, v); this.set32(to + 16, this.u32(to + 16) - 1); },
+  X3DAudioInitialize(mask, speed, to) { const { all, deep } = speakers(mask); this.set32(to, mask); this.set32(to + 4, all.length); this.set32(to + 8, deep); const v = given(this, 1); setFloat(this, to + 12, v); setFloat(this, to + 16, v); this.set32(to + 16, this.u32(to + 16) - 1); },
   X3DAudioCalculate(handle, listener, emitter, flags) {
     const out = this.ptr(4), front = three(this, listener), top = three(this, listener + 12), right = cross(top, front), here = three(this, listener + 24), there = three(this, emitter + 32), way = there.map((x, k) => x - here[k]), far = Math.hypot(...way), scale = float(this, emitter + 120) || 1, d = far / scale;
-    setFloat(this, out + 44, far); const list = speakers(this.u32(handle)), from = this.u32(emitter + 64), wide = this.u32(out + 20), matrix = this.u64(out);
+    setFloat(this, out + 44, far); const at = speakers(this.u32(handle)), { all: list, deep, ring, who } = at, from = this.u32(emitter + 64), wide = this.u32(out + 20), matrix = this.u64(out);
     if (flags & 1 && matrix) {
-      const inner = float(this, emitter + 56), radius = float(this, emitter + 68), azimuths = this.u64(emitter + 72), ahead = three(this, emitter + 8), side = cross(three(this, emitter + 20), ahead), much = curve(this, this.u64(emitter + 80), d, (x) => Math.min(1, 1 / Math.max(x, 1e-6))), bass = flags & 0x20000 && list.includes(null) ? curve(this, this.u64(emitter + 88), d, (x) => Math.min(1, 1 / Math.max(x, 1e-6))) : 0;
+      const inner = float(this, emitter + 56), radius = float(this, emitter + 68), azimuths = this.u64(emitter + 72), ahead = three(this, emitter + 8), side = cross(three(this, emitter + 20), ahead), much = curve(this, this.u64(emitter + 80), d, (x) => Math.min(1, 1 / Math.max(x, 1e-6))), bass = flags & 0x20000 && deep >= 0 ? curve(this, this.u64(emitter + 88), d, (x) => Math.min(1, 1 / Math.max(x, 1e-6))) : 0;
       for (let c = 0; c < from; c++) {
-        const l = new Array(list.length).fill(0), a = azimuths ? float(this, azimuths + c * 4) : 0;
-        if (from > 1 && a >= 6.2831) { const k = list.indexOf(null); if (k >= 0) l[k] = much; } else { // that number says: only deep tones
-          const at = from > 1 ? way.map((x, k) => x + radius * (ahead[k] * Math.cos(a) + side[k] * Math.sin(a))) : way, x = dot(at, right), z = dot(at, front), r = Math.hypot(x, z), near = r < 1e-6 ? 0 : inner > 0 ? Math.min(1, r / inner) : 1, all = Math.max(0, 1 - near * 2) * much, rest = much - all; // how high it is doesn't matter
-          if (all) { const n = list.filter((q) => q !== null).length; list.forEach((q, k) => { if (q !== null) l[k] = all / n; }); } // very close: everywhere. Close by: also from the other side
-          if (rest) { const s = share(near), t = turn(x, z); spread(list, t, rest * s, l); if (s < 1) spread(list, t > 0 ? t - 180 : t + 180, rest * (1 - s), l); }
-          if (bass) l[list.indexOf(null)] += bass;
+        const l = HEARS.fill(0), a = azimuths ? float(this, azimuths + c * 4) : 0;
+        if (from > 1 && a >= 6.2831) { if (deep >= 0) l[deep] = much; } else { // that number says: only deep tones
+          const to = from > 1 ? way.map((x, k) => x + radius * (ahead[k] * Math.cos(a) + side[k] * Math.sin(a))) : way, x = dot(to, right), z = dot(to, front), r = Math.hypot(x, z), near = r < 1e-6 ? 0 : inner > 0 ? Math.min(1, r / inner) : 1, all = Math.max(0, 1 - near * 2) * much, rest = much - all; // how high it is doesn't matter
+          if (all) for (const k of who) l[k] = all / ring.length; // very close: everywhere. Close by: also from the other side
+          if (rest) { const s = share(near), t = turn(x, z); spread(at, t, rest * s, l); if (s < 1) spread(at, t > 0 ? t - 180 : t + 180, rest * (1 - s), l); }
+          if (bass) l[deep] += bass;
         }
-        for (let k = 0; k < Math.min(wide, l.length); k++) setFloat(this, matrix + (k * from + c) * 4, l[k]);
+        for (let k = 0; k < Math.min(wide, list.length); k++) setFloat(this, matrix + (k * from + c) * 4, l[k]);
       }
     }
     if (flags & 2) { const p = this.u64(out + 8); if (p) for (let k = 0; k < wide; k++) setFloat(this, p + k * 4, 0); }
