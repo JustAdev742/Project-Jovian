@@ -7,7 +7,7 @@
 import { JUMPS } from './jumps.mjs';
 import { BASE, CELL, MANY } from './core.mjs';
 import { RARE } from './rare.mjs';
-import { Body, EXACT, I32, I64, F32, F64, V128 } from './wasm.mjs';
+import { Body, EXACT, I32, I64, F32, F64, V128, unsigned } from './wasm.mjs';
 import { arrange, discover, prefer, shape, small, C, P, Z, S, O, ALL, ANSWER, GUARDED, RULED, SCRATCH, UNKNOWN, flagsOf } from './flow.mjs';
 
 // Windows never maps the first 64 KB, so the layer keeps its own things there.
@@ -68,6 +68,34 @@ export function helpers() {
   return [{ type: 1, body: c }, { type: 4, body: o }];
 }
 
+// Writes the same code with less of it: a value that is put away and wanted again at once stays where it is, and one that nobody
+// asks for afterwards is not put away at all. Only for the translator's own places for a moment (see temp() below), from begin() to
+// done(). Which ones were in vain is only known later, so those bytes are taken out at the end.
+class Code extends Body {
+  from = 0; upto = -1; what = 0; // the last `set`: from where to where it was written, and the place
+  reads = []; puts = []; vain = [];
+  set(i) { const at = this.from = this.out.length; if (this.reads[i] >= 0) this.puts[i].push(at); super.set(i); this.what = i; this.upto = this.out.length; return this; }
+  tee(i) { if (this.reads[i] >= 0) this.puts[i].push(this.out.length); return super.tee(i); }
+  get(i) { if (this.upto === this.out.length && this.what === i) { this.out[this.from] = 0x22; this.upto = -1; return this; } if (this.reads[i] >= 0) this.reads[i]++; return super.get(i); }
+  mem(n, offset = 0, lane) { const o = NARROW[n]; if (o === undefined) return super.mem(n, offset, lane); this.out.push(o, 0); unsigned(this.out, offset); return this; }
+  begin(i) { this.reads[i] = 0; if (this.puts[i]) this.puts[i].length = 0; else this.puts[i] = []; }
+  done(i) { if (!this.reads[i]) for (const at of this.puts[i]) this.vain.push(at); this.reads[i] = -1; }
+  finish() {
+    const { out, vain, moves } = this; if (!vain.length) return this;
+    vain.sort((a, b) => a - b); let to = vain[0], m = 0; while (m < moves.length && moves[m] < to) m++;
+    vain.forEach((at, k) => {
+      let from = at + 1; while (out[from++] & 128); // past the number of the place
+      if (out[at] === 0x21) out[to++] = 0x1a; // a value that was never wanted at all still has to go
+      const next = k + 1 < vain.length ? vain[k + 1] : out.length;
+      for (; m < moves.length && moves[m] < next; m++) moves[m] += to - from;
+      while (from < next) out[to++] = out[from++];
+    });
+    out.length = to; return this;
+  }
+}
+// Loads that widen and stores that cut off, in one operation instead of two.
+const NARROW = { 'i64.load8_s': 0x30, 'i64.load8_u': 0x31, 'i64.load16_s': 0x32, 'i64.load16_u': 0x33, 'i64.load32_s': 0x34, 'i64.load32_u': 0x35, 'i64.store8': 0x3c, 'i64.store16': 0x3d, 'i64.store32': 0x3e };
+
 // Registers and flags as places of a function (WebAssembly locals), each made when it is first used. A function uses 19 of the 48 it
 // could have, and Safari keeps all of them on the call stack for every call that is under way: an iPhone has room for 512 KB of those.
 class Places {
@@ -79,7 +107,7 @@ class Function_ {
   get choice() { return (this.chosen ??= this.c.local(I32)); } // which case a switch goes to
   constructor(f, link) {
     this.f = f; this.link = link; this.todo = [];
-    const c = this.c = new Body(HANDED.length);
+    const c = this.c = new Code(HANDED.length);
     this.R = new Places(c, I64); HANDED.forEach((r, n) => { this.R.at[r] = n; });
     this.X = new Places(c, V128);
     this.N = { f32: [], f64: [] }; // the lowest number of an xmm register, kept as a plain float from one block to the next
@@ -88,16 +116,27 @@ class Function_ {
     this.load(f.first.loads);
     this.labels = new Map(); this.loops = new Map();
     if (f.tangled) this.dispatch(); else { this.tree(f.first); this.rest(); }
+    this.pending = null; this.low = []; this.free();
     c.op('unreachable');
-    this.body = c;
+    this.body = c.finish();
   }
 
-  // ---- places to keep a value for a moment; free again at the end of a block
+  // ---- places to keep a value for a moment; free again after the instruction, unless flags or an xmm register are still in one
   temp(type) {
-    let p = this.pools.get(type);
-    if (!p) this.pools.set(type, (p = { all: [], used: 0 }));
-    if (p.used === p.all.length) p.all.push(this.c.local(type));
-    return p.all[p.used++];
+    let p = this.pools.get(type); if (!p) this.pools.set(type, (p = { free: [], used: [] }));
+    const t = p.free.pop() ?? this.c.local(type); p.used.push(t); this.c.begin(t); return t;
+  }
+  free() {
+    const k = this.pending, low = this.low;
+    for (const p of this.pools.values()) if (p.used.length) {
+      let n = 0;
+      for (const t of p.used) {
+        let kept = !!k && (k.a === t || k.b === t || k.r === t || k.c === t || k.z === t || k.o === t);
+        for (let x = 0; x < low.length && !kept; x++) kept = low[x]?.l === t;
+        if (kept) p.used[n++] = t; else { this.c.done(t); p.free.push(t); }
+      }
+      p.used.length = n;
+    }
   }
   keep(type) { const t = this.temp(type); this.c.set(t); return t; }
 
@@ -142,13 +181,12 @@ class Function_ {
   }
 
   block(b) {
-    for (const p of this.pools.values()) p.used = 0;
-    this.pending = null; this.top64 = null;
+    this.pending = null; this.top64 = null; this.low = []; this.free();
     this.low = b.likes.map((t, x) => (t ? { t, l: this.across(x, t), newer: true, alone: false } : null));
     const c = this.c;
     if (b !== this.f.first) this.load(b.loads);
     for (const i of b.list) {
-      this.i = i;
+      this.i = i; this.free();
       if (this.finish(b, i)) return;
       if (i.skip) { if (i.op === 'push' || i.op === 'pop') c.get(this.R[RSP]).i64(i.op === 'push' ? -8 : 8).op('i64.add').set(this.R[RSP]); continue; } // a saved register nobody misses
       const name = i.op;
