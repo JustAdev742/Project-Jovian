@@ -1,10 +1,15 @@
 // The other side of brush.mjs: reads the list that the program writes and draws it with the graphics card (gpu.mjs). It has
 // its own copy of every thing the program made, by number, and of what is set.
-import { ANSWERS, HEAD, LIST, OP, PARCEL, PIECE, QUESTIONS, STAGES, STAGING, THINGS, blank } from './brush.mjs';
+import { ANSWERS, BUFFER, HEAD, LIST, OP, PARCEL, PIECE, QUESTIONS, STAGES, STAGING, THINGS, blank } from './brush.mjs';
 import { depthOf, format } from './formats.mjs';
 
 const DEPTH = 0x40, AIR = 6, LOOKS = 0.05; // milliseconds after which the browser gets a moment; and for how long it looks for more before it sleeps
 const words = new TextDecoder();
+
+class Buffer { // what the program made, and what the card keeps about it (gpu.mjs). All of it at once, so that every one is alike and small
+  constructor(id, size, usage, bind, misc, stride) { this.id = id; this.size = size; this.usage = usage; this.bind = bind; this.misc = misc; this.stride = stride; this.often = false; this.version = 1; this.copy = null; this.gpu = null; this.at = 0; this.used = 0; this.turn = 0; this.found = null; this.place = null; this.heavy = 0; }
+}
+Buffer.prototype.type = BUFFER; Buffer.prototype.sort = 'buffers';
 
 export class Painter {
   // bell: [numbers, which of them]: what the core that draws sleeps at. breathe(): lets the browser do its part.
@@ -74,9 +79,9 @@ export class Painter {
     }
   }
   make(p) {
-    const { I, B, card, things } = this, name = THINGS[I[p]], n = I[p + 3], at = (p + 5) * 4, o = JSON.parse(words.decode(B.slice(at, at + n))); o.id = I[p + 2]; things[I[p + 1]] = o;
-    if (name === 'Buffer') card.buffer(o);
-    else if (name.startsWith('Texture')) { o.format = o.bind & DEPTH ? depthOf(o.code) : format(o.code); card.texture(o); }
+    const { I, B, card, things } = this; if (!I[p]) { card.buffer(things[I[p + 1]] = new Buffer(I[p + 2], I[p + 3] >>> 0, I[p + 4], I[p + 5], I[p + 6], I[p + 7] >>> 0)); return; }
+    const name = THINGS[I[p]], n = I[p + 3], at = (p + 5) * 4, o = JSON.parse(words.decode(B.slice(at, at + n))); o.id = I[p + 2]; things[I[p + 1]] = o;
+    if (name.startsWith('Texture')) { o.format = o.bind & DEPTH ? depthOf(o.code) : format(o.code); card.texture(o); }
     else if (name.endsWith('View')) { o.resource = things[o.resource]; if (o.use === 'depth') o.format = depthOf(o.code); else if (o.shape !== 'buffer') o.format = format(o.code); }
     else if (name.endsWith('Shader')) { const from = at + Math.ceil(n / 4) * 4; o.bytes = B.slice(from, from + I[p + 4]); card.shader(o); }
   }

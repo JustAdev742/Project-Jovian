@@ -37,7 +37,7 @@ export class Card {
   room(size, usage = this.USES) { const b = this.device.createBuffer({ size, usage }); b.n = this.numbers = (this.numbers ?? 0) + 1; return b; } // a buffer on the card, with a number to know it by
   say(what, more = what) { const n = (this.said.get(what) ?? 0) + 1; this.said.set(what, n); if (n === 1) this.log(more); } // each complaint once
   begin_(w) { this.w = w; }
-  weigh(o, kind, bytes) { const w = this.weight; if (o.heavy) { w[o.heavy[0]] -= o.heavy[1]; w.count--; o.heavy = null; } if (kind) { o.heavy = [kind, bytes]; w[kind] += bytes; w.count++; } } // how much of the card's memory is in use
+  weigh(o, kind, bytes) { const w = this.weight; if (o.heavy) { w[o.sort] -= o.heavy; w.count--; o.heavy = 0; } if (kind) { if (o.sort !== kind) o.sort = kind; o.heavy = bytes; w[kind] += bytes; w.count++; } } // how much of the card's memory is in use
   can(code) { return can(code); }
 
   // ---- the ring: everything the program writes for this batch of commands
@@ -53,7 +53,7 @@ export class Card {
     for (const p of this.gone) { const l = this.places.get(p.size); if (l) l.push(p); else this.places.set(p.size, [p]); } this.gone.length = 0; const sent = this.returned.length > 0;
     for (const c of this.chunks) if (c.used) { this.q.writeBuffer(c.gpu, 0, c.bytes, 0, c.used); this.stats.sent += c.used; c.used = 0; } const keep = this.light ? 6 : 12; if (this.chunks.length > keep) for (const c of this.chunks.splice(keep)) c.gpu.destroy();
     this.chunk = null; if (this.open_.size) this.open_.clear(); if (this.encoder || this.set_?.asked.some((q) => q !== this.asking)) { this.collect(); // a question about nothing still gets its answer
-      this.q.submit([this.e.finish()]); this.encoder = null; for (const f of this.afters.splice(0)) f(); } if (this.left.length) { for (const p of this.left) { const l = this.pools.get(p.size); if (!l) this.pools.set(p.size, [p.gpu]); else if (l.length < 8) l.push(p.gpu); else p.gpu.destroy(); } this.left.length = 0; } if (sent) this.takeBack(); this.epoch++; if (!(this.epoch & 1023)) this.tidy();
+      this.q.submit([this.e.finish()]); this.encoder = null; for (const f of this.afters.splice(0)) f(); } if (this.left.length) { for (const p of this.left) { const l = this.pools.get(p.size); if (!l) this.pools.set(p.size, [p.gpu]); else if (l.length < 8) l.push(p.gpu); else p.gpu.destroy(); } this.left.length = 0; } if (sent) this.takeBack(); this.epoch++; if (!(this.epoch & 255)) this.tidy();
   }
   get e() { return (this.encoder ??= this.device.createCommandEncoder()); }
   stop() { if (this.pass) { if (this.asking?.open) { this.pass.endOcclusionQuery(); this.asking.open = false; } this.pass.end(); this.pass = this.asks = null; this.at = null; } if (this.compute_) { this.compute_.end(); this.compute_ = null; } }
@@ -71,20 +71,20 @@ export class Card {
   // ---- pages for small buffers that hardly ever change. A buffer of its own takes at least 64 KB of the card's memory, however
   // small it is, and 1.10 has tens of thousands: the corners of every object. Here they lie side by side. Only ones that programs
   // on the card never write to: a page is one buffer for the browser, which can't be read and written in the same pass.
-  lend(size, line) {
-    const book = this.books[line === LINE ? 1 : 0]; size = up(size, Math.max(line, 2 ** (Math.floor(Math.log2(size)) - 3))); // about eight sizes for each doubling
-    const free = book.free.get(size); let p = null; while (free?.length && !p) { p = free.pop(); if (p.page.over) p = null; }
-    if (!p) { let g = book.page; if (!g || g.used + size > PAGE) g = book.page = { gpu: this.room(PAGE), used: 0, live: 0, over: false }; p = { page: g, at: g.used, size, book }; g.used += size; }
-    p.page.live++; return p;
+  lend(size, line) { // -> a place as find() gives it, and how much room it really has
+    const book = this.books[line === LINE ? 1 : 0], room = up(size, Math.max(line, 2 ** (Math.floor(Math.log2(size)) - 3))); // about eight sizes for each doubling
+    const free = book.free.get(room); let p = null; while (free?.length && !p) { p = free.pop(); if (p.page.over) p = null; }
+    if (!p) { let g = book.page; if (!g || g.used + room > PAGE) g = book.page = { gpu: this.room(PAGE), used: 0, live: 0, over: false, book }; p = { gpu: g.gpu, at: g.used, size, room, page: g }; g.used += room; }
+    p.size = size; p.page.live++; return p;
   }
   takeBack() { // once the commands that may use them are sent
-    for (const p of this.returned) { const { page, book } = p; if (!--page.live && page !== book.page) { page.over = true; page.gpu.destroy(); continue; } const l = book.free.get(p.size); if (l) l.push(p); else book.free.set(p.size, [p]); } this.returned.length = 0;
+    for (const p of this.returned) { const { page } = p, { book } = page; if (!--page.live && page !== book.page) { page.over = true; page.gpu.destroy(); continue; } const l = book.free.get(p.room); if (l) l.push(p); else book.free.set(p.room, [p]); } this.returned.length = 0;
   }
 
   // ---- buffers. Ones that change often live in the ring, in the version that a draw needs; the others have a place of their own.
   buffer(b) { b.often = b.usage === DYNAMIC || !!(b.bind & CONSTANT); b.version = 1; b.copy = b.bind & CONSTANT ? new Uint8Array(up(b.size, 16)) : null; if (b.usage === STAGING) return; if (b.often) return;
-    const size = up(Math.max(b.size, 4), 16); b.at = 0; b.wide = size;
-    if (size <= 65536 && !(b.bind & ~(1 | 2 | SHADER)) && !b.misc) { const p = b.lent = this.lend(size, b.bind & SHADER ? LINE : 16); b.gpu = p.page.gpu; b.at = p.at; this.weigh(b, 'buffers', p.size); } else { b.gpu = this.room(size); this.weigh(b, 'buffers', size); }
+    const size = up(Math.max(b.size, 4), 16);
+    if (size <= 65536 && !(b.bind & ~(1 | 2 | SHADER)) && !b.misc) { const p = b.found = this.lend(size, b.bind & SHADER ? LINE : 16); this.weigh(b, 'buffers', p.room); } else { b.found = { gpu: this.room(size), at: 0, size, room: size, page: null }; this.weigh(b, 'buffers', size); } b.gpu = b.found.gpu; b.at = b.found.at;
   }
   source(b) { if (b.copy) return b.copy; const m = b.maps?.get(0); return m ? this.w.m.bytes.subarray(m.at % 4294967296, (m.at % 4294967296) + b.size) : b.first; } // what an often-changed buffer holds now
   write(b, at, bytes) { // UpdateSubresource, or what a buffer starts with
@@ -133,7 +133,7 @@ export class Card {
   }
   find(b, room = 0) { // -> { gpu, at, size } to bind
     if (!b) return { gpu: this.nothing, at: 0, size: 65536 };
-    if (!b.often) { b.used = this.epoch; return b.found ??= { gpu: b.gpu, at: b.at, size: b.wide }; }
+    if (!b.often) { b.used = this.epoch; return b.found; }
     if (!b.copy && b.size >= this.wideFrom && b.size >= room) return this.wide(b, 0, b.size);
     const p = b.place; if (p && p.version === b.version && p.size >= room && (p.own || p.epoch === this.epoch)) return p;
     const src = this.source(b), size = Math.max(up(b.size, 16), room); if (p?.heap) this.leaveHeap(b);
@@ -166,7 +166,7 @@ export class Card {
     for (let z = 0; z < b.depth; z++) for (let y = 0; y < rows; y++) { const from = at + z * layer + y * line; s.bytes.set(bytes.subarray(from, from + across), s.at + (z * rows + y) * wide); }
     this.stop(); this.e.copyBufferToTexture({ buffer: s.gpu, offset: s.at, bytesPerRow: wide, rowsPerImage: rows }, to, size);
   }
-  drop(o) { this.weigh(o); if (o.plan || o.latePlan) this.plans = this.plans.filter((p) => p !== o.plan && p !== o.latePlan); if (o.form) { const n = this.forms.get(o.form); n[0]--; n[1] -= o.weighs; o.form = null; } if (o.as) this.repack?.run(); this.leaveHeap(o); if (o.place?.wide) this.leaveWide(o); if (o.lent) { this.returned.push(o.lent); o.lent = o.found = null; } else if (o.gpu?.destroy) { const { gpu, own } = o, end = () => { gpu.destroy(); own?.destroy(); }; if (o.used === this.epoch) this.last.then(() => this.q.onSubmittedWorkDone()).then(end); else end(); } else if (o.own) { const { own } = o; this.afters.push(() => own.destroy()); o.own = null; } this.late.delete(o); o.gpu = null; }
+  drop(o) { this.weigh(o); if (o.plan || o.latePlan) this.plans = this.plans.filter((p) => p !== o.plan && p !== o.latePlan); if (o.form) { const n = this.forms.get(o.form); n[0]--; n[1] -= o.weighs; o.form = null; } if (o.as) this.repack?.run(); this.leaveHeap(o); if (o.place?.wide) this.leaveWide(o); if (o.found?.page) this.returned.push(o.found); else if (o.gpu?.destroy) { const { gpu, own } = o, end = () => { gpu.destroy(); own?.destroy(); }; if (o.used === this.epoch) this.last.then(() => this.q.onSubmittedWorkDone()).then(end); else end(); } else if (o.own) { const { own } = o; this.afters.push(() => own.destroy()); o.own = null; } this.late.delete(o); o.gpu = null; if (o.found) o.found = null; }
   look(v) { // a texture as a shader sees it
     if (v.gpu) return v.gpu; const r = v.resource, f = v.format, skip = r.skip ?? 0, d = { dimension: shape(v.shape), baseMipLevel: Math.max(0, v.mip - skip), mipLevelCount: Math.max(1, v.mips - Math.max(0, skip - v.mip)), baseArrayLayer: v.shape === '3d' ? 0 : v.layer, arrayLayerCount: v.shape === '3d' ? 1 : v.layers };
     if (r.format.kind === 'depth') d.aspect = f?.aspect ?? 'depth-only'; else { const want = r.as ? instead(f.name, this.device.features).name : f.name; if (want !== r.name) d.format = want; }
@@ -267,7 +267,7 @@ export class Card {
         if (p.first) { e.rows[0] = draw.first; e.rows[1] = draw.instance; e.rows[2] = draw.layer; } const s = this.slice(e.rows.length * 4); s.bytes.set(e.lines, s.at); e.from = s.gpu; e.at = s.at; e.sent = this.epoch;
       }
       offsets[p.info] = e.at; e.group = e.groups.get(e.from.n); if (!e.group) { e.group = this.device.createBindGroup({ layout: e.layout, entries: [...e.entries, { binding: PLACES.info, resource: { buffer: e.from, offset: 0, size: e.rows.length * 4 } }] }); e.groups.set(e.from.n, e.group); }
-    } else e.group ??= this.device.createBindGroup({ layout: e.layout, entries: e.entries });
+    }
     return e;
   }
   // The real work: which kinds of things (that makes the layout and the shader's form) and the things themselves.
@@ -294,9 +294,10 @@ export class Card {
     if (p.info >= 0) { kinds.push([PLACES.info, { buffer: { type: 'uniform', hasDynamicOffset: true } }]); id += 'i'; }
     const layoutId = o.stage + group + id; let layout = this.layouts.get(layoutId);
     if (!layout) { const visibility = { vs: GPUShaderStage.VERTEX, ps: GPUShaderStage.FRAGMENT, cs: GPUShaderStage.COMPUTE }[o.stage]; const lines = kinds.map(([binding, k]) => ({ binding, visibility, ...k })); layout = this.device.createBindGroupLayout({ entries: lines }); layout.lines = lines; layout.id = this.layouts.size + 1; this.layouts.set(layoutId, layout); }
-    const numbers = new Uint32Array(rows.flat()); return { layout, formats, forms, entries, offsets: p.offsets, rows: numbers, lines: new Uint8Array(numbers.buffer), sent: 0, from: null, at: 0, groups: new Map(), group: null, epoch: this.epoch };
+    if (p.info < 0) return { layout, formats, forms, offsets: p.offsets, group: this.device.createBindGroup({ layout, entries }), epoch: this.epoch }; // thousands of these are remembered: no more than it takes
+    const numbers = new Uint32Array(rows.flat()); return { layout, formats, forms, offsets: p.offsets, group: null, epoch: this.epoch, entries, rows: numbers, lines: new Uint8Array(numbers.buffer), sent: 0, from: null, at: 0, groups: new Map() };
   }
-  tidy() { for (const p of this.plans) for (const [id, e] of p.seen) if (this.epoch - e.epoch > 2000 && e !== p.now) p.seen.delete(id); } // lists that nothing was drawn with for a while
+  tidy() { const old = this.light ? 700 : 2000; for (const p of this.plans) for (const [id, e] of p.seen) if (this.epoch - e.epoch > old && e !== p.now) p.seen.delete(id); } // lists that nothing was drawn with for a while
   lost(k, name, dim) { // what a shader writes to a picture that is not set is lost. One for each place: two may not share one
     const id = `lost ${k} ${name} ${dim}`; this.spares ??= new Map(); let v = this.spares.get(id); if (v) return v;
     const deep = dim === '3d', t = this.device.createTexture({ size: [1, 1, 1], format: name, dimension: deep ? '3d' : '2d', usage: GPUTextureUsage.STORAGE_BINDING }); v = t.createView({ dimension: dim.replace('cube', '2d-array') }); this.spares.set(id, v); return v;

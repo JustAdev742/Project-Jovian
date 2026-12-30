@@ -55,9 +55,10 @@ export class Brush {
   // ---- things. Each has a number that is used again when it is gone, and the painter keeps its own copy of what it is
   born(name, state, o) {
     const kind = THINGS.indexOf(name); if (kind < 0) return; o.slot = this.free.pop() ?? ++this.slots;
+    if (!kind) { const p = this.put(OP.NEW, 8), { I } = this; I[p] = kind; I[p + 1] = o.slot; I[p + 2] = o.id; I[p + 3] = state.size; I[p + 4] = state.usage; I[p + 5] = state.bind; I[p + 6] = state.misc; I[p + 7] = state.stride; return; } // a buffer: there are tens of thousands
     const text = words.encode(JSON.stringify(state, (k, v) => (k === 'resource' ? v.slot : k === 'format' || k === 'bytes' && v instanceof Uint8Array ? undefined : v))), more = state.bytes ?? null, n = Math.ceil(text.length / 4), m = more ? Math.ceil(more.length / 4) : 0;
     const p = this.put(OP.NEW, 5 + n + m), { I, B } = this; I[p] = kind; I[p + 1] = o.slot; I[p + 2] = o.id; I[p + 3] = text.length; I[p + 4] = more ? more.length : 0; B.set(text, (p + 5) * 4); if (more) B.set(more, (p + 5 + n) * 4);
-    o.bytes = null;
+    if (o.bytes) o.bytes = null;
   }
   drop(o) { if (!o.slot) return; this.say(OP.DROP, o.slot); this.free.push(o.slot); o.slot = 0; }
   buffer() {} texture() {} shader() {} // born() has said it
@@ -69,16 +70,16 @@ export class Brush {
   }
   written(b, bytes, how) { if (b.usage !== STAGING) this.send(OP.WRITTEN, b, how, 0, bytes); }
   send(op, b, how, at, bytes) {
-    const most = this.size, all = bytes.length; this.note(`${b.usage}/${b.bind.toString(16)}/${b.size}`, all); // most: a quarter of the list at once
+    const most = this.size, all = bytes.length; this.note(b, all); // most: a quarter of the list at once
     for (let from = 0; from < all || !from; from += most) {
       const n = Math.min(most, all - from), p = this.put(op, 5 + Math.ceil(n / 4)), { I } = this; I[p] = b.slot; I[p + 1] = how; I[p + 2] = at + from; I[p + 3] = n; I[p + 4] = from + n >= all ? 1 : 0; this.B.set(all === n ? bytes : bytes.subarray(from, from + n), (p + 5) * 4); if (!all) return;
     }
   }
-  note(what, n) { this.stats.sent += n; this.sizes?.set(what, (this.sizes.get(what) ?? 0) + n); } // for finding waste
+  note(b, n) { this.stats.sent += n; if (!this.sizes) return; const what = b ? `${b.usage}/${b.bind.toString(16)}/${b.size}` : 'pictures'; this.sizes.set(what, (this.sizes.get(what) ?? 0) + n); } // for finding waste
   renew(b) { if (b.usage !== STAGING) this.say(OP.RENEW, b.slot); }
   fill(r, k, b, bytes, at, line, layer) { // dots of a picture, without the gaps between their rows
     if (r.usage === STAGING || k % r.mips < skipped(r, this.finest)) return; const { block, bytes: each } = r.format, across = Math.ceil(b.width / block) * each, rows = Math.ceil(b.height / block), most = Math.max(1, Math.floor(this.size / across)); at %= 4294967296; if (!across || !rows) return;
-    this.note('pictures', across * rows * b.depth); const whole = rows * b.depth <= most; // or else in parts: some rows of one layer at a time
+    this.note(null, across * rows * b.depth); const whole = rows * b.depth <= most; // or else in parts: some rows of one layer at a time
     for (let z = 0; z < b.depth; z += whole ? b.depth : 1) for (let y = 0; y < rows; y += whole ? rows : most) {
       const h = whole ? rows : Math.min(most, rows - y), d = whole ? b.depth : 1, size = across * h * d, p = this.put(OP.FILL, 9 + Math.ceil(size / 4)), { I, B } = this;
       I[p] = r.slot; I[p + 1] = k; I[p + 2] = b.x; I[p + 3] = b.y + y * block; I[p + 4] = b.z + z; I[p + 5] = b.width; I[p + 6] = y + h >= rows ? b.height - y * block : h * block; I[p + 7] = d; I[p + 8] = across;
