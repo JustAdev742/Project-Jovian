@@ -16,7 +16,8 @@ const COUNT = 8, QUICK = { // how many hold on to an object is written in the ob
     const n = c.local(I32); at(c, 1).mem('i32.load', COUNT).tee(n).i32(1).op('i32.gt_s').if(); at(c, 1).get(n).get(n).i32(1).op('i32.sub').atomic('i32.atomic.rmw.cmpxchg', COUNT).get(n).op('i32.eq').if(); back(c, () => c.get(n).i32(1).op('i32.sub', 'i64.extend_i32_u')).end().end();
   } : (c) => { at(c, 1).mem('i32.load', COUNT).i32(1).op('i32.gt_s').if(); at(c, 1); at(c, 1).mem('i32.load', COUNT).i32(1).op('i32.sub').mem('i32.store', COUNT); back(c, () => at(c, 1).mem('i32.load', COUNT).op('i64.extend_i32_u')).end(); },
 };
-class Thing {
+export class Thing {
+  kind = null;
   #w; #at;
   constructor(w, p) { this.#w = w; this.#at = p + COUNT; }
   get count() { return this.#w.i32(this.#at); } set count(n) { this.#w.set32(this.#at, n); }
@@ -31,7 +32,7 @@ const BASE = {
     o.hold(); this.set64(out, p); return 0;
   },
   AddRef(p) { return this.objects.get(p).hold(); },
-  Release(p) { const o = this.objects.get(p); if (!o) return 0; const n = o.drop(); if (!n) { o.gone?.(); this.objects.delete(p); this.release(p); } return n; },
+  Release(p) { const o = this.objects.get(p); if (!o) return 0; const n = o.drop(); if (!n) { o.gone?.(this); this.objects.delete(p); this.release(p); } return n; },
 };
 // ids: which interfaces it answers to. list: its functions in order, after the three every object has.
 export const METHODS = new Map(); // by the name of the kind and the function: what it does, and its quick form
@@ -39,10 +40,10 @@ export const kind = (name, ids, list, functions) => {
   const k = { name, ids, list: ['QueryInterface', 'AddRef', 'Release', ...list.split(' ')], functions: { ...BASE, ...functions } };
   for (const n of k.list) METHODS.set(`${name}::${n}`, [k.functions[n], QUICK[n] && k.functions[n] === BASE[n] ? QUICK[n] : null]); return k;
 };
-export function object(w, k, state = {}) { // -> its address in the program's memory
+export function object(w, k, state = {}, Kind = Thing) { // -> its address in the program's memory
   w.lists ??= new Map(); w.objects ??= new Map();
   if (!w.lists.has(k)) { const at = w.allocate(k.list.length * 8); k.list.forEach((n, i) => w.set64(at + i * 8, w.entry(`${k.name}::${n}`, ...METHODS.get(`${k.name}::${n}`), 'an object', CORE))); w.lists.set(k, at); }
-  const p = w.allocate(16, true); w.set64(p, w.lists.get(k)); const o = new Thing(w, p); o.count = 1; w.objects.set(p, Object.assign(o, { kind: k }, state)); return p;
+  const p = w.allocate(16, true); w.set64(p, w.lists.get(k)); const o = new Kind(w, p); o.count = 1; w.objects.set(p, Object.assign(o, { kind: k }, state)); return p;
 }
 const it = (w, p) => w.objects.get(p);
 

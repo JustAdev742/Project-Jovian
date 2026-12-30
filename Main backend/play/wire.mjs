@@ -33,8 +33,11 @@ export class Ring {
     const [length, id, kind] = new Uint32Array(head.buffer), data = new Uint8Array(length); this.copy(at + RECORD, data, true);
     Atomics.store(this.cells, READ, (at + RECORD + length) | 0); Atomics.notify(this.cells, READ); return { id, kind, data };
   }
-  // The side that may stand still: waits until there is room.
-  push(id, kind, data = new Uint8Array(0)) { while (!this.put(id, kind, data)) Atomics.wait(this.cells, READ, Atomics.load(this.cells, READ), 50); }
+  // The side that may stand still: waits until there is room. false: for so many milliseconds nobody has read anything, so nobody will.
+  push(id, kind, data = new Uint8Array(0), patience = 5000) {
+    for (let read = this.read, from = 0; !this.put(id, kind, data);) { const time = performance.now(); if (!from || this.read !== read) { read = this.read; from = time; } else if (time - from > patience) return false; Atomics.wait(this.cells, READ, read, 50); }
+    return true;
+  }
   // The side that may not: resolves when the other one has written, or read.
   changed(cell, was) { const w = Atomics.waitAsync(this.cells, cell, was, 1000); return w.async ? w.value : null; }
   get written() { return Atomics.load(this.cells, WRITTEN); }

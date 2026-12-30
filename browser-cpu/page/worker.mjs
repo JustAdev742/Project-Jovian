@@ -137,7 +137,7 @@ function watchThreads(windows, machine) {
   };
   setInterval(() => { const n = threads.turns; if (n === stuck && !CORE) postMessage({ note: `nothing has run for a while: thread ${threads.now?.id} ${threads.now?.why || 'waits for something of the browser'}` }); stuck = n; }, 5000);
   const where = (t) => {
-    const { view, bytes } = machine, { base, size } = windows.exe ?? { base: 0, size: 0 }, out = [], from = t === threads.now ? Number(machine.regs[4]) : Number(new DataView(t.saved[0].buffer).getBigUint64(32, true));
+    const { view, bytes } = machine, { base, size } = windows.exe ?? { base: 0, size: 0 }, out = [], from = threads.top(t);
     for (let p = from - (from % 8); p < Math.min(from + 0x4000, t.stack ?? 0) && out.length < 16; p += 8) {
       const a = Number(view.getBigUint64(p, true)); if (a <= base + 0x1000 || a >= base + size) continue;
       if (bytes[a - 5] === 0xe8 || bytes[a - 6] === 0xff || (bytes[a - 2] === 0xff && (bytes[a - 1] & 0x38) === 0x10) || (bytes[a - 3] === 0xff && (bytes[a - 2] & 0x38) === 0x10)) out.push((a - base).toString(16));

@@ -65,6 +65,7 @@ export class Threads {
     if (was && !was.over) { bytes.copyWithin(p, REGS, XMMS + 256); bytes.copyWithin(p + KEPT.THREAD, THREAD, THREAD + 0x100); bytes.copyWithin(p + KEPT.FPU, FPU, FPU + FPU_SIZE); bytes.copyWithin(p + KEPT.OWN, OWN, OWN + own); }
     p = t.at; bytes.copyWithin(REGS, p, p + KEPT.THREAD); bytes.copyWithin(THREAD, p + KEPT.THREAD, p + KEPT.FPU); bytes.copyWithin(FPU, p + KEPT.FPU, p + KEPT.FPU + FPU_SIZE); bytes.copyWithin(OWN, p + KEPT.OWN, p + KEPT.OWN + own);
   }
+  top(t) { this.m.look(); return Number(this.m.view.getBigUint64((t === this.now ? REGS : t.at + KEPT.REGS) + 32, true)); } // where its stack is now, for who wants to tell what it is doing
 
   // The next thread that can go on, in turn.
   pick() {

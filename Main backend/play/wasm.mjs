@@ -3,18 +3,26 @@ import { JUMPS } from './jumps.mjs';
 
 export const I32 = 0x7f, I64 = 0x7e, F32 = 0x7d, F64 = 0x7c, V128 = 0x7b, NONE = 0x40;
 
-export function unsigned(out, n) {
-  n = BigInt(n);
-  do { let b = Number(n & 0x7fn); n >>= 7n; if (n) b |= 0x80; out.push(b); } while (n);
-}
-export function signed(out, n) {
-  if (typeof n === 'number' && n >= -64 && n < 64) { out.push(n & 0x7f); return; }
-  n = BigInt(n);
-  for (;;) {
-    const b = Number(n & 0x7fn); n >>= 7n;
-    if ((n === 0n && !(b & 0x40)) || (n === -1n && b & 0x40)) { out.push(b); return; }
-    out.push(b | 0x80);
+// Bytes one after another, in a buffer that grows. The buffers of finished functions are used again for the next ones: a game has 85,000.
+const spare = [], LARGEST = 1 << 18;
+class Bytes {
+  constructor() { this.b = spare.pop() ?? new Uint8Array(4096); this.n = 0; }
+  room(n) { if (this.n + n > this.b.length) { const b = new Uint8Array(Math.max(this.b.length * 2, this.n + n)); b.set(this.b.subarray(0, this.n)); this.b = b; } }
+  byte(x) { if (this.n === this.b.length) this.room(1); this.b[this.n++] = x; }
+  bytes(list) { this.room(list.length); const { b } = this; let k = this.n; for (let j = 0; j < list.length; j++) b[k++] = list[j]; this.n = k; }
+  unsigned(n) { // a number without a sign, 7 bits at a time. It can have 32 bits, which are too many for JavaScript's >>
+    if (!(n >= 0)) throw new RangeError('not a number that can be written: ' + n); this.room(5); const { b } = this; let k = this.n;
+    while (n > 127) { b[k++] = (n & 127) | 128; n = n < 2147483648 ? n >> 7 : Math.floor(n / 128); }
+    b[k++] = n; this.n = k;
   }
+  signed(n) {
+    if (n >= -64 && n < 64) { this.byte(Number(n) & 127); return; }
+    this.room(10); const { b } = this; let k = this.n;
+    if (typeof n === 'bigint') { if (n > -9007199254740992n && n < 9007199254740992n) n = Number(n); else for (n = BigInt.asIntN(64, n); ;) { const x = Number(n & 127n); n >>= 7n; if ((n === 0n && x < 64) || (n === -1n && x > 63)) { b[k++] = x; this.n = k; return; } b[k++] = x | 128; } }
+    for (;;) { const x = n & 127; n = n >= -2147483648 && n < 2147483648 ? n >> 7 : Math.floor(n / 128); if ((n === 0 && x < 64) || (n === -1 && x > 63)) { b[k++] = x; this.n = k; return; } b[k++] = x | 128; }
+  }
+  get out() { return this.b.subarray(0, this.n); }
+  over() { if (this.b.length <= LARGEST && spare.length < 8) spare.push(this.b); this.b = null; } // it is not needed any more
 }
 
 const OP = {
@@ -69,80 +77,89 @@ for (const [n, first] of Object.entries({ load: 0x10, store: 0x17, 'rmw.add': 0x
   [['i32', '', 2], ['i64', '', 3], ['i32', 8, 0], ['i32', 16, 1], ['i64', 8, 0], ['i64', 16, 1], ['i64', 32, 2]].forEach(([t, bits, size], k) => { ATOMICS[`${t}.atomic.${a}${bits}${b ? '.' + b : ''}${bits ? end : ''}`] = [first + k, size]; });
 }
 
+// The same as bytes: the first in the low 8 bits and so on, and above 24 how many there are.
+const CODES = new Map(), MEMORY = new Map(), wide = (first, n) => (n < 128 ? (2 << 24) | (n << 8) | first : (3 << 24) | ((n >> 7) << 16) | (((n & 127) | 128) << 8) | first);
+for (const n in OP) CODES.set(n, (1 << 24) | OP[n]); for (const n in FC) CODES.set(n, wide(0xfc, FC[n])); for (const n in FD) CODES.set(n, wide(0xfd, FD[n]));
+for (const n in LOADS) MEMORY.set(n, (1 << 24) | LOADS[n]); for (const list of [FD_LOADS, FD_LANE_LOADS]) for (const n in list) MEMORY.set(n, wide(0xfd, list[n]));
+const float = new Float32Array(1), double = new Float64Array(1), floatBytes = new Uint8Array(float.buffer), doubleBytes = new Uint8Array(double.buffer);
+
 // The body of one function: plain code goes in, bytes come out.
-export class Body {
-  out = []; locals = []; depth = 0; moves = []; // moves: where in `out` it names another function of the same module (see near)
-  constructor(params = 0) { this.params = params; }
+export class Body extends Bytes {
+  constructor(params = 0) { super(); this.params = params; this.locals = []; this.depth = 0; this.moves = []; } // moves: where it names another function of the same module (see near)
   local(type) { this.locals.push(type); return this.params + this.locals.length - 1; }
-  op(...names) { for (const n of names) { const o = OP[n]; if (o !== undefined) this.out.push(o); else this.wide(n); } return this; }
-  wide(n) {
-    if (FD[n] !== undefined) { this.out.push(0xfd); unsigned(this.out, FD[n]); } else if (FC[n] !== undefined) this.out.push(0xfc, FC[n]); else throw new Error('no wasm operation ' + n);
+  op(a, b, c, d, e, f, g, h, i) { // up to eight at once. Not as a list, which would be one more thing to clear away for each of a million calls
+    this.code(CODES, a); if (b === undefined) return this; this.code(CODES, b); if (c === undefined) return this; this.code(CODES, c); if (d === undefined) return this; this.code(CODES, d);
+    if (e !== undefined) this.code(CODES, e); if (f !== undefined) this.code(CODES, f); if (g !== undefined) this.code(CODES, g); if (h !== undefined) this.code(CODES, h); if (i !== undefined) throw new Error('too many operations at once'); return this;
   }
-  get(i) { this.out.push(0x20); unsigned(this.out, i); return this; }
-  set(i) { this.out.push(0x21); unsigned(this.out, i); return this; }
-  tee(i) { this.out.push(0x22); unsigned(this.out, i); return this; }
-  i32(n) { this.out.push(0x41); signed(this.out, n | 0); return this; }
-  i64(n) { this.out.push(0x42); signed(this.out, BigInt.asIntN(64, BigInt(n))); return this; }
-  f32(n) { this.out.push(0x43, ...new Uint8Array(new Float32Array([n]).buffer)); return this; }
-  f64(n) { this.out.push(0x44, ...new Uint8Array(new Float64Array([n]).buffer)); return this; }
-  v128(bytes) { this.out.push(0xfd, 12, ...bytes); return this; }
-  shuffle(lanes) { this.out.push(0xfd, 13, ...lanes); return this; }
-  lane(n, k) { this.out.push(0xfd, FD_LANES[n], k); return this; }
+  code(list, name) {
+    const v = list.get(name); if (v === undefined) throw new Error('no wasm operation ' + name);
+    this.room(3); const { b, n } = this; b[n] = v & 255; if (v >= 2 << 24) b[n + 1] = (v >> 8) & 255; if (v >= 3 << 24) b[n + 2] = (v >> 16) & 255; this.n = n + (v >> 24);
+  }
+  get(i) { this.byte(0x20); this.unsigned(i); return this; }
+  set(i) { this.byte(0x21); this.unsigned(i); return this; }
+  tee(i) { this.byte(0x22); this.unsigned(i); return this; }
+  i32(n) { this.byte(0x41); this.signed(n | 0); return this; }
+  i64(n) { this.byte(0x42); this.signed(typeof n === 'bigint' || Number.isSafeInteger(n) ? n : BigInt(n)); return this; }
+  f32(n) { float[0] = n; this.byte(0x43); this.bytes(floatBytes); return this; }
+  f64(n) { double[0] = n; this.byte(0x44); this.bytes(doubleBytes); return this; }
+  v128(bytes) { this.byte(0xfd); this.byte(12); this.bytes(bytes); return this; }
+  shuffle(lanes) { this.byte(0xfd); this.byte(13); this.bytes(lanes); return this; }
+  lane(n, k) { this.byte(0xfd); this.byte(FD_LANES[n]); this.byte(k); return this; }
   mem(n, offset = 0, lane) { // alignment is only a hint, and 1 is always right
-    if (LOADS[n] !== undefined) this.out.push(LOADS[n]); else { this.out.push(0xfd); unsigned(this.out, FD_LOADS[n] ?? FD_LANE_LOADS[n]); }
-    this.out.push(0); unsigned(this.out, offset);
-    if (lane !== undefined) this.out.push(lane);
+    this.code(MEMORY, n); this.byte(0); this.unsigned(offset);
+    if (lane !== undefined) this.byte(lane);
     return this;
   }
-  atomic(n, offset = 0) { const [code, size] = ATOMICS[n]; this.out.push(0xfe, code, size); unsigned(this.out, offset); return this; } // here the alignment has to be the real one
-  fence() { this.out.push(0xfe, 3, 0); return this; }
-  copy() { this.out.push(0xfc, 10, 0, 0); return this; }
-  fill() { this.out.push(0xfc, 11, 0); return this; }
-  block(t = NONE) { this.out.push(0x02, t); this.depth++; return this; }
-  loop(t = NONE) { this.out.push(0x03, t); this.depth++; return this; }
-  if(t = NONE) { this.out.push(0x04, t); this.depth++; return this; }
-  end() { this.out.push(0x0b); this.depth--; return this; }
-  br(label) { this.out.push(0x0c); unsigned(this.out, this.depth - label); return this; } // label: the depth right after it was opened
-  brIf(label) { this.out.push(0x0d); unsigned(this.out, this.depth - label); return this; }
-  brTable(labels, other) { this.out.push(0x0e); unsigned(this.out, labels.length); for (const l of [...labels, other]) unsigned(this.out, this.depth - l); return this; }
-  call(f) { this.out.push(0x10); unsigned(this.out, f); return this; }
-  callIndirect(type) { this.out.push(0x11); unsigned(this.out, type); this.out.push(0); return this; }
-  tail(f) { if (!JUMPS) return this.call(f).op('return'); this.out.push(0x12); unsigned(this.out, f); return this; }
-  near(f, tail = false) { if (tail && !JUMPS) return this.near(f).op('return'); this.out.push(tail ? 0x12 : 0x10); this.moves.push(this.out.length); this.out.push((f & 127) | 128, ((f >> 7) & 127) | 128, (f >> 14) & 127); return this; } // always three bytes, so that the number can be changed when the function goes to another module
-  tailIndirect(type) { if (!JUMPS) return this.callIndirect(type).op('return'); this.out.push(0x13); unsigned(this.out, type); this.out.push(0); return this; }
+  atomic(n, offset = 0) { const l = ATOMICS[n]; this.byte(0xfe); this.byte(l[0]); this.byte(l[1]); this.unsigned(offset); return this; } // here the alignment has to be the real one
+  fence() { this.byte(0xfe); this.byte(3); this.byte(0); return this; }
+  copy() { this.byte(0xfc); this.byte(10); this.byte(0); this.byte(0); return this; }
+  fill() { this.byte(0xfc); this.byte(11); this.byte(0); return this; }
+  block(t = NONE) { this.byte(0x02); this.byte(t); this.depth++; return this; }
+  loop(t = NONE) { this.byte(0x03); this.byte(t); this.depth++; return this; }
+  if(t = NONE) { this.byte(0x04); this.byte(t); this.depth++; return this; }
+  end() { this.byte(0x0b); this.depth--; return this; }
+  br(label) { this.byte(0x0c); this.unsigned(this.depth - label); return this; } // label: the depth right after it was opened
+  brIf(label) { this.byte(0x0d); this.unsigned(this.depth - label); return this; }
+  brTable(labels, other) { this.byte(0x0e); this.unsigned(labels.length); for (let k = 0; k < labels.length; k++) this.unsigned(this.depth - labels[k]); this.unsigned(this.depth - other); return this; }
+  call(f) { this.byte(0x10); this.unsigned(f); return this; }
+  callIndirect(type) { this.byte(0x11); this.unsigned(type); this.byte(0); return this; }
+  tail(f) { if (!JUMPS) return this.call(f).op('return'); this.byte(0x12); this.unsigned(f); return this; }
+  near(f, tail = false) { if (tail && !JUMPS) return this.near(f).op('return'); this.byte(tail ? 0x12 : 0x10); this.moves.push(this.n); this.byte((f & 127) | 128); this.byte(((f >> 7) & 127) | 128); this.byte((f >> 14) & 127); return this; } // always three bytes, so that the number can be changed when the function goes to another module
+  tailIndirect(type) { if (!JUMPS) return this.callIndirect(type).op('return'); this.byte(0x13); this.unsigned(type); this.byte(0); return this; }
 }
 
 // One finished function as bytes, its length first. Kept as they are, 80,000 functions take a tenth of what lists of numbers take.
+// The body is used up by this.
 export function packed(body) { // -> { bytes, moves }
-  const b = [], runs = [], all = [];
-  for (const t of body.locals) { const last = runs.at(-1); if (last && last[0] === t) last[1]++; else runs.push([t, 1]); }
-  unsigned(b, runs.length); for (const [t, n] of runs) { unsigned(b, n); b.push(t); }
-  unsigned(all, b.length + body.out.length + 1); const head = all.length + b.length, bytes = new Uint8Array(head + body.out.length + 1);
-  bytes.set(all); bytes.set(b, all.length); bytes.set(body.out, head); bytes[bytes.length - 1] = 0x0b; return { bytes, moves: body.moves.map((at) => at + head) };
+  const { locals, moves } = body, l = new Bytes(), all = new Bytes(); let runs = 0;
+  for (let k = 0; k < locals.length; k++) if (locals[k] !== locals[k - 1]) runs++;
+  l.unsigned(runs); for (let k = 0, from = 0; k < locals.length; k++) if (locals[k] !== locals[k + 1]) { l.unsigned(k + 1 - from); l.byte(locals[k]); from = k + 1; }
+  all.unsigned(l.n + body.n + 1); const head = all.n + l.n, bytes = new Uint8Array(head + body.n + 1);
+  bytes.set(all.out); bytes.set(l.out, all.n); bytes.set(body.out, head); bytes[bytes.length - 1] = 0x0b; l.over(); all.over(); body.over();
+  for (let k = 0; k < moves.length; k++) moves[k] += head; return { bytes, moves };
 }
-export function move({ bytes, moves }, by) { for (const at of moves) { const f = ((bytes[at] & 127) | ((bytes[at + 1] & 127) << 7) | (bytes[at + 2] << 14)) + by; bytes[at] = (f & 127) | 128; bytes[at + 1] = ((f >> 7) & 127) | 128; bytes[at + 2] = f >> 14; } }
-const append = (to, from) => { for (let i = 0; i < from.length; i++) to.push(from[i]); };
+export function move({ bytes, moves }, by) { for (let k = 0; k < moves.length; k++) { const at = moves[k], f = ((bytes[at] & 127) | ((bytes[at + 1] & 127) << 7) | (bytes[at + 2] << 14)) + by; bytes[at] = (f & 127) | 128; bytes[at + 1] = ((f >> 7) & 127) | 128; bytes[at + 2] = f >> 14; } }
 
 // types: [[params], [results]]; imports: {module, name, func | memory | table}; functions: {type, body or bytes}; elements: [table slot, function index]
 // block: [first function, how many], put into the table one after another from the slot that the imported number says.
 export function module({ types, imports, functions, elements = [], exports = [], block = null }) {
-  const file = [0, 0x61, 0x73, 0x6d, 1, 0, 0, 0];
-  const section = (id, count, write) => { const s = []; unsigned(s, count); write(s); file.push(id); unsigned(file, s.length); append(file, s); };
-  const text = (s, t) => { const b = new TextEncoder().encode(t); unsigned(s, b.length); append(s, b); };
-  section(1, types.length, (s) => { for (const [p, r] of types) { s.push(0x60); unsigned(s, p.length); append(s, p); unsigned(s, r.length); append(s, r); } });
+  const file = new Bytes(); file.bytes([0, 0x61, 0x73, 0x6d, 1, 0, 0, 0]);
+  const section = (id, count, write) => { const s = new Bytes(); s.unsigned(count); write(s); file.byte(id); file.unsigned(s.n); file.bytes(s.out); s.over(); };
+  const text = (s, t) => { const b = new TextEncoder().encode(t); s.unsigned(b.length); s.bytes(b); };
+  section(1, types.length, (s) => { for (const [p, r] of types) { s.byte(0x60); s.unsigned(p.length); s.bytes(p); s.unsigned(r.length); s.bytes(r); } });
   section(2, imports.length, (s) => {
     for (const i of imports) {
       text(s, i.module); text(s, i.name);
-      if (i.func !== undefined) { s.push(0); unsigned(s, i.func); } else if (i.number) s.push(3, 0x7f, 0); else if (i.memory) { s.push(2, i.memory.shared ? 3 : i.memory.max ? 1 : 0); unsigned(s, i.memory.min); if (i.memory.max) unsigned(s, i.memory.max); } else { s.push(1, 0x70, 0); unsigned(s, i.table.min); }
+      if (i.func !== undefined) { s.byte(0); s.unsigned(i.func); } else if (i.number) s.bytes([3, 0x7f, 0]); else if (i.memory) { s.byte(2); s.byte(i.memory.shared ? 3 : i.memory.max ? 1 : 0); s.unsigned(i.memory.min); if (i.memory.max) s.unsigned(i.memory.max); } else { s.bytes([1, 0x70, 0]); s.unsigned(i.table.min); }
     }
   });
-  section(3, functions.length, (s) => { for (const f of functions) unsigned(s, f.type); });
-  if (exports.length) section(7, exports.length, (s) => { for (const [name, f] of exports) { text(s, name); s.push(0); unsigned(s, f); } });
-  if (block) section(9, 1, (s) => { s.push(0, 0x23, 0, 0x0b); unsigned(s, block[1]); for (let k = 0; k < block[1]; k++) unsigned(s, block[0] + k); });
-  if (elements.length) section(9, elements.length, (s) => { for (const [slot, f] of elements) { s.push(0, 0x41); signed(s, slot); s.push(0x0b, 1); unsigned(s, f); } });
-  const code = functions.map((f) => f.bytes ?? packed(f.body).bytes), count = []; unsigned(count, functions.length);
-  file.push(10); unsigned(file, code.reduce((n, b) => n + b.length, count.length)); append(file, count);
-  const out = new Uint8Array(code.reduce((n, b) => n + b.length, file.length)); out.set(file); let p = file.length;
+  section(3, functions.length, (s) => { for (const f of functions) s.unsigned(f.type); });
+  if (exports.length) section(7, exports.length, (s) => { for (const [name, f] of exports) { text(s, name); s.byte(0); s.unsigned(f); } });
+  if (block) section(9, 1, (s) => { s.bytes([0, 0x23, 0, 0x0b]); s.unsigned(block[1]); for (let k = 0; k < block[1]; k++) s.unsigned(block[0] + k); });
+  if (elements.length) section(9, elements.length, (s) => { for (const [slot, f] of elements) { s.byte(0); s.byte(0x41); s.signed(slot); s.byte(0x0b); s.byte(1); s.unsigned(f); } });
+  const code = functions.map((f) => f.bytes ?? packed(f.body).bytes), count = new Bytes(); count.unsigned(functions.length); let size = count.n; for (const b of code) size += b.length;
+  file.byte(10); file.unsigned(size); file.bytes(count.out); count.over();
+  const out = new Uint8Array(file.n + size - count.n); out.set(file.out); let p = file.n; file.over();
   for (const b of code) { out.set(b, p); p += b.length; }
   return out;
 }

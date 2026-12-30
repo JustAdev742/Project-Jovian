@@ -73,8 +73,8 @@ export function redirect(w, nova) {
   const hook = (on) => code(w, [0x48, 0x83, 0xec, 0x48, 0x48, 0x89, 0x4c, 0x24, 0x20, 0x4c, 0x89, 0x44, 0x24, 0x28, 0x4c, 0x89, 0x4c, 0x24, 0x30, 0x48, 0xb8, ...quad(look), 0xff, 0xd0, 0x48, 0x89, 0xc2, 0x48, 0x8b, 0x4c, 0x24, 0x20, 0x4c, 0x8b, 0x44, 0x24, 0x28, 0x4c, 0x8b, 0x4c, 0x24, 0x30, 0x48, 0x83, 0xc4, 0x48, ...go(on)]);
   for (const n of [10, 11]) swap(w, tables[k] + n * 8, hook); // Unreal 5 has one more function before it in some versions, so 11 is watched as well
 
-  let chat = 0;
-  for (const [from, to, is] of p.list) { if (!is) continue; for (let a = bytes.indexOf(CHAT[4], from); a >= 0 && a < to; a = bytes.indexOf(CHAT[4], a + 1)) if (CHAT.every((b, n) => bytes[a - 4 + n] === b)) { chat = a - 4; break; } if (chat) break; }
-  const lists = chat ? pointers(p, bytes.buffer, new Set([chat])) : []; for (const place of lists) swap(w, place, (on) => code(w, [0x41, 0xb9, 1, 0, 0, 0, ...go(on)]));
+  let chat = 0; const now = w.m.bytes; // not `bytes`: what was made since then may have moved the program's memory, and then the old view is empty
+  for (const [from, to, is] of p.list) { if (!is) continue; for (let a = now.indexOf(CHAT[4], from); a >= 0 && a < to; a = now.indexOf(CHAT[4], a + 1)) if (CHAT.every((b, n) => now[a - 4 + n] === b)) { chat = a - 4; break; } if (chat) break; }
+  const lists = chat ? pointers(p, now.buffer, new Set([chat])) : []; for (const place of lists) swap(w, place, (on) => code(w, [0x41, 0xb9, 1, 0, 0, 0, ...go(on)]));
   return `requests go to Nova (entry ${(places[k] - tables[k]) / 8} led to it), chat ${lists.length ? 'may sign in' : 'not found'}`;
 }
