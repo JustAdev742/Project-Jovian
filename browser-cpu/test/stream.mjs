@@ -3,6 +3,8 @@
 // can break off, come back, and count what is asked for first. All files are made up here.
 //   new Worker('../test/stream.mjs', { type: 'module' }).onmessage = (m) => console.log(m.data)
 import { PIECE, Pack, count, remove, saved, wanted, whole } from '../pack.mjs';
+import { part as read } from '../inflate.mjs';
+import { Hatch } from '../page/hatch.mjs';
 
 const wrong = []; let seen = 0; const is = (what, a, b = true) => { seen++; const [x, y] = [JSON.stringify(a), JSON.stringify(b)]; if (x !== y) wrong.push(`${what}: ${x?.slice(0, 200)} instead of ${y?.slice(0, 200)}`); };
 const PROGRAM = 'Game/Game.exe', LIST = 0xffffffff, PART = 60000, sleep = (ms) => new Promise((r) => setTimeout(r, ms)); let seed = 5; const random = (n) => { seed = (Math.imul(seed, 1103515245) + 12345) >>> 0; return (seed >>> 8) % n; };
@@ -12,18 +14,17 @@ const pieces = { piece: PIECE, paks: { 'one.pak': { size: files[1][1].length, ru
 const given = files.map(([path, b]) => ({ path, size: b.length, file: new File([b], path) })), about = { name: 'Test', program: PROGRAM };
 
 function pair(what, { slow = 0 } = {}) { // the two workers and the way between them
-  const pc = new Worker('../page/lend.mjs', { type: 'module' }), phone = new Worker('../page/stream.mjs', { type: 'module' }), port = new MessageChannel(), tray = new SharedArrayBuffer(16 + (1 << 22)), asked = new Map(), cells = new Int32Array(tray, 0, 4);
-  const p = { pc, phone, up: true, sent: 0, first: [], said: [], order: [], list: null, game: null, complete: false, gaps: 0 }; let id = 0;
+  const pc = new Worker('../page/lend.mjs', { type: 'module' }), phone = new Worker('../page/stream.mjs', { type: 'module' }), port = new MessageChannel(), hatch = new Hatch(port.port1, 24, { patience: 10000 });
+  const p = { pc, phone, up: true, sent: 0, first: [], said: [], order: [], list: null, game: null, complete: false, gaps: 0 };
   const give = (n, bytes, long) => { let at = 0; do { const part = bytes.subarray(at, at + PART), b = new Uint8Array(12 + part.length), v = new DataView(b.buffer); v.setUint32(0, n, true); v.setUint32(4, at, true); v.setUint32(8, long, true); b.set(part, 12); if (p.up) phone.postMessage(b.buffer, [b.buffer]); at += PART; } while (at < bytes.length); };
   p.join = () => { p.up = true; pc.postMessage({ fresh: 10 }); give(LIST, p.list, p.list.length); }; p.cut = () => { p.up = false; phone.postMessage({ lost: true }); };
   pc.onmessage = async ({ data: m }) => { if (m.failed) p.said.push(`computer: ${m.failed}`); else if (m.list) { p.list = new TextEncoder().encode(m.list); p.join(); } else if (m.bytes) { if (slow) await sleep(slow); if (!p.up) return; p.order.push(m.n); p.sent += m.bytes.length; give(m.n, m.bytes, m.raw ? m.bytes.length + 0x80000000 : m.bytes.length); pc.postMessage({ room: 1 }); } };
   phone.onmessage = ({ data: m }) => { if (m.send?.need && p.up) { if (m.send.first) p.first.push(...m.send.need); pc.postMessage({ need: m.send.need, first: !!m.send.first }); } else if (m.game) p.game = m.game; else if (m.failed) p.said.push(`phone: ${m.failed}`); else if (m.needs) p.needs = true; else if (m.complete) p.complete = true; };
   for (const w of [pc, phone]) w.onerror = (e) => p.said.push(e.message);
-  port.port1.onmessage = ({ data: { id, bytes, wrong, gaps } }) => { p.gaps += gaps?.length ?? 0; const q = asked.get(id); if (!q) return; asked.delete(id); if (bytes) q.yes(bytes); else q.no(new Error(wrong)); };
-  p.read = (f, from, to) => new Promise((yes, no) => { asked.set(++id, { yes, no }); port.port1.postMessage({ id, file: { first: f.first, size: f.size }, from, to }); });
-  p.now = (f, from, to) => { Atomics.store(cells, 0, 0); port.port1.postMessage({ sync: true, file: { first: f.first, size: f.size }, from, to }); if (Atomics.wait(cells, 0, 0, 10000) === 'timed-out') throw new Error('no answer'); return cells[0] === 1 ? new Uint8Array(tray, 16, to - from).slice() : null; };
+  port.port1.onmessage = ({ data: m }) => { if (m.gaps) p.gaps += m.gaps.length; else hatch.heard(m); };
+  p.now = (f, from, to) => { const out = new Uint8Array(to - from); hatch.read(f, from, out); return out; }; p.read = async (f, from, to) => (await hatch.soon(f, from, to - from)) ?? p.now(f, from, to);
   p.close = async () => { const left = new Promise((r) => { phone.onmessage = ({ data }) => { if (data.left) r(); }; }); phone.postMessage({ leave: true }); await Promise.race([left, sleep(4000)]); phone.terminate(); pc.terminate(); };
-  phone.postMessage({ program: PROGRAM }); phone.postMessage({ port: port.port2, tray }, [port.port2]); pc.postMessage({ open: what }); return p;
+  phone.postMessage({ program: PROGRAM }); phone.postMessage({ port: port.port2 }, [port.port2]); pc.postMessage({ open: what }); return p;
 }
 const until = async (what, f, ms = 15000) => { for (const t = performance.now(); !f(); await sleep(10)) if (performance.now() - t > ms) { is(what, 'did not happen'); return false; } return true; };
 const same = (f, from, to, got) => { const b = files.find(([p]) => p === f.path)[1]; return !!got && got.length === to - from && got.every((v, k) => v === b[from + k]); };
@@ -42,7 +43,7 @@ async function test() {
   // Another day: only the rest comes. This time the computer has only its saved copy, which is the same game.
   p = pair(what); await until('everything is here', () => p.complete); is('only the rest came', p.order.length <= whole(part.list) - done + 1); is('nothing twice', new Set(p.order).size, p.order.length); is('no complaints', p.said, []); await p.close();
   const s = await saved(); is('it is whole', s.complete); is('as many as it should be', s.done >= whole(s.list));
-  const pack = await Pack.open(); for (const f of s.list.files) { const w = wanted(f, 1); for (let n = 0; n < count(f.size); n++) if (!w || w[n]) { const from = n * PIECE, to = Math.min(f.size, from + PIECE); if (!same(f, from, to, pack.read(f, from, to))) is(`${f.path} ${n}`, false); } } pack.data.close();
+  const pack = await Pack.open(); for (const f of s.list.files) { const w = wanted(f, 1); for (let n = 0; n < count(f.size); n++) if (!w || w[n]) { const from = n * PIECE, to = Math.min(f.size, from + PIECE); if (!same(f, from, to, read(pack, f, from, to))) is(`${f.path} ${n}`, false); } } pack.data.close();
   // Now it needs no computer at all.
   p = pair(what); await until('it is all there', () => p.complete); is('nothing comes any more', p.order.length, 0); await p.close();
   // What was half written when the device went off counts only as far as it is whole.

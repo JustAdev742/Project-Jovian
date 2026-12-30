@@ -2,6 +2,7 @@
 // needs of it. Everything goes through a file in memory here; between two devices the same bytes go over the network.
 //   new Worker('../test/carry.mjs', { type: 'module' }).onmessage = (m) => console.log(m.data)
 import { PIECE, Pack, count, place, plan, remove, saved, wanted } from '../pack.mjs';
+import { part } from '../inflate.mjs';
 
 const wrong = []; let seen = 0; const is = (what, a, b = true) => { seen++; const [x, y] = [JSON.stringify(a), JSON.stringify(b)]; if (x !== y) wrong.push(`${what}: ${x?.slice(0, 200)} instead of ${y?.slice(0, 200)}`); };
 const PROGRAM = 'Game/Game.exe'; let seed = 11; const random = (n) => { seed = (Math.imul(seed, 1103515245) + 12345) >>> 0; return (seed >>> 8) % n; };
@@ -12,7 +13,7 @@ const talk = (file, first, on) => new Promise((yes, no) => { const w = new Worke
 
 async function look(level, what) { // what is saved is the game, and only as much of it as it should be
   const s = await saved(), pack = await Pack.open(); is(`${what}: whole`, s?.complete); is(`${what}: level`, s.list.level, level); let left = 0;
-  for (const f of s.list.files) { const b = files.find(([p]) => p === f.path)[1], w = wanted(f, level); for (let n = 0; n < count(f.size); n++) { const from = n * PIECE, to = Math.min(f.size, from + PIECE), got = pack.read(f, from, to); if (w && !w[n]) { left++; if (got.some(Boolean)) is(`${what}: ${f.path} ${n} is left out`, false); } else if (got.some((v, k) => v !== b[from + k])) is(`${what}: ${f.path} ${n}`, false); seen++; } }
+  for (const f of s.list.files) { const b = files.find(([p]) => p === f.path)[1], w = wanted(f, level); for (let n = 0; n < count(f.size); n++) { const from = n * PIECE, to = Math.min(f.size, from + PIECE), got = part(pack, f, from, to); if (w && !w[n]) { left++; if (got.some(Boolean)) is(`${what}: ${f.path} ${n} is left out`, false); } else if (got.some((v, k) => v !== b[from + k])) is(`${what}: ${f.path} ${n}`, false); seen++; } }
   is(`${what}: what was asked for in vain`, pack.gaps.length, left); pack.data.close(); return { s, left };
 }
 const give = (level, from = 0) => { const all = []; return talk('carry', { open: { level } }, (m, w) => { if (m.failed) throw new Error(m.failed); if (m.opened) w.postMessage({ begin: from }); else if (m.end) return all; else { all.push(m.part); w.postMessage({ more: true }); } return null; }); };
@@ -24,7 +25,7 @@ async function test() {
   await talk('keeper', keeper, (m) => { if (m.failed) throw new Error(m.failed); return m.saved; }); await look(3, 'saved');
   await talk('keeper', keeper, (m) => { if (m.failed) throw new Error(m.failed); return m.saved; }); await look(3, 'saved again'); // nothing to do
   const parts = await give(1), whole = new Blob(parts); is('the small one is smaller', whole.size < (await saved()).room); const half = await give(1, 5);
-  await remove(); is('nothing is left', await saved(), null);
+  { const held = await (await (await place()).getFileHandle('data')).createSyncAccessHandle(); setTimeout(() => held.close(), 200); is('it can be deleted', await remove()); is('nothing is left', await saved(), null); } // although a worker still had it for a moment
   // half of the file, and then all of it: it goes on from where it was
   const into = (file) => talk('carry', { file, program: PROGRAM }, (m) => (m.failed ? { failed: m.failed } : m.saved ? { saved: true } : null));
   is('half a file', (await into(whole.slice(0, whole.size * 0.6))).failed, 'That file isn’t complete. Copy it to this device again.'); const some = await saved(); is('a part of it counts', some.done > 0 && !some.complete);

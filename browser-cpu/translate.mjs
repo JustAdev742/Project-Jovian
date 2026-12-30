@@ -7,7 +7,7 @@
 import { JUMPS } from './jumps.mjs';
 import { BASE, CELL, MANY } from './core.mjs';
 import { RARE } from './rare.mjs';
-import { Body, EXACT, I32, I64, F32, F64, V128, unsigned } from './wasm.mjs';
+import { Body, EXACT, I32, I64, F32, F64, V128 } from './wasm.mjs';
 import { arrange, discover, prefer, shape, small, C, P, Z, S, O, ALL, ANSWER, GUARDED, RULED, SCRATCH, UNKNOWN, flagsOf } from './flow.mjs';
 
 // Windows never maps the first 64 KB, so the layer keeps its own things there.
@@ -111,23 +111,23 @@ export function unmet() {
 class Code extends Body {
   from = 0; upto = -1; what = 0; // the last `set`: from where to where it was written, and the place
   reads = []; puts = []; vain = [];
-  set(i) { const at = this.from = this.out.length; if (this.reads[i] >= 0) this.puts[i].push(at); super.set(i); this.what = i; this.upto = this.out.length; return this; }
-  tee(i) { if (this.reads[i] >= 0) this.puts[i].push(this.out.length); return super.tee(i); }
-  get(i) { if (this.upto === this.out.length && this.what === i) { this.out[this.from] = 0x22; this.upto = -1; return this; } if (this.reads[i] >= 0) this.reads[i]++; return super.get(i); }
-  mem(n, offset = 0, lane) { const o = NARROW[n]; if (o === undefined) return super.mem(n, offset, lane); this.out.push(o, 0); unsigned(this.out, offset); return this; }
+  set(i) { const at = this.from = this.n; if (this.reads[i] >= 0) this.puts[i].push(at); super.set(i); this.what = i; this.upto = this.n; return this; }
+  tee(i) { if (this.reads[i] >= 0) this.puts[i].push(this.n); return super.tee(i); }
+  get(i) { if (this.upto === this.n && this.what === i) { this.b[this.from] = 0x22; this.upto = -1; return this; } if (this.reads[i] >= 0) this.reads[i]++; return super.get(i); }
+  mem(n, offset = 0, lane) { const o = NARROW[n]; if (o === undefined) return super.mem(n, offset, lane); this.byte(o); this.byte(0); this.unsigned(offset); return this; }
   begin(i) { this.reads[i] = 0; if (this.puts[i]) this.puts[i].length = 0; else this.puts[i] = []; }
   done(i) { if (!this.reads[i]) for (const at of this.puts[i]) this.vain.push(at); this.reads[i] = -1; }
   finish() {
-    const { out, vain, moves } = this; if (!vain.length) return this;
+    const { b: out, n: end, vain, moves } = this; if (!vain.length) return this;
     vain.sort((a, b) => a - b); let to = vain[0], m = 0; while (m < moves.length && moves[m] < to) m++;
     vain.forEach((at, k) => {
       let from = at + 1; while (out[from++] & 128); // past the number of the place
       if (out[at] === 0x21) out[to++] = 0x1a; // a value that was never wanted at all still has to go
-      const next = k + 1 < vain.length ? vain[k + 1] : out.length;
+      const next = k + 1 < vain.length ? vain[k + 1] : end;
       for (; m < moves.length && moves[m] < next; m++) moves[m] += to - from;
       while (from < next) out[to++] = out[from++];
     });
-    out.length = to; return this;
+    this.n = to; return this;
   }
 }
 // Loads that widen and stores that cut off, in one operation instead of two.

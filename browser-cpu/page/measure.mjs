@@ -7,8 +7,12 @@ self.onmessage = async ({ data: { kind } }) => {
   const kept = []; let took = 0;
   try {
     if (kind === 'program') {
-      const memory = new WebAssembly.Memory({ initial: 16, maximum: 65536 });
-      for (; took < 4032; took += STEP) { postMessage({ step: `${kind} ${took} MB` }); await sleep(25); const at = memory.buffer.byteLength; memory.grow(STEP * 16); fill(new Uint8Array(memory.buffer, at)); }
+      { // two things that decide how the layer has to go about it: is all of it copied when it grows (then this takes long), and may a worker ask for a gigabyte that it never uses (see tidy.mjs). "MB" without a space: the page takes the largest number before " MB" for the result
+        const small = new WebAssembly.Memory({ initial: 4096, maximum: 65536 }); fill(new Uint8Array(small.buffer)); const t = performance.now(); small.grow(16); const ms = performance.now() - t;
+        const asks = [1024, 512, 256, 128, 64].find((n) => { try { return new ArrayBuffer(n * MB, { maxByteLength: n * MB }); } catch { return false; } }) ?? 0; postMessage({ step: `growing 256MB by 1 took ${ms.toFixed(1)} ms, asks for ${asks}MB at once` }); await sleep(25);
+      }
+      let all = 4032, memory; while (!memory) try { memory = new WebAssembly.Memory({ initial: all * 16, maximum: 65536 }); } catch (e) { if ((all -= 512) < 512) throw e; } // all of it at once: where growing copies, both copies would count
+      postMessage({ step: `${kind}: ${all}MB are promised` }); for (; took < all; took += STEP) { postMessage({ step: `${kind} ${took} MB` }); await sleep(25); fill(new Uint8Array(memory.buffer, took * MB, STEP * MB)); }
     } else {
       const device = await (await navigator.gpu.requestAdapter()).requestDevice(), bytes = new Uint8Array(STEP * MB);
       for (; took < MOST; took += STEP) {

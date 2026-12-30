@@ -21,6 +21,7 @@ export class Rare {
   forget() { this.seen.clear(); }
 
   run(pc, down) {
+    this.m.look(); // another core may have made the memory larger since this one's turn began, and what is meant can lie in the new part
     const key = down ? -pc : pc; let i = this.seen.get(key);
     if (!i) { if (this.seen.size > 4096) this.seen.clear(); this.seen.set(key, (i = decode(this.m.view, pc, down))); }
     this.v = this.m.view; this[i.what](i);
