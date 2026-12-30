@@ -28,7 +28,7 @@ export class Card {
     return new Card(await adapter.requestDevice({ requiredFeatures: WANTED.filter((f) => adapter.features.has(f) && !(phone && RARE.test(f))), requiredLimits: phone ? { ...limits, maxInterStageShaderVariables: 16 } : limits }), canvas, log, shown, lost, finest, light);
   }
   constructor(device, canvas, log, shown, lost, finest = Infinity, light = false) {
-    Object.assign(this, { finest, light, forms: new Map(), repack: null, soft32: device.features.has('float32-filterable'), device, canvas, log, shown, q: device.queue, epoch: 1, chunks: [], chunk: null, encoder: null, pass: null, compute_: null, at: null, clears: new Map(), layouts: new Map(), pipes: new Map(), modules: new Map(), samplers: new Map(), said: new Map(), late: new Set(), wideFrom: WIDE, programs: new Map(), compiling: 0, todo: [], texts: new Map(), made: new Map(), open_: new Map(), held: [], noted: new Set(), box: null, end_: 0, most: Math.max(2, (navigator.hardwareConcurrency ?? 4) >> 1), wides: new Set(), pools: new Map(), left: [], reached: null, asked: [], weight: { pictures: 0, sheets: 0, buffers: 0, count: 0 }, stats: { draws: 0, passes: 0, pipelines: 0, frames: 0, ms: 0, sets: 0, fresh: 0, sent: 0, same: 0 }, aimed: 1, turns: 0, sets: [], afters: [], heaps: [], places: new Map(), gone: [], books: [16, LINE].map((line) => ({ line, page: null, free: new Map() })), returned: [], plans: [], last_: { ids: [], pipe: null } });
+    Object.assign(this, { finest, light, forms: new Map(), repack: null, soft32: device.features.has('float32-filterable'), device, canvas, log, shown, q: device.queue, epoch: 1, chunks: [], chunk: null, encoder: null, pass: null, compute_: null, at: null, clears: new Map(), layouts: new Map(), pipes: new Map(), modules: new Map(), samplers: new Map(), said: new Map(), late: new Set(), wideFrom: WIDE, programs: new Map(), compiling: 0, todo: [], texts: new Map(), made: new Map(), open_: new Map(), held: [], soon: [], foreseeing: false, nowhere: { gpu: null, at: 0, size: 0 }, noted: new Set(), box: null, end_: 0, most: Math.min(light ? 4 : 8, Math.max(2, (navigator.hardwareConcurrency ?? 4) >> 1)), wides: new Set(), pools: new Map(), left: [], reached: null, asked: [], weight: { pictures: 0, sheets: 0, buffers: 0, count: 0 }, stats: { draws: 0, passes: 0, pipelines: 0, frames: 0, ms: 0, sets: 0, fresh: 0, sent: 0, same: 0 }, aimed: 1, turns: 0, sets: [], afters: [], heaps: [], places: new Map(), gone: [], books: [16, LINE].map((line) => ({ line, page: null, free: new Map() })), returned: [], plans: [], last_: { ids: [], pipe: null } });
     const most = Math.min(10, device.limits.maxDynamicUniformBuffersPerPipelineLayout ?? 8); this.moving = { vs: most >> 1, ps: most - (most >> 1), cs: most };
     this.USES = GPUBufferUsage.VERTEX | GPUBufferUsage.INDEX | GPUBufferUsage.UNIFORM | GPUBufferUsage.STORAGE | GPUBufferUsage.INDIRECT | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST;
     this.nothing = this.room(65536); this.empties = new Map(); this.last = Promise.resolve();
@@ -271,30 +271,32 @@ export class Card {
     return e;
   }
   // The real work: which kinds of things (that makes the layout and the shader's form) and the things themselves.
-  bind(o, p, place, group, any) {
+  // looks: only the first part, for a draw that comes later. Nothing is made for it but the layout, and its pictures may not be there yet.
+  bind(o, p, place, group, any, looks = false) {
     const n = o.needs, entries = [], kinds = [], rows = [[0, 0, 0, 0]], formats = {}, flat = new Set(), aimed = this.aimed; let id = '', forms = ''; const put = (binding, resource, kind, key) => { entries.push({ binding, resource }); kinds.push([binding, kind]); id += key + ';'; };
-    for (const c of p.constants) { const f = this.find(place.buffers[c.k], c.size), moves = c.moves >= 0; put(c.k, { buffer: f.gpu, offset: moves ? 0 : f.at, size: c.size }, { buffer: { type: 'uniform', hasDynamicOffset: moves } }, (moves ? 'm' : 'c') + c.k); }
+    const there = (r) => r?.gpu || looks && r?.early;
+    for (const c of p.constants) { const f = looks ? null : this.find(place.buffers[c.k], c.size), moves = c.moves >= 0; put(c.k, f && { buffer: f.gpu, offset: moves ? 0 : f.at, size: c.size }, { buffer: { type: 'uniform', hasDynamicOffset: moves } }, (moves ? 'm' : 'c') + c.k); }
     const bufferView = (v, m, reg, how) => {
       if (!v || v.shape !== 'buffer') { rows.push([0, 0, 0, 0]); if (m.shape === 'buffer') { formats[reg] = m.type === 'u' ? 42 : m.type === 'i' ? 43 : 2; forms += reg + formats[reg]; } return { buffer: how ? this.spare(reg) : this.nothing, offset: 0, size: 65536 }; }
-      const b = v.resource, f = this.find(b), step = m.shape === 'structured' ? m.stride : m.shape === 'raw' ? 4 : format(v.code)?.bytes ?? 16, from = v.first * step, bytes = Math.max(0, Math.min(v.elements * step, b.size - from)); rows.push([from >>> 2, bytes >>> 2, m.shape === 'raw' ? bytes : Math.floor(bytes / step), from]);
+      const b = v.resource, f = looks ? this.nowhere : this.find(b), step = m.shape === 'structured' ? m.stride : m.shape === 'raw' ? 4 : format(v.code)?.bytes ?? 16, from = v.first * step, bytes = Math.max(0, Math.min(v.elements * step, b.size - from)); rows.push([from >>> 2, bytes >>> 2, m.shape === 'raw' ? bytes : Math.floor(bytes / step), from]);
       if (m.shape === 'buffer') { formats[reg] = v.code; forms += reg + v.code; } return { buffer: f.gpu, offset: f.at, size: Math.min(up(b.size, 4), this.device.limits.maxStorageBufferBindingSize) };
     };
     for (const { k, m, buffer, dim, ms } of p.views) {
       const v = place.views[k], r = v?.resource; if (buffer) { put(PLACES.view + k, bufferView(v && r.aimed !== aimed ? v : null, m, 't' + k, false), { buffer: { type: 'read-only-storage' } }, 'b' + k); continue; }
-      const good = r?.gpu && v.shape !== 'buffer' && shape(v.shape) === dim && (r.samples > 1) === ms && !this.taken(v), deep = good && r.format.kind === 'depth' && v.format?.aspect !== 'stencil-only';
-      const kind = m.depth ? 'depth' : m.type === 'u' ? 'uint' : m.type === 'i' ? 'sint' : deep || ms || good && (v.format.rough || !this.soft32 && v.format.name.includes('32float')) ? 'unfilterable-float' : 'float'; let use = good ? this.look(v) : null; if (good) { if (m.depth && !deep) use = null; if (!m.depth && (r.format.kind === 'uint') !== (m.type === 'u') && !(r.format.kind === 'depth') && (v.format.kind === 'uint' ? 'u' : v.format.kind === 'sint' ? 'i' : 'f') !== m.type) use = null; }
+      const good = there(r) && v.shape !== 'buffer' && shape(v.shape) === dim && (r.samples > 1) === ms && !this.taken(v), deep = good && r.format.kind === 'depth' && v.format?.aspect !== 'stencil-only';
+      const kind = m.depth ? 'depth' : m.type === 'u' ? 'uint' : m.type === 'i' ? 'sint' : deep || ms || good && (v.format.rough || !this.soft32 && v.format.name.includes('32float')) ? 'unfilterable-float' : 'float'; let use = good ? looks || this.look(v) : null; if (good) { if (m.depth && !deep) use = null; if (!m.depth && (r.format.kind === 'uint') !== (m.type === 'u') && !(r.format.kind === 'depth') && (v.format.kind === 'uint' ? 'u' : v.format.kind === 'sint' ? 'i' : 'f') !== m.type) use = null; }
       const turn = good && use && v.format.swizzle; if (turn && !this.device.features.has('texture-component-swizzle')) { formats['t' + k] = v.code; forms += `t${k}~${turn}`; } // the shader puts the parts in their places itself
-      if (kind === 'unfilterable-float') flat.add(k); put(PLACES.view + k, use ?? this.empty(`${m.depth ? 'depth' : m.type}|${dim}|${ms ? 'ms' : ''}`), { texture: { sampleType: kind, viewDimension: dim, multisampled: ms } }, `t${k}${kind[0]}${kind[1]}${dim}`);
+      if (kind === 'unfilterable-float') flat.add(k); put(PLACES.view + k, looks ? null : use ?? this.empty(`${m.depth ? 'depth' : m.type}|${dim}|${ms ? 'ms' : ''}`), { texture: { sampleType: kind, viewDimension: dim, multisampled: ms } }, `t${k}${kind[0]}${kind[1]}${dim}`);
     }
-    const hard = flat.size > 0; for (const [k, m] of p.samplers) { const s = place.samplers[k], pair = hard && (o.pairs ??= pairs(this.opened(o))).get(k), plain = !!pair && [...pair].some((t) => flat.has(t)); const type = m.compare ? 'comparison' : plain || !this.smooth(s) ? 'non-filtering' : 'filtering'; put(PLACES.sampler + k, m.compare && !(s?.filter & 0x80) ? (this.shadow ??= this.device.createSampler({ compare: 'less-equal' })) : this.sampler(s, plain), { sampler: { type } }, `s${k}${type[0]}`); }
+    const hard = flat.size > 0; for (const [k, m] of p.samplers) { const s = place.samplers[k], pair = hard && (o.pairs ??= pairs(this.opened(o))).get(k), plain = !!pair && [...pair].some((t) => flat.has(t)); const type = m.compare ? 'comparison' : plain || !this.smooth(s) ? 'non-filtering' : 'filtering'; put(PLACES.sampler + k, looks ? null : m.compare && !(s?.filter & 0x80) ? (this.shadow ??= this.device.createSampler({ compare: 'less-equal' })) : this.sampler(s, plain), { sampler: { type } }, `s${k}${type[0]}`); }
     for (const { k, m, buffer } of p.any) {
-      const v = any?.[k]; if (buffer) { put(PLACES.any + k, bufferView(v, m, 'u' + k, true), { buffer: { type: 'storage' } }, 'w' + k); if (m.counts) put(PLACES.count + k, { buffer: v ? (v.counter_ ??= this.room(16)) : this.spare('c' + k) }, { buffer: { type: 'storage' } }, 'n' + k); continue; }
-      const r = v?.resource, code = r?.gpu ? v.code : m.type === 'u' ? 3 : m.type === 'i' ? 4 : 10, name = r?.gpu ? v.format.name.replace('-srgb', '') : format(code).name; formats['u' + k] = code; forms += 'u' + k + name; put(PLACES.any + k, r?.gpu ? this.look(v) : this.lost(k, name, shape(m.shape)), { storageTexture: { access: m.read ? 'read-write' : 'write-only', format: name, viewDimension: shape(m.shape).replace('cube', '2d-array') } }, `p${k}${name}${m.read ? 'r' : 'w'}${shape(m.shape)}`);
+      const v = any?.[k]; if (buffer) { put(PLACES.any + k, bufferView(v, m, 'u' + k, true), { buffer: { type: 'storage' } }, 'w' + k); if (m.counts) put(PLACES.count + k, looks ? null : { buffer: v ? (v.counter_ ??= this.room(16)) : this.spare('c' + k) }, { buffer: { type: 'storage' } }, 'n' + k); continue; }
+      const r = there(v?.resource), code = r ? v.code : m.type === 'u' ? 3 : m.type === 'i' ? 4 : 10, name = r ? v.format.name.replace('-srgb', '') : format(code).name; formats['u' + k] = code; forms += 'u' + k + name; put(PLACES.any + k, looks ? null : r ? this.look(v) : this.lost(k, name, shape(m.shape)), { storageTexture: { access: m.read ? 'read-write' : 'write-only', format: name, viewDimension: shape(m.shape).replace('cube', '2d-array') } }, `p${k}${name}${m.read ? 'r' : 'w'}${shape(m.shape)}`);
     }
     if (p.info >= 0) { kinds.push([PLACES.info, { buffer: { type: 'uniform', hasDynamicOffset: true } }]); id += 'i'; }
     const layoutId = o.stage + group + id; let layout = this.layouts.get(layoutId);
     if (!layout) { const visibility = { vs: GPUShaderStage.VERTEX, ps: GPUShaderStage.FRAGMENT, cs: GPUShaderStage.COMPUTE }[o.stage]; const lines = kinds.map(([binding, k]) => ({ binding, visibility, ...k })); layout = this.device.createBindGroupLayout({ entries: lines }); layout.lines = lines; layout.id = this.layouts.size + 1; this.layouts.set(layoutId, layout); }
-    if (p.info < 0) return { layout, formats, forms, offsets: p.offsets, group: this.device.createBindGroup({ layout, entries }), epoch: this.epoch }; // thousands of these are remembered: no more than it takes
+    if (looks) return { layout, formats, forms }; if (p.info < 0) return { layout, formats, forms, offsets: p.offsets, group: this.device.createBindGroup({ layout, entries }), epoch: this.epoch }; // thousands of these are remembered: no more than it takes
     const numbers = new Uint32Array(rows.flat()); return { layout, formats, forms, offsets: p.offsets, group: null, epoch: this.epoch, entries, rows: numbers, lines: new Uint8Array(numbers.buffer), sent: 0, from: null, at: 0, groups: new Map() };
   }
   tidy() { const old = this.light ? 700 : 2000; for (const p of this.plans) for (const [id, e] of p.seen) if (this.epoch - e.epoch > old && e !== p.now) p.seen.delete(id); } // lists that nothing was drawn with for a while
@@ -330,10 +332,17 @@ export class Card {
     }
     for (const { v } of this.clears.values()) if (used.has(v.resource) || seen.has(v.resource)) return null; return l; // a clear that still waits would change it
   }
+  // A draw that comes later in the list: its graphics program is ordered now, and nothing else happens (painter.mjs, Scout).
+  foresee(set, d) {
+    const vs = set.vs.shader, ps = set.ps.shader, gs = set.gs.shader; for (const o of [vs, ps, gs]) if (o && !o.known) this.learn(o); if (!vs || vs.bad || ps?.bad || gs?.bad || set.hs.shader || !TOPOLOGY[set.shape] || !(set.targets.find(Boolean) ?? set.depth)) return;
+    const a = this.bind(vs, gs ? (vs.latePlan ??= this.plan(vs, true)) : (vs.plan ??= this.plan(vs, false)), set.vs, 0, null, true), b = ps ? this.bind(ps, ps.plan ??= this.plan(ps, false), set.ps, 1, set.any, true) : null;
+    this.foreseeing = true; try { this.pipeline(set, d, vs, ps, gs, a, b); } catch { this.pipes.delete(this.last_.ids.join('|')); } finally { this.foreseeing = false; } // it is said when the draw itself comes
+    if (this.open_.size > 32) this.open_.clear();
+  }
   touch(r) { r.turn = ++this.turns; } // something is written to it
   one(set, d, vs, ps, gs, layer) {
     this.reached = null; const about = this.about ??= {}; about.first = d.indirect ? 0 : d.indexed ? d.base : d.start; about.instance = d.first ?? 0; about.layer = layer; about.layered = !!gs;
-    const a = this.gather(vs, set.vs, 0, set, null, about), b = ps ? this.gather(ps, set.ps, 1, set, set.any, about) : null, pipe = this.pipeline(set, d, vs, ps, gs, a, b); if (!pipe) return; if (!pipe.gpu) { const { of } = pipe; if (of.bad) return; if (!of.gpu) return of.wait; pipe.gpu = of.gpu; }
+    const a = this.gather(vs, set.vs, 0, set, null, about), b = ps ? this.gather(ps, set.ps, 1, set, set.any, about) : null, pipe = this.pipeline(set, d, vs, ps, gs, a, b); if (!pipe) return; if (!pipe.gpu) { const { of } = pipe; if (of.bad) return; if (!of.gpu) { if (!of.wait) this.order(of, of.desc); return of.wait; } pipe.gpu = of.gpu; }
     const { slots } = pipe, places = this.corners ??= []; for (let k = 0; k < slots.length; k++) places[k] = this.corner(set, d, slots[k], set.layout); const x = set.index.buffer, y = d.indirect ? 0 : set.index.code === 42 ? 4 : 2, ibuf = !d.indexed ? null : x?.often && !x.copy && x.size >= this.wideFrom && y ? this.wide(x, Math.min(x.size, set.index.offset + d.start * y), Math.min(x.size, set.index.offset + (d.start + d.count) * y)) : this.find(x), from = d.indirect ? this.find(d.indirect) : null;
     if (!this.start(set, layer)) return; const p = this.pass, s = this.state, r = set.raster ?? PLAIN_RASTER, [w, h] = this.size; this.stats.draws++; if (this.tally) { this.now_[1]++; if (this.asking) this.now_[2]++; }
     if (s.pipe !== pipe) { p.setPipeline(pipe.gpu); s.pipe = pipe; }
@@ -387,13 +396,14 @@ export class Card {
   compile(desc, layouts) { // -> { gpu, wait, bad }: gpu is null until it is there, and wait a promise of that
     const key = JSON.stringify({ ...desc, layout: layouts.map((l) => l.lines) }, (k, v) => (k === 'module' ? v.name : v)); let p = this.programs.get(key);
     if (!p) { p = { gpu: null, wait: null, bad: false, key }; this.programs.set(key, p); this.jot(key, ['program', key]); }
-    if (!p.gpu && !p.wait && !p.bad) this.order(p, desc); return p;
+    if (p.gpu || p.wait || p.bad) return p; if (!this.foreseeing) this.order(p, desc); else if (!p.desc) { p.desc = desc; this.soon.push(p); this.ahead_(); } return p;
   }
   order(p, desc) {
-    const make = desc.compute ? 'createComputePipelineAsync' : 'createRenderPipelineAsync'; this.compiling++; this.stats.pipelines++; for (const k of ['vertex', 'fragment', 'compute']) if (desc[k]) desc[k] = { ...desc[k], module: this.real(desc[k].module) };
+    p.desc = null; const make = desc.compute ? 'createComputePipelineAsync' : 'createRenderPipelineAsync'; this.compiling++; this.stats.pipelines++; for (const k of ['vertex', 'fragment', 'compute']) if (desc[k]) desc[k] = { ...desc[k], module: this.real(desc[k].module) };
     p.wait = this.device[make](desc).then((g) => { p.gpu = g; }, (e) => { p.bad = true; this.say('a graphics program: ' + String(e.message).split('\n')[0].slice(0, 300), e.message); }).then(() => { p.wait = null; this.compiling--; this.ahead_(); });
   }
-  ahead_() { // the next ones of last time, a few at once
+  ahead_() { // the next ones, a few at once: those that the list will need soon, then those of last time
+    while (this.soon.length && this.compiling < this.most) { const p = this.soon.shift(); if (p.desc) this.order(p, p.desc); }
     while (this.todo.length && this.compiling < this.most) {
       const p = this.todo.shift(); if (p.gpu || p.wait || p.bad) continue;
       try { const d = JSON.parse(p.key), part = (x) => x && { ...x, module: this.said_(x.module) }; if (d.vertex) d.vertex = part(d.vertex); if (d.fragment) d.fragment = part(d.fragment); if (d.compute) d.compute = part(d.compute); d.layout = this.device.createPipelineLayout({ bindGroupLayouts: d.layout.map((entries) => this.device.createBindGroupLayout({ entries })) }); this.order(p, d); } catch { this.programs.delete(p.key); }

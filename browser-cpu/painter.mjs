@@ -11,10 +11,12 @@ class Buffer { // what the program made, and what the card keeps about it (gpu.m
 }
 Buffer.prototype.type = BUFFER; Buffer.prototype.sort = 'buffers';
 
+const SCOUTED = new Set([OP.NEW, OP.DROP, OP.SHADER, OP.LAYOUT, OP.SHAPE, OP.INDEX, OP.VERTICES, OP.BLEND, OP.TEST, OP.RASTER, OP.TARGETS, OP.VIEWS, OP.SAMPLERS, OP.BLANK, OP.DRAW]);
+
 export class Painter {
   // bell: [numbers, which of them]: what the core that draws sleeps at. breathe(): lets the browser do its part.
   constructor(card, shared, bell, breathe) {
-    Object.assign(this, { card, bell, breathe, I: new Int32Array(shared), F: new Float32Array(shared), B: new Uint8Array(shared), at: 0, told: 0, things: [null], set: blank(), idled: 0, waited: 0, parcels: Promise.resolve(), rings: false }); this.mask = this.I.length - LIST - 1;
+    Object.assign(this, { card, bell, breathe, shared, early: new Map(), scout: null, I: new Int32Array(shared), F: new Float32Array(shared), B: new Uint8Array(shared), at: 0, told: 0, things: [null], set: blank(), idled: 0, waited: 0, parcels: Promise.resolve(), rings: false }); this.mask = this.I.length - LIST - 1;
   }
   ring() { const [cells, at] = this.bell; Atomics.add(cells, at, 1); Atomics.notify(cells, at); }
   soon() { if (this.rings) return; this.rings = true; queueMicrotask(() => { this.rings = false; this.ring(); }); } // many answers come at once: it is woken once
@@ -26,9 +28,9 @@ export class Painter {
       const end = Atomics.load(I, HEAD.WRITTEN);
       while (this.at !== end) {
         const p = LIST + (this.at & mask), c = I[p], wait = this.one(c & 255, p + 1, (c >>> 8) - 1); this.at = (this.at + (c >>> 8)) | 0;
-        if (wait) { this.tell(); const from = performance.now(); await wait; aired = performance.now(); this.waited += aired - from; } else if (((this.at - this.told) | 0) > mask >> 4) this.tell();
+        if (wait) { this.tell(); const from = performance.now(); if ((c & 255) === OP.DRAW || (c & 255) === OP.COMPUTE) await this.meanwhile(wait); else await wait; aired = performance.now(); this.waited += aired - from; } else if (((this.at - this.told) | 0) > mask >> 4) this.tell();
       }
-      this.tell(); const now = performance.now(); if (now - aired > AIR) { await this.breathe(); aired = performance.now(); continue; }
+      if (this.scout && ((this.scout.at - this.at) | 0) <= 0) this.scout = null; this.tell(); const now = performance.now(); if (now - aired > AIR) { await this.breathe(); aired = performance.now(); continue; }
       for (; performance.now() - now < LOOKS && Atomics.load(I, HEAD.WRITTEN) === end;) Atomics.pause?.();
       Atomics.store(I, HEAD.ASLEEP, 1); if (Atomics.load(I, HEAD.WRITTEN) === end) { const r = Atomics.waitAsync(I, HEAD.WRITTEN, end, 200); if (r.async) await r.value; }
       Atomics.store(I, HEAD.ASLEEP, 0); aired = performance.now(); this.idled += aired - now;
@@ -78,12 +80,23 @@ export class Painter {
       default: throw new Error('the drawing list is damaged');
     }
   }
+  // A draw waits for its graphics program, which takes 10 to 400 ms, and the list goes on for a while already. A scout reads on in it, so
+  // that the programs which come next are made at the same time.
+  async meanwhile(wait) {
+    let done = false; const end = wait.then(() => { done = true; }, () => { done = true; });
+    while (!done) { let more = false; try { if (!this.scout || ((this.scout.at - this.at) | 0) <= 0) this.scout = new Scout(this); more = this.scout.look(); } catch { this.scout = null; await end; } if (!done) await (more ? this.breathe() : Promise.race([end, new Promise((r) => { setTimeout(r, 8); })])); }
+    return wait;
+  }
   make(p) {
-    const { I, B, card, things } = this; if (!I[p]) { card.buffer(things[I[p + 1]] = new Buffer(I[p + 2], I[p + 3] >>> 0, I[p + 4], I[p + 5], I[p + 6], I[p + 7] >>> 0)); return; }
-    const name = THINGS[I[p]], n = I[p + 3], at = (p + 5) * 4, o = JSON.parse(words.decode(B.slice(at, at + n))); o.id = I[p + 2]; things[I[p + 1]] = o;
-    if (name.startsWith('Texture')) { o.format = o.bind & DEPTH ? depthOf(o.code) : format(o.code); card.texture(o); }
+    const { card } = this, o = this.early.get(p) ?? this.read(p), kind = this.I[p]; this.early.delete(p); this.things[this.I[p + 1]] = o; if (!kind) card.buffer(o); else if (kind < 4) { o.early = false; card.texture(o); } else if (o.bytes) card.shader(o);
+  }
+  read(p) { // what a new thing is
+    const { I, B, things } = this; if (!I[p]) return new Buffer(I[p + 2], I[p + 3] >>> 0, I[p + 4], I[p + 5], I[p + 6], I[p + 7] >>> 0);
+    const name = THINGS[I[p]], n = I[p + 3], at = (p + 5) * 4, o = JSON.parse(words.decode(B.slice(at, at + n))); o.id = I[p + 2];
+    if (name.startsWith('Texture')) o.format = o.bind & DEPTH ? depthOf(o.code) : format(o.code);
     else if (name.endsWith('View')) { o.resource = things[o.resource]; if (o.use === 'depth') o.format = depthOf(o.code); else if (o.shape !== 'buffer') o.format = format(o.code); }
-    else if (name.endsWith('Shader')) { const from = at + Math.ceil(n / 4) * 4; o.bytes = B.slice(from, from + I[p + 4]); card.shader(o); }
+    else if (name.endsWith('Shader')) { const from = at + Math.ceil(n / 4) * 4; o.bytes = B.slice(from, from + I[p + 4]); }
+    return o;
   }
   // Brings home what the card wrote, piece by piece, while drawing goes on.
   home(r, k, ticket) {
@@ -95,4 +108,18 @@ export class Painter {
       }
     }).catch(() => {}); // the card is gone, and the page says so
   }
+}
+
+// Reads the list ahead of the painter, with a copy of what is set and of which things there are, and draws nothing. What it finds
+// about new things is kept for the painter (early), so they are read once.
+class Scout extends Painter {
+  constructor(painter) {
+    const { card } = painter; super({ draw: (set, d) => { card.foresee(set, d); }, aim: (set) => card.aim(set), drop() {} }, painter.shared); this.painter = painter; this.real = card; this.early = painter.early; this.at = painter.at; this.things = painter.things.slice();
+    const { set } = painter, place = (s) => ({ shader: s.shader, buffers: [], views: [...s.views], samplers: [...s.samplers] }); Object.assign(this.set, set, { index: { ...set.index }, vertices: set.vertices.map((v) => ({ ...v })), targets: [...set.targets], any: [...set.any] }); for (const s of STAGES) this.set[s] = place(set[s]);
+  }
+  look() { // reads on for a few milliseconds -> is there more?
+    const { I, mask, painter, real } = this, end = Atomics.load(I, HEAD.WRITTEN), from = performance.now(); if (this.at === end) return false; real.aim(this.set);
+    try { for (let n = 1; this.at !== end && (n & 31 || performance.now() - from < 4); n++) { const p = LIST + (this.at & mask), c = I[p]; if (SCOUTED.has(c & 255)) this.one(c & 255, p + 1, (c >>> 8) - 1); this.at = (this.at + (c >>> 8)) | 0; } } finally { real.aim(painter.set); } return this.at !== end;
+  }
+  make(p) { let o = this.early.get(p); if (!o) { o = this.read(p); if (this.I[p] > 0 && this.I[p] < 4) o.early = true; this.early.set(p, o); } this.things[this.I[p + 1]] = o; }
 }
