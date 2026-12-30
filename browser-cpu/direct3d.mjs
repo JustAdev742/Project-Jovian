@@ -1,8 +1,9 @@
 // Direct3D 11 and DXGI, the side a program sees: it makes objects, sets the state, and draws. What is set is remembered here;
 // drawing itself is the card's job (gpu.mjs). Written from Microsoft's public documentation.
+import { blank } from './brush.mjs';
 import { INTERFACES } from './interfaces.mjs';
 import { depthOf, format, level } from './formats.mjs';
-import { kind, object } from './objects.mjs';
+import { Thing, kind, object } from './objects.mjs';
 import { XMMS } from './translate.mjs';
 import { SCREEN } from './system.mjs';
 
@@ -23,6 +24,7 @@ export function cards(w) {
 const it = (w, p) => (p ? w.objects.get(p) : null);
 const words = (w, p, n) => Array.from({ length: n }, (_, k) => w.u32(p + k * 4));
 const floats = (w, p, n) => Array.from({ length: n }, (_, k) => w.m.view.getFloat32(p + k * 4, true));
+const alike = (l, n, each, read) => { if (l.length !== n) return false; for (let k = 0; k < n; k++) for (let j = 0; j < each; j++) if (l[k][j] !== read(k * each + j)) return false; return true; }; // is what is set already the same? Unreal says some things again before every draw
 const list = (w, p, n) => Array.from({ length: n }, (_, k) => (p ? it(w, w.u64(p + k * 8)) : null) ?? null);
 const hold = (w, o) => { o.hold(); return o.p; };
 
@@ -36,13 +38,17 @@ const DESC = { ...CHILD, GetDesc(p, out) { it(this, p).desc.forEach((v, k) => th
 for (const n of ['BlendState', 'DepthStencilState', 'RasterizerState', 'SamplerState']) KINDS[n] = make('ID3D11' + n, DESC);
 KINDS.Query = make('ID3D11Query', { ...DESC, GetDataSize(p) { return it(this, p).size; } }); KINDS.Predicate = make('ID3D11Predicate', { ...DESC, GetDataSize(p) { return it(this, p).size; } });
 const RESOURCE = { ...DESC, GetType(p, out) { this.set32(out, it(this, p).type); } };
-KINDS.Buffer = make('ID3D11Buffer', RESOURCE); KINDS.Texture1D = make('ID3D11Texture1D', RESOURCE); KINDS.Texture2D = make('ID3D11Texture2D', RESOURCE); KINDS.Texture3D = make('ID3D11Texture3D', RESOURCE);
+KINDS.Buffer = make('ID3D11Buffer', { ...RESOURCE, GetDesc(p, out) { const b = it(this, p); [b.size, b.usage, b.bind, b.cpu, b.misc, b.stride].forEach((v, k) => this.set32(out + k * 4, v)); } }); KINDS.Texture1D = make('ID3D11Texture1D', RESOURCE); KINDS.Texture2D = make('ID3D11Texture2D', RESOURCE); KINDS.Texture3D = make('ID3D11Texture3D', RESOURCE);
 const VIEW = { ...DESC, GetResource(p, out) { this.set64(out, hold(this, it(this, p).resource)); } };
 for (const n of ['ShaderResourceView', 'RenderTargetView', 'DepthStencilView', 'UnorderedAccessView']) KINDS[n] = make('ID3D11' + n, VIEW);
 
-function born(w, name, state, out) { // makes an object and hands its address over; a view keeps its resource alive
-  const p = object(w, KINDS[name], state), o = it(w, p); o.p = p; o.w = w; o.id = (w.card.last = (w.card.last ?? 0) + 1); w.gpu.born?.(name, state, o);
-  if (o.resource) { o.resource.hold(); const r = o.resource; o.gone = () => { if (w.gpu.born) w.gpu.drop(o); if (!r.drop()) { r.gone?.(); w.objects.delete(r.p); w.release(r.p); } }; } else o.gone = () => w.gpu.drop?.(o);
+class Made extends Thing { // whatever Direct3D makes; a view keeps its resource alive
+  p = 0; id = 0; slot = 0;
+  gone(w) { const r = this.resource; if (this.maps) for (const m of this.maps.values()) w.release(m.at); if (!r) { w.gpu.drop?.(this); return; } if (w.gpu.born) w.gpu.drop(this); if (!r.drop()) { r.gone(w); w.objects.delete(r.p); w.release(r.p); } }
+}
+class Bytes extends Made { type = BUFFER; size = 0; usage = 0; bind = 0; cpu = 0; misc = 0; stride = 0; } // 1.10 makes 38,000 buffers, so one is kept small: a few numbers, nothing twice, and no function of its own
+function born(w, name, state, out) { // makes an object and hands its address over
+  const p = object(w, KINDS[name], state, name === 'Buffer' ? Bytes : Made), o = it(w, p); o.p = p; o.id = (w.card.last = (w.card.last ?? 0) + 1); w.gpu.born?.(name, state, o); o.resource?.hold();
   if (out) w.set64(out, p); return 0;
 }
 
@@ -59,8 +65,8 @@ function texture(w, name, type, desc, t, data, out) {
 }
 const MAKE = {
   CreateBuffer(p, d, data, out) {
-    const desc = words(this, d, 6), [size, usage, bind, cpu, misc, stride] = desc; if (!out) return SAME;
-    born(this, 'Buffer', { type: BUFFER, desc, size, usage, bind, cpu, misc, stride }, out); const b = it(this, this.u64(out)), at = data ? this.u64(data) : 0;
+    const [size, usage, bind, cpu, misc, stride] = words(this, d, 6); if (!out) return SAME;
+    born(this, 'Buffer', { size, usage, bind, cpu, misc, stride }, out); const b = it(this, this.u64(out)), at = data ? this.u64(data) : 0;
     this.gpu.buffer(b); if (at) this.gpu.write(b, 0, this.m.bytes.subarray(at % 4294967296, at % 4294967296 + size)); return 0;
   },
   CreateTexture1D(p, d, data, out) { const v = words(this, d, 8); return texture(this, 'Texture1D', T1, v, { width: v[0], height: 1, depth: 1, mips: v[1], layers: v[2], code: v[3], samples: 1, usage: v[4], bind: v[5], cpu: v[6], misc: v[7], dimension: '1d' }, data, out); },
@@ -119,12 +125,11 @@ Object.assign(MAKE, {
 KINDS.Device = make('ID3D11Device', MAKE);
 
 // ---- the context: what is set now, and drawing with it
-const STAGES = ['VS', 'PS', 'GS', 'HS', 'DS', 'CS'], fresh = () => ({ shader: null, buffers: Array(14).fill(null), views: Array(128).fill(null), samplers: Array(16).fill(null) });
-export const blank = () => ({ vs: fresh(), ps: fresh(), gs: fresh(), hs: fresh(), ds: fresh(), cs: fresh(), layout: null, vertices: Array.from({ length: 32 }, () => ({ buffer: null, stride: 0, offset: 0 })), index: { buffer: null, code: 0, offset: 0 }, shape: 0, targets: Array(8).fill(null), depth: null, any: Array(8).fill(null), csAny: Array(8).fill(null), blend: null, factor: [1, 1, 1, 1], samples: 0xffffffff, test: null, ref: 0, raster: null, viewports: [], scissors: [] });
+const STAGES = ['VS', 'PS', 'GS', 'HS', 'DS', 'CS'];
 const DRAW = {
   ...CHILD, GetType: () => 0, GetContextFlags: () => 0, FinishCommandList: () => NO, ExecuteCommandList: () => 0, SetResourceMinLOD: () => 0, GetResourceMinLOD: () => 0, SOSetTargets: () => 0, SetPredication: () => 0,
-  IASetInputLayout(p, l) { this.set.layout = it(this, l); this.gpu.setLayout?.(this.set.layout); }, IASetPrimitiveTopology(p, n) { this.set.shape = n; this.gpu.setShape?.(n); }, IASetIndexBuffer(p, b, code, offset) { const i = this.set.index = { buffer: it(this, b), code, offset }; this.gpu.setIndex?.(i.buffer, code, offset); },
-  IASetVertexBuffers(p, from, n, buffers) { const strides = this.ptr(4), offsets = this.ptr(5); for (let k = 0; k < n; k++) this.set.vertices[from + k] = { buffer: buffers ? it(this, this.u64(buffers + k * 8)) : null, stride: this.u32(strides + k * 4), offset: this.u32(offsets + k * 4) }; this.gpu.setVertices?.(from, n, this.set.vertices); },
+  IASetInputLayout(p, l) { this.set.layout = it(this, l); this.gpu.setLayout?.(this.set.layout); }, IASetPrimitiveTopology(p, n) { this.set.shape = n; this.gpu.setShape?.(n); }, IASetIndexBuffer(p, b, code, offset) { const i = this.set.index; i.buffer = it(this, b); i.code = code; i.offset = offset; this.gpu.setIndex?.(i.buffer, code, offset); },
+  IASetVertexBuffers(p, from, n, buffers) { const strides = this.ptr(4), offsets = this.ptr(5); for (let k = 0; k < n; k++) { const v = this.set.vertices[from + k]; v.buffer = buffers ? it(this, this.u64(buffers + k * 8)) : null; v.stride = this.u32(strides + k * 4); v.offset = this.u32(offsets + k * 4); } this.gpu.setVertices?.(from, n, this.set.vertices); },
   OMSetRenderTargets(p, n, targets, depth) { const s = this.set; for (let k = 0; k < 8; k++) s.targets[k] = k < n && targets ? it(this, this.u64(targets + k * 8)) ?? null : null; s.depth = it(this, depth); s.any.fill(null); this.gpu.aim?.(this.set); },
   OMSetRenderTargetsAndUnorderedAccessViews(p, n, targets, depth) {
     const s = this.set, from = this.arg(4), many = this.arg(5), l = this.ptr(6);
@@ -132,7 +137,7 @@ const DRAW = {
     if (many !== -1) { s.any.fill(null); list(this, l, many).forEach((v, k) => { s.any[from + k] = v; }); } this.gpu.aim?.(this.set);
   },
   OMSetBlendState(p, b, factor, mask) { const s = this.set; s.blend = it(this, b); s.factor = factor ? floats(this, factor, 4) : [1, 1, 1, 1]; s.samples = mask >>> 0; this.gpu.setBlend?.(s.blend, s.factor, s.samples); }, OMSetDepthStencilState(p, d, ref) { this.set.test = it(this, d); this.set.ref = ref & 255; this.gpu.setTest?.(this.set.test, ref & 255); }, RSSetState(p, r) { this.set.raster = it(this, r); this.gpu.setRaster?.(this.set.raster); },
-  RSSetViewports(p, n, at) { this.set.viewports = Array.from({ length: n }, (_, k) => floats(this, at + k * 24, 6)); this.gpu.setViewports?.(this.set.viewports); }, RSSetScissorRects(p, n, at) { this.set.scissors = Array.from({ length: n }, (_, k) => words(this, at + k * 16, 4).map((v) => v | 0)); this.gpu.setScissors?.(this.set.scissors); },
+  RSSetViewports(p, n, at) { const v = this.m.view; if (alike(this.set.viewports, n, 6, (k) => v.getFloat32(at + k * 4, true))) return; this.set.viewports = Array.from({ length: n }, (_, k) => floats(this, at + k * 24, 6)); this.gpu.setViewports?.(this.set.viewports); }, RSSetScissorRects(p, n, at) { const v = this.m.view; if (alike(this.set.scissors, n, 4, (k) => v.getInt32(at + k * 4, true))) return; this.set.scissors = Array.from({ length: n }, (_, k) => words(this, at + k * 16, 4).map((v) => v | 0)); this.gpu.setScissors?.(this.set.scissors); },
   CSSetUnorderedAccessViews(p, from, n, l) { const counts = this.ptr(4); list(this, l, n).forEach((v, k) => { this.set.csAny[from + k] = v; if (v && counts && this.i32(counts + k * 4) !== -1) this.gpu.count?.(v, this.u32(counts + k * 4)); }); this.gpu.setOutputs?.(from, n, this.set.csAny); },
   Draw(p, count, start) { return paint(this, this.gpu.draw(this.set, { count, start, instances: 1, first: 0 })); }, DrawInstanced(p, count, instances, start) { return paint(this, this.gpu.draw(this.set, { count, start, instances, first: this.arg(4) })); },
   DrawIndexed(p, count, start, base) { return paint(this, this.gpu.draw(this.set, { indexed: true, count, start, base: base | 0, instances: 1, first: 0 })); }, DrawIndexedInstanced(p, count, instances, start) { return paint(this, this.gpu.draw(this.set, { indexed: true, count, start, instances, base: this.arg(4), first: this.arg(5) })); },
@@ -154,7 +159,7 @@ const DRAW = {
     const flags = this.arg(4), out = this.ptr(5), r = it(this, what); if (!r) return BAD;
     r.maps ??= new Map(); let m = r.maps.get(k); const l = r.type === BUFFER ? { line: r.size, size: r.size, depth: 1 } : level(r, k % r.mips);
     const line = r.type === BUFFER ? l.line : Math.ceil(l.line / 256) * 256, layer = r.type === BUFFER ? l.size : line * l.rows;
-    if (!m) { m = { size: layer * l.depth, line, layer }; m.at = this.allocate(m.size + 256); r.maps.set(k, m); const old = r.gone; r.gone = () => { this.release(m.at); old?.(); }; }
+    if (!m) { m = { size: layer * l.depth, line, layer }; m.at = this.allocate(m.size + 256); r.maps.set(k, m); }
     if (r.type === BUFFER && how !== 1 && how !== 5) this.gpu.renew(r);
     m.how = how; const done = () => { if (out) { this.set64(out, m.at); this.set32(out + 8, m.line); this.set32(out + 12, m.layer); } return 0; };
     if (how !== 1 && how !== 3) return done();
