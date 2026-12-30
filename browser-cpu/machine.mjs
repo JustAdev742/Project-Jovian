@@ -69,6 +69,7 @@ function called(code, names) {
   out.set(code); out.set([0, ...number(body.length), ...body], code.length); return out;
 }
 
+const LEFT = 6000; // bytes of rubbish that translating one instruction leaves behind (measured in Safari's engine)
 export class Machine {
   // megabytes: how much memory to begin with. Never more than 4 GB: an address is its low 32 bits.
   // together: how many functions to translate at once. More makes more calls direct, and the first call slower.
@@ -76,7 +77,7 @@ export class Machine {
   constructor({ megabytes = 64, together = 64, memory } = {}) {
     this.memory = memory ?? new WebAssembly.Memory({ initial: megabytes * 16, maximum: 65536, shared: MANY });
     this.table = new WebAssembly.Table({ initial: 1024, element: 'anyfunc' });
-    this.fresh = false; this.got = new Map(); this.wants = undefined; // fresh: translate on a call stack of its own. Only for programs that can be paused
+    this.litter = null; this.fresh = false; this.got = new Map(); this.wants = undefined; // fresh: translate on a call stack of its own. Only for programs that can be paused
     this.used = 1; this.together = together; // slot 0 stays empty: it means "not translated yet"
     this.slots = new Map(); // address -> table slot
     this.facts = new Map(); // address -> what a caller must know about that function
@@ -277,7 +278,7 @@ export class Machine {
       this.stats.instructions += f.blocks.reduce((sum, b) => sum + b.list.length, 0);
     });
     if (this.many >= MERGE) this.gather();
-    this.stats.modules++; this.stats.functions += plans.length; this.stats.bytes += code.length; this.stats.ms += performance.now() - t;
+    this.stats.modules++; this.stats.functions += plans.length; this.stats.bytes += code.length; this.stats.ms += performance.now() - t; this.litter?.(plans.reduce((n, f) => n + f.blocks.reduce((sum, b) => sum + b.list.length, 0), 0) * LEFT);
   }
 
   // A function is translated when it is first called, together with those it calls that are new. That is often only one, and

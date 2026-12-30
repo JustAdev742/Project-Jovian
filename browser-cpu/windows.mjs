@@ -1,6 +1,7 @@
 // The part of Windows that a program sees: its memory, files, clock, windows and messages. Written from Microsoft's public
 // documentation. A function that is not here stops the program with its name, so it is always clear what is missing.
 import { JUMPS } from './jumps.mjs';
+import { free, litter } from './tidy.mjs';
 import { turns } from './turns.mjs';
 import { CELL, CORE, COUNT, LEFT, MANY, PROCESS, Stop, now } from './core.mjs';
 import { CALL, Common, doze, KIND, LATER, LIFE, THING, USE } from './common.mjs';
@@ -77,7 +78,7 @@ export class Windows {
     if (CORE) this.windows = { get: (id) => this.common.view(id), values: () => [], size: 0 };
     this.began = performance.now(); this.sound = host.sound ? new Desk(host.sound) : null; // where its voices are, see mixer.mjs
     this.threads = new Threads(machine, { idle: (ms, bell) => this.idle(ms, bell), away: (ms, bell) => this.away(ms, bell), breathe: host.breathe, due: () => { let soon = Infinity; for (const t of this.timers.values()) soon = Math.min(soon, t.next); return soon; } });
-    machine.fresh = PAUSES && !JUMPS; // Safari: little call stack
+    machine.fresh = PAUSES && !JUMPS; machine.litter = litter; // Safari: little call stack, and it hardly ever cleans up (tidy.mjs)
     this.threads.guest = () => (this.gpu?.compiling ?? 0) > 0;
     if (MANY) { const { common: c, threads: t } = this; t.quiet = () => c.quiet(); t.busy = () => c.busy(); t.waiting = () => c.waiting() || machine.cells[CELL.NEWS] !== c.heard; t.serve = () => this.tend(); machine.lacks = (index) => this.adopt(index); }
     else if (host.heard) { this.threads.quiet = host.heard; this.threads.waiting = () => false; } // a painter beside the program (brush.mjs) wakes it: so it looks once more before it sleeps
@@ -101,7 +102,7 @@ export class Windows {
     await (this.host.rest ?? ((n) => (MANY ? Atomics.waitAsync(...this.common.bell(CORE), bell, n).value : new Promise((r) => { setTimeout(r, n); }))))(Math.min(ms, 50), bell);
   }
   readIn(f, o, to, n, done, bytes, h = -1) { // the end of ReadFile
-    let got = 0; const take = (from, size) => { if (!bytes) return f.file.read(from, this.m.bytes.subarray(to, to + size)); this.m.bytes.set(bytes, to); return bytes.length; };
+    let got = 0; const take = (from, size) => { if (!bytes) return f.file.read(from, this.m.bytes.subarray(to, to + size)); this.m.bytes.set(bytes, to); const n = bytes.length; free(bytes); return n; };
     if (o && f?.file) {
       const from = this.u32(o + 16) + this.u32(o + 20) * GB4; got = from < f.file.size ? take(from, Math.min(n, f.file.size - from)) : 0;
       const none = n > 0 && !got; this.set64(o, none ? 0xc0000011 : 0); this.set64(o + 8, got); this.common.set(this.u64(o + 24));

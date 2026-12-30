@@ -16,6 +16,7 @@ import { frugal, open } from './easel.mjs';
 import { Pack } from '../pack.mjs';
 import { WRITTEN, READ, SHOWN, BELL, PULSE, FIRST, EACH, PLACES } from './ring.mjs';
 import { box, shelf } from './shelf.mjs';
+import { free, tidied } from '../tidy.mjs';
 
 // Lets the browser do its own work for a moment: finish a picture, bring an answer of the graphics card.
 const door = new MessageChannel(), through = []; door.port1.onmessage = () => through.shift()(); const breathe = () => new Promise((r) => { through.push(r); door.port2.postMessage(0); });
@@ -52,7 +53,7 @@ function reader(fetch, bring) {
   const noted = (from, to, t) => { reads.times++; reads.mb += (to - from) / 2 ** 20; reads.ms += performance.now() - t; };
   const get = (f, from, to) => { const t = performance.now(), b = fetch(f, from, to); noted(from, to, t); return b; }, later = async (f, from, to) => { const t = performance.now(), b = await bring(f, from, to); noted(from, to, t); return b; };
   const near = new Map(), coming = new Map(); nears.push(near);
-  const put = (key, b) => { near.delete(key); if (near.size >= most) near.delete(near.keys().next().value); near.set(key, b); };
+  const put = (key, b) => { near.delete(key); if (near.size >= most) { const [old, bytes] = near.entries().next().value; near.delete(old); free(bytes); } near.set(key, b); };
   return (f, id) => {
     let last = -1; const piece = (n) => {
       const key = id * 1e7 + n; if (near.has(key) || n * PIECE >= f.size) return null; let p = coming.get(key);
@@ -61,7 +62,7 @@ function reader(fetch, bring) {
     return {
       read(from, out) {
         const end = Math.min(f.size, from + out.length); let at = from; if (trace) used(f, from, end);
-        if (out.length >= PIECE * 4) { if (end > from) out.set(get(f, from, end)); return Math.max(0, end - from); }
+        if (out.length >= PIECE * 4) { if (end > from) { const b = get(f, from, end); out.set(b); free(b); } return Math.max(0, end - from); }
         while (at < end) {
           const n = Math.floor(at / PIECE), key = id * 1e7 + n, b = near.get(key) ?? get(f, n * PIECE, Math.min(f.size, (n + 1) * PIECE)); put(key, b);
           const part = b.subarray(at - n * PIECE, end - n * PIECE); out.set(part, at - from); at += part.length;
@@ -161,7 +162,7 @@ self.onmessage = ({ data }) => { if (data.ready) team?.(); else void (CORE ? hel
 
 // What this layer lacks or gets wrong does not end the program (see windows.mjs): the page is told, and Nova's server hears of it.
 const missing = (kind, text, more) => postMessage({ missing: { kind, text, more } });
-const short = () => { most = Math.min(most, 32); for (const near of nears) for (const key of near.keys()) { if (near.size <= most) break; near.delete(key); } }; // the device has no memory left: files can be read again
+const short = () => { most = Math.min(most, 32); for (const near of nears) for (const [key, b] of near) { if (near.size <= most) break; near.delete(key); free(b); } }; // the device has no memory left: files can be read again
 // The browser's words for what a program did wrong, in ours.
 const words = (e) => { const s = e.message; if (!(e instanceof WebAssembly.RuntimeError)) return s; return /out of bounds/.test(s) && /memory/.test(s) ? 'the program used memory that it does not have' : /divide|remainder/.test(s) ? 'the program divided by zero' : /null|signature|table/.test(s) ? 'the program called a function that is not there' : `the program went wrong: ${s}`; };
 const failed = (e, machine) => postMessage({ stopped: words(e), where: `core ${CORE}: ${e.message}\n${e.stack}`, stats: machine?.stats });
@@ -242,7 +243,7 @@ async function run({ files, program, args = '', megabytes = 64, shared, sound, c
     keep(windows, shared, remember);
     if (watch) { trace = new Set(); watchThreads(windows, machine); } if (watch === 'names') named(machine, windows);
     const whole = () => { const b = new Uint8Array(own.size); disk.files.get(`${windows.home}\\${name}`.toLowerCase()).read(0, b); step('the program is read'); return b; }; // read when it is loaded, and not held after that: 1.10's program is 79 MB
-    if (noted) { const before = windows.threads.turn; let last = 0; windows.threads.turn = () => { before?.call(windows.threads); const now = performance.now(); if (now - last > (now < 15000 ? 250 : 2000)) { last = now; step(`runs: ${windows.threads.all.filter((t) => !t.over).length} threads, ${machine.stats.functions} functions translated, ${Math.round(machine.stats.bytes / 2 ** 20)} MB of code, ${reads.times} reads, ${Math.round(reads.mb)} MB read`); } }; }
+    if (noted) { const before = windows.threads.turn; let last = 0; windows.threads.turn = () => { before?.call(windows.threads); const now = performance.now(); if (now - last > (now < 15000 ? 250 : 2000)) { last = now; step(`runs: ${windows.threads.all.filter((t) => !t.over).length} threads, ${machine.stats.functions} functions translated, ${Math.round(machine.stats.bytes / 2 ** 20)} MB of code, ${reads.times} reads, ${Math.round(reads.mb)} MB read, the game holds ${Math.round(windows.common.space.held / 2 ** 20)} MB, cleaned ${tidied.done} of ${tidied.asked}`); } }; }
     const code = await windows.run(whole, { name, args });
     remember(true); postMessage({ ended: code, stats: machine.stats });
   } catch (e) { try { remember(true); } catch { /* what stopped it matters more */ } failed(e, machine); }

@@ -137,6 +137,9 @@ Safari also gives a worker little call stack, about 512 KB on an iPhone. So a fu
 written from a list instead of one call inside another, and on Safari the program pauses while a new function is translated, which gives that a
 call stack of its own. `test/deep.mjs` checks the branches.
 
+And Safari cleans up a worker's used memory only when it has grown by about as much as was there before, counting the 2 GB of the program: more
+than 1 GB of rubbish piles up first, and an iPhone closes the tab. `tidy.mjs` gives buffers back at once and gets the browser to clean up.
+
 **How long it takes to load.** About two minutes to the first window of the lobby on the first visit, and one minute after that. The first start
 after a change to the layer takes twice as long, because everything is translated again.
 
