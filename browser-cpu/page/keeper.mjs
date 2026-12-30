@@ -1,6 +1,6 @@
 // Saves a game in the browser's storage, compressed (see pack.mjs). One worker writes, and a few more of the same kind read
 // the player's files and compress them, each a piece at a time, so it needs little memory however large the game is.
-import { PIECE, RAW, WORTH, clear, count, empties, mark, place, plan, settle, wanted, weight, wipe } from '../pack.mjs';
+import { PIECE, RAW, SLIM, WORTH, clear, count, empties, mark, place, plan, settle, wanted, weight, wipe } from '../pack.mjs';
 
 const MOST = 6, TELL = 250, STEP = 128; // STEP: after so many pieces they are safely on the disk, and count
 const squeeze = async (blob) => new Uint8Array(await new Response(blob.stream().pipeThrough(new CompressionStream('deflate-raw'))).arrayBuffer());
@@ -16,7 +16,7 @@ async function press({ n, file, from, to, bits = 0 }) { // bits: which parts of 
 async function save({ files, about, pieces, level }) {
   const dir = await place(true), list = plan(files, about, pieces, level), text = JSON.stringify(list), from = new Map(files.map((f) => [f.path, f.file]));
   const mixed = await dir.getFileHandle('order').then(() => true, () => false), old = await dir.getFileHandle('list').then((h) => h.getFile()).then((f) => f.text()).catch(() => ''), same = old === text && !mixed;
-  if (!same) await wipe(dir); const move = await settle(dir), empty = list.level ? await fetch('./chunks-1.10.json').then((r) => (r.ok ? r.text() : null), () => null) : null, bits = empties(list, empty && JSON.parse(empty));
+  if (!same) await wipe(dir); const move = await settle(dir), empty = SLIM && list.level ? await fetch('./chunks-1.10.json').then((r) => (r.ok ? r.text() : null), () => null) : null, bits = empties(list, empty && JSON.parse(empty));
   const open = async (n) => (await dir.getFileHandle(n, { create: true })).createSyncAccessHandle(), data = await open('data'), sizes = await open('sizes');
   if (!same) { const l = await open('list'); l.write(new TextEncoder().encode(text), { at: 0 }); l.flush(); l.close(); }
 
