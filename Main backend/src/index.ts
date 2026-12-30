@@ -31,6 +31,7 @@ import { guestRoutes } from './services/play/guest.routes';
 import { pairRoutes } from './services/play/pair.routes';
 import { lockRoutes } from './services/play/lock';
 import { myDriveRoutes } from './services/play/mydrive';
+import { trailRoutes } from './services/play/trail.routes';
 import { novaRoutes } from './services/nova/nova.routes';
 import { diagnosticsRoutes } from './services/nova/diagnostics.routes';
 import { doctorRoutes } from './services/doctor/doctor.routes';
@@ -185,6 +186,7 @@ async function main() {
     await app.register(pairRoutes);
     await app.register(lockRoutes);
     await app.register(myDriveRoutes());
+    await app.register(trailRoutes);
     await app.register(doctorRoutes);
     await app.register(communityRoutes);
     await app.register(anticheatRoutes);

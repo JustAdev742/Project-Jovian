@@ -8,12 +8,13 @@ const door = new MessageChannel(), through = []; door.port1.onmessage = () => th
 
 // brush: the memory with the list. shared: what the first core sleeps at; with several cores another one draws. watch: tells
 // every few seconds what there was to do.
-self.onmessage = async ({ data: { canvas, brush, shared, several, watch, name, size, memory = navigator.deviceMemory ?? 4, phone } }) => {
+self.onmessage = async ({ data: { canvas, brush, shared, several, watch, name, size, memory = navigator.deviceMemory ?? 4, phone, noted } }) => {
   const I = new Int32Array(brush), bell = several ? [I, HEAD.BELL] : [new Int32Array(shared), BELL]; let failed = false;
   const state = (n) => { Atomics.store(I, HEAD.STATE, n); Atomics.notify(I, HEAD.STATE); }, gone = () => { state(3); Atomics.notify(I, HEAD.READ); Atomics.add(...bell, 1); Atomics.notify(...bell); };
   try {
     const { card, drawn } = await open({ canvas, name, size, memory, phone, say: (m) => { if (m.stopped) gone(); if (!failed) postMessage(m); } });
     if (!card) { state(2); return; } const painter = new Painter(card, brush, bell, breathe); state(1);
+    if (noted) setInterval(() => { const w = card.weight; postMessage({ step: `drawn ${card.stats.frames ?? 0}, the card holds ${Math.round(Object.entries(w).reduce((n, [k, v]) => n + (k === 'count' ? 0 : v), 0) / 2 ** 20)} MB` }); }, 3000);
     if (drawn) setInterval(() => drawn.flush(), 15000);
     if (watch) watching(card, painter);
     await painter.run();

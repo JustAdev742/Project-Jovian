@@ -194,10 +194,12 @@ async function help({ memory: given, shared, sound, canvas, brush, name, size, w
   } catch (e) { failed(e, machine); }
 }
 
-async function run({ files, program, args = '', megabytes = 64, shared, sound, canvas, brush, watch, reports, wire, nova, match, settings, phone = false, shape = 0, memory = navigator.deviceMemory ?? 4, stream }) {
+async function run({ files, program, args = '', megabytes = 64, shared, sound, canvas, brush, watch, reports, wire, nova, match, settings, phone = false, shape = 0, memory = navigator.deviceMemory ?? 4, stream, noted }) {
+  const step = noted ? (text) => postMessage({ step: text }) : () => {}; step('the worker runs');
   if (memory < 4) most = 64;
   const ring = new Int32Array(shared), heard = () => windows?.net?.heard ?? Atomics.load(ring, BELL), disk = new Disk();
   if (stream) flowing(stream); else if (files.some((f) => f.first !== undefined)) try { await unpack(); } catch (e) { postMessage({ stopped: /access|lock|modif/i.test(`${e.name} ${e.message}`) ? 'the saved game is open in another tab' : e.message, where: e.stack }); return; }
+  step('its files are open');
   files.forEach((f, id) => { const { read, soon } = f.url ? served(f, id) : f.first !== undefined ? (stream ? streamed : packed)(f, id) : chosen(f.file, id); disk.add('C:\\nova\\' + f.path.replaceAll('/', '\\'), f.size, read, soon); });
   // The program's settings files: the page keeps them, so that what the player chose is still there the next time.
   const changed = new Set(), words = new TextDecoder(), plain = (f) => { const b = f.data.subarray(0, f.size); return b[0] === 0xff && b[1] === 0xfe ? new TextDecoder('utf-16le').decode(b) : words.decode(b); };
@@ -215,9 +217,11 @@ async function run({ files, program, args = '', megabytes = 64, shared, sound, c
   const remember = (all) => { for (const f of changed) postMessage({ settings: { [f.path]: plain(f) } }); changed.clear(); if (file) { if (all || machine.many >= 64) machine.gather(); file.flush(); } drawn?.flush(); };
   try {
     file = await shelf(name, own.size);
-    machine = new Machine({ megabytes }); new Saved(machine, file && box(file));
+    machine = new Machine({ megabytes }); new Saved(machine, file && box(file)); step(`${megabytes} MB to begin with, ${machine.saved.at.size} functions from before`);
+    if (noted) { const grown = machine.refresh; let last = 0; machine.refresh = function () { grown.call(this); const mb = this.bytes.length / 2 ** 20; if (mb - last >= 64) { last = mb; step(`the program has ${mb} MB`); } }; }
     if (MANY) { const all = together(); postMessage({ team: { memory: machine.memory, shared, sound, name, size: own.size, brush, watch, device: memory, phone, shape }, canvas }, canvas ? [canvas] : []); await all; canvas = null; }
     const g = MANY ? { card: null, drawn: null } : await graphics({ canvas, brush, name, size: own.size, memory, phone }), { card } = g; drawn = g.drawn;
+    step(card ? 'the graphics card is there' : 'no graphics card');
     const host = {
       disk, letters, memory, sound, size: screen(memory, shape), gpu: card, fit, bells: bells(shared, brush), heard: brush && heard, print: (text) => postMessage({ print: text }), wait: (ms, bell) => { doze(ring, BELL, bell ?? heard(), ms); }, breathe,
       rest: (ms, bell) => { const r = Atomics.waitAsync(ring, BELL, bell ?? heard(), ms); return r.async ? r.value : null; },
@@ -235,7 +239,8 @@ async function run({ files, program, args = '', megabytes = 64, shared, sound, c
     windows = new Windows(machine, host); windows.home = ['C:', 'nova', ...folder].join('\\'); windows.meter = !!watch && watch !== 'quiet';
     keep(windows, shared, remember);
     if (watch) { trace = new Set(); watchThreads(windows, machine); } if (watch === 'names') named(machine, windows);
-    const whole = () => { const b = new Uint8Array(own.size); disk.files.get(`${windows.home}\\${name}`.toLowerCase()).read(0, b); return b; }; // read when it is loaded, and not held after that: 1.10's program is 79 MB
+    const whole = () => { const b = new Uint8Array(own.size); disk.files.get(`${windows.home}\\${name}`.toLowerCase()).read(0, b); step('the program is read'); return b; }; // read when it is loaded, and not held after that: 1.10's program is 79 MB
+    if (noted) { const before = windows.threads.turn; let last = 0; windows.threads.turn = () => { before?.call(windows.threads); const now = performance.now(); if (now - last > 2000) { last = now; step(`runs: ${windows.threads.all.filter((t) => !t.over).length} threads, ${machine.stats.functions} functions translated, ${Math.round(machine.stats.bytes / 2 ** 20)} MB of code, ${reads.times} reads, ${Math.round(reads.mb)} MB read`); } }; }
     const code = await windows.run(whole, { name, args });
     remember(true); postMessage({ ended: code, stats: machine.stats });
   } catch (e) { try { remember(true); } catch { /* what stopped it matters more */ } failed(e, machine); }

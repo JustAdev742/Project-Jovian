@@ -19,7 +19,7 @@ before(async () => {
   db = await import('../../database'); await db.initDatabase();
   const load = async (f: string) => (await import(f)) as any; app = (await import('fastify')).default({ trustProxy: true, ignoreTrailingSlash: true });
   await app.register((await load('./play.routes')).playRoutes); await app.register((await load('./guest.routes')).guestRoutes); await app.register((await load('./pair.routes')).pairRoutes);
-  await app.register((await load('./lock')).lockRoutes); await app.register((await load('./mydrive')).myDriveRoutes(ask)); await app.ready();
+  await app.register((await load('./lock')).lockRoutes); await app.register((await load('./mydrive')).myDriveRoutes(ask)); await app.register((await load('./trail.routes')).trailRoutes); await app.ready();
 });
 after(() => app.close());
 beforeEach(() => { db.setGlobalConfig('play.devices', '[]'); db.setGlobalConfig('play.drive', ''); google.asked = []; google.answer = {}; google.down = false; });
@@ -102,4 +102,14 @@ test('a mistake in the setting closes the page, and without it the page is open 
     process.env.NOVA_PLAY_OWNER = 'something'; assert.equal((await call('/play/machine.mjs')).status, 401); assert.equal((await call('/nova/api/play/unlock', { key: 'something'.repeat(5) })).status, 403);
     process.env.NOVA_PLAY_OWNER = ''; assert.equal((await call('/play/machine.mjs')).status, 200); assert.deepEqual({ ...(await call('/play/game/')).json(), made: 0 }, { direct: true, made: 0, drive: CLIENT }); assert.equal((await call('/nova/api/play/hosts')).status, 200); assert.equal((await call('/nova/api/play/drive/token', {})).status, 404); assert.equal((await call('/nova/api/play/devices')).status, 404);
   } finally { process.env.NOVA_PLAY_OWNER = was; }
+});
+
+test('an approved device leaves its trail, and only the owner reads it', async () => {
+  const o = await owner(), p = await join(o), trail = { what: 'Fortnite', at: 5, facts: { cores: 6 }, steps: [[0, 'starts'], [900, 'the program has 512 MB']], more: 'x' };
+  assert.equal((await call('/nova/api/play/trail', trail)).status, 401); assert.equal((await call('/nova/api/play/trails')).status, 401); assert.equal((await call('/nova/api/play/trails', undefined, p)).status, 403);
+  assert.equal((await call('/nova/api/play/trail', trail, p)).status, 200); assert.equal((await call('/nova/api/play/trail', { what: 'no steps' }, p)).status, 400);
+  assert.equal((await call('/nova/api/play/trail', { steps: Array(190).fill([0, 'x'.repeat(200)]) }, p)).status, 413);
+  const { trails } = (await call('/nova/api/play/trails', undefined, o)).json(); assert.equal(trails.length, 1); assert.equal(trails[0].name, 'Android phone, Chrome');
+  assert.deepEqual(trails[0].trail, { what: 'Fortnite', at: 5, facts: { cores: 6 }, steps: trail.steps });
+  for (let k = 0; k < 30; k++) await call('/nova/api/play/trail', { ...trail, at: k }, p); assert.equal((await call('/nova/api/play/trails', undefined, o)).json().trails.length, 24);
 });
