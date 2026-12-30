@@ -28,7 +28,7 @@ export class Card {
     return new Card(await adapter.requestDevice({ requiredFeatures: WANTED.filter((f) => adapter.features.has(f) && !(phone && RARE.test(f))), requiredLimits: phone ? { ...limits, maxInterStageShaderVariables: 16 } : limits }), canvas, log, shown, lost, finest, light);
   }
   constructor(device, canvas, log, shown, lost, finest = Infinity, light = false) {
-    Object.assign(this, { finest, light, forms: new Map(), repack: null, soft32: device.features.has('float32-filterable'), device, canvas, log, shown, q: device.queue, epoch: 1, chunks: [], chunk: null, encoder: null, pass: null, compute_: null, at: null, clears: new Map(), layouts: new Map(), pipes: new Map(), modules: new Map(), samplers: new Map(), said: new Map(), late: new Set(), wideFrom: WIDE, programs: new Map(), compiling: 0, todo: [], texts: new Map(), made: new Map(), noted: new Set(), box: null, end_: 0, most: Math.max(2, (navigator.hardwareConcurrency ?? 4) >> 1), wides: new Set(), pools: new Map(), left: [], reached: null, asked: [], weight: { pictures: 0, sheets: 0, buffers: 0, count: 0 }, stats: { draws: 0, passes: 0, pipelines: 0, frames: 0, ms: 0, sets: 0, fresh: 0, sent: 0 }, aimed: 1, sets: [], afters: [], heaps: [], places: new Map(), gone: [], books: [16, LINE].map((line) => ({ line, page: null, free: new Map() })), returned: [], plans: [], last_: { ids: [], pipe: null } });
+    Object.assign(this, { finest, light, forms: new Map(), repack: null, soft32: device.features.has('float32-filterable'), device, canvas, log, shown, q: device.queue, epoch: 1, chunks: [], chunk: null, encoder: null, pass: null, compute_: null, at: null, clears: new Map(), layouts: new Map(), pipes: new Map(), modules: new Map(), samplers: new Map(), said: new Map(), late: new Set(), wideFrom: WIDE, programs: new Map(), compiling: 0, todo: [], texts: new Map(), made: new Map(), open_: new Map(), noted: new Set(), box: null, end_: 0, most: Math.max(2, (navigator.hardwareConcurrency ?? 4) >> 1), wides: new Set(), pools: new Map(), left: [], reached: null, asked: [], weight: { pictures: 0, sheets: 0, buffers: 0, count: 0 }, stats: { draws: 0, passes: 0, pipelines: 0, frames: 0, ms: 0, sets: 0, fresh: 0, sent: 0 }, aimed: 1, sets: [], afters: [], heaps: [], places: new Map(), gone: [], books: [16, LINE].map((line) => ({ line, page: null, free: new Map() })), returned: [], plans: [], last_: { ids: [], pipe: null } });
     const most = Math.min(10, device.limits.maxDynamicUniformBuffersPerPipelineLayout ?? 8); this.moving = { vs: most >> 1, ps: most - (most >> 1), cs: most };
     this.USES = GPUBufferUsage.VERTEX | GPUBufferUsage.INDEX | GPUBufferUsage.UNIFORM | GPUBufferUsage.STORAGE | GPUBufferUsage.INDIRECT | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST;
     this.nothing = this.room(65536); this.empties = new Map(); this.last = Promise.resolve();
@@ -52,7 +52,7 @@ export class Card {
     for (const h of this.heaps) if (h.high > h.low) { this.q.writeBuffer(h.gpu, h.low, h.bytes, h.low, h.high - h.low); this.stats.sent += h.high - h.low; h.low = HEAP; h.high = 0; }
     for (const p of this.gone) { const l = this.places.get(p.size); if (l) l.push(p); else this.places.set(p.size, [p]); } this.gone.length = 0; const sent = this.returned.length > 0;
     for (const c of this.chunks) if (c.used) { this.q.writeBuffer(c.gpu, 0, c.bytes, 0, c.used); this.stats.sent += c.used; c.used = 0; } const keep = this.light ? 6 : 12; if (this.chunks.length > keep) for (const c of this.chunks.splice(keep)) c.gpu.destroy();
-    this.chunk = null; if (this.encoder || this.set_?.asked.some((q) => q !== this.asking)) { this.collect(); // a question about nothing still gets its answer
+    this.chunk = null; if (this.open_.size) this.open_.clear(); if (this.encoder || this.set_?.asked.some((q) => q !== this.asking)) { this.collect(); // a question about nothing still gets its answer
       this.q.submit([this.e.finish()]); this.encoder = null; for (const f of this.afters.splice(0)) f(); } if (this.left.length) { for (const p of this.left) { const l = this.pools.get(p.size); if (!l) this.pools.set(p.size, [p.gpu]); else if (l.length < 8) l.push(p.gpu); else p.gpu.destroy(); } this.left.length = 0; } if (sent) this.takeBack(); this.epoch++; if (!(this.epoch & 1023)) this.tidy();
   }
   get e() { return (this.encoder ??= this.device.createCommandEncoder()); }
@@ -166,7 +166,7 @@ export class Card {
     for (let z = 0; z < b.depth; z++) for (let y = 0; y < rows; y++) { const from = at + z * layer + y * line; s.bytes.set(bytes.subarray(from, from + across), s.at + (z * rows + y) * wide); }
     this.stop(); this.e.copyBufferToTexture({ buffer: s.gpu, offset: s.at, bytesPerRow: wide, rowsPerImage: rows }, to, size);
   }
-  drop(o) { this.weigh(o); if (o.form) { const n = this.forms.get(o.form); n[0]--; n[1] -= o.weighs; o.form = null; } if (o.as) this.repack?.run(); this.leaveHeap(o); if (o.place?.wide) this.leaveWide(o); if (o.lent) { this.returned.push(o.lent); o.lent = o.found = null; } else if (o.gpu?.destroy) { const { gpu, own } = o, end = () => { gpu.destroy(); own?.destroy(); }; if (o.used === this.epoch) this.last.then(() => this.q.onSubmittedWorkDone()).then(end); else end(); } else if (o.own) { const { own } = o; this.afters.push(() => own.destroy()); o.own = null; } this.late.delete(o); o.gpu = null; }
+  drop(o) { this.weigh(o); if (o.plan || o.latePlan) this.plans = this.plans.filter((p) => p !== o.plan && p !== o.latePlan); if (o.form) { const n = this.forms.get(o.form); n[0]--; n[1] -= o.weighs; o.form = null; } if (o.as) this.repack?.run(); this.leaveHeap(o); if (o.place?.wide) this.leaveWide(o); if (o.lent) { this.returned.push(o.lent); o.lent = o.found = null; } else if (o.gpu?.destroy) { const { gpu, own } = o, end = () => { gpu.destroy(); own?.destroy(); }; if (o.used === this.epoch) this.last.then(() => this.q.onSubmittedWorkDone()).then(end); else end(); } else if (o.own) { const { own } = o; this.afters.push(() => own.destroy()); o.own = null; } this.late.delete(o); o.gpu = null; }
   look(v) { // a texture as a shader sees it
     if (v.gpu) return v.gpu; const r = v.resource, f = v.format, skip = r.skip ?? 0, d = { dimension: shape(v.shape), baseMipLevel: Math.max(0, v.mip - skip), mipLevelCount: Math.max(1, v.mips - Math.max(0, skip - v.mip)), baseArrayLayer: v.shape === '3d' ? 0 : v.layer, arrayLayerCount: v.shape === '3d' ? 1 : v.layers };
     if (r.format.kind === 'depth') d.aspect = f?.aspect ?? 'depth-only'; else { const want = r.as ? instead(f.name, this.device.features).name : f.name; if (want !== r.name) d.format = want; }
@@ -212,12 +212,17 @@ export class Card {
   }
 
   // ---- shaders
-  shader(o) { try { o.code = read(o.bytes); if (o.stage === 'gs') { o.passes = passes(o.code); if (!o.passes) throw new Error('this kind is not here yet'); } else if (o.stage !== 'hs' && o.stage !== 'ds') o.needs = needs(o.code); } catch (e) { this.say(`shader ${o.stage}: ${e.message}`); o.bad = true; } o.bytes = null; }
+  // A shader is kept as the bytes it came in. Read, it takes forty times as much memory (165 KB), and a program makes hundreds. Reading
+  // takes a tenth of a millisecond, so that is done when it is first drawn with, and again when it has to be written in another form.
+  shader() {}
+  opened(o) { let c = this.open_.get(o); if (!c) this.open_.set(o, c = read(o.bytes)); return c; } // until this batch is sent: what is needed now is mostly needed twice
+  learn(o) { o.known = true; try { const c = this.opened(o); if (o.stage === 'gs') { o.passes = passes(c); if (!o.passes) throw new Error('this kind is not here yet'); } else if (o.stage !== 'hs' && o.stage !== 'ds') o.needs = needs(c); } catch (e) { this.say(`shader ${o.stage}: ${e.message}`); o.bad = true; } }
   module(o, id, options) { // the same shader can be needed in a few forms: what it draws on or reads from decides
     const key = o.id + '|' + id; let m = this.modules.get(key);
-    if (!m) { let text; try { text = write(o.code, options); } catch (e) { this.say(`shader ${o.stage}: ${e.message}`); o.bad = true; return null; } m = this.device.createShaderModule({ code: text }); m.name = digest(text); this.jot(m.name, ['text', m.name, text]); this.modules.set(key, m); this.check?.(m, text, o); }
-    return m;
+    if (!m) { let text; try { text = write(this.opened(o), options); } catch (e) { this.say(`shader ${o.stage}: ${e.message}`); o.bad = true; return null; } m = { name: digest(text), text, gpu: null, epoch: 0 }; this.jot(m.name, ['text', m.name, text]); this.modules.set(key, m); this.check?.(this.real(m), text, o); }
+    m.epoch = this.epoch; return m;
   }
+  real(m) { if (!m.gpu) { m.gpu = this.device.createShaderModule({ code: m.text }); m.text = null; } return m.gpu; } // the browser gets the text only when it has something to compile: what earlier visits needed is there already
   sampler(s, plain) { // plain: for pictures that cannot be smoothed
     const id = s ? s.id * 2 + (plain ? 1 : 0) : -1; let g = this.samplers.get(id); if (g) return g;
     if (!s) g = this.device.createSampler({}); else {
@@ -279,7 +284,7 @@ export class Card {
       const turn = good && use && v.format.swizzle; if (turn && !this.device.features.has('texture-component-swizzle')) { formats['t' + k] = v.code; forms += `t${k}~${turn}`; } // the shader puts the parts in their places itself
       if (kind === 'unfilterable-float') flat.add(k); put(PLACES.view + k, use ?? this.empty(`${m.depth ? 'depth' : m.type}|${dim}|${ms ? 'ms' : ''}`), { texture: { sampleType: kind, viewDimension: dim, multisampled: ms } }, `t${k}${kind[0]}${kind[1]}${dim}`);
     }
-    const hard = flat.size > 0; for (const [k, m] of p.samplers) { const s = place.samplers[k], pair = hard && (o.pairs ??= pairs(o.code)).get(k), plain = !!pair && [...pair].some((t) => flat.has(t)); const type = m.compare ? 'comparison' : plain || !this.smooth(s) ? 'non-filtering' : 'filtering'; put(PLACES.sampler + k, m.compare && !(s?.filter & 0x80) ? (this.shadow ??= this.device.createSampler({ compare: 'less-equal' })) : this.sampler(s, plain), { sampler: { type } }, `s${k}${type[0]}`); }
+    const hard = flat.size > 0; for (const [k, m] of p.samplers) { const s = place.samplers[k], pair = hard && (o.pairs ??= pairs(this.opened(o))).get(k), plain = !!pair && [...pair].some((t) => flat.has(t)); const type = m.compare ? 'comparison' : plain || !this.smooth(s) ? 'non-filtering' : 'filtering'; put(PLACES.sampler + k, m.compare && !(s?.filter & 0x80) ? (this.shadow ??= this.device.createSampler({ compare: 'less-equal' })) : this.sampler(s, plain), { sampler: { type } }, `s${k}${type[0]}`); }
     for (const { k, m, buffer } of p.any) {
       const v = any?.[k]; if (buffer) { put(PLACES.any + k, bufferView(v, m, 'u' + k, true), { buffer: { type: 'storage' } }, 'w' + k); if (m.counts) put(PLACES.count + k, { buffer: v ? (v.counter_ ??= this.room(16)) : this.spare('c' + k) }, { buffer: { type: 'storage' } }, 'n' + k); continue; }
       const r = v?.resource, code = r?.gpu ? v.code : m.type === 'u' ? 3 : m.type === 'i' ? 4 : 10, name = r?.gpu ? v.format.name.replace('-srgb', '') : format(code).name; formats['u' + k] = code; forms += 'u' + k + name; put(PLACES.any + k, r?.gpu ? this.look(v) : this.lost(k, name, shape(m.shape)), { storageTexture: { access: m.read ? 'read-write' : 'write-only', format: name, viewDimension: shape(m.shape).replace('cube', '2d-array') } }, `p${k}${name}${m.read ? 'r' : 'w'}${shape(m.shape)}`);
@@ -289,7 +294,7 @@ export class Card {
     if (!layout) { const visibility = { vs: GPUShaderStage.VERTEX, ps: GPUShaderStage.FRAGMENT, cs: GPUShaderStage.COMPUTE }[o.stage]; const lines = kinds.map(([binding, k]) => ({ binding, visibility, ...k })); layout = this.device.createBindGroupLayout({ entries: lines }); layout.lines = lines; layout.id = this.layouts.size + 1; this.layouts.set(layoutId, layout); }
     const numbers = new Uint32Array(rows.flat()); return { layout, formats, forms, entries, offsets: p.offsets, rows: numbers, lines: new Uint8Array(numbers.buffer), sent: 0, from: null, at: 0, groups: new Map(), group: null, epoch: this.epoch };
   }
-  tidy() { this.plans = this.plans.filter((p) => !p.over); for (const p of this.plans) for (const [id, e] of p.seen) if (this.epoch - e.epoch > 2000 && e !== p.now) p.seen.delete(id); } // lists that nothing was drawn with for a while
+  tidy() { for (const [k, m] of this.modules) if (this.epoch - m.epoch > 1000) this.modules.delete(k); for (const p of this.plans) for (const [id, e] of p.seen) if (this.epoch - e.epoch > 2000 && e !== p.now) p.seen.delete(id); } // lists that nothing was drawn with for a while, and shaders that nothing new was made of
   lost(k, name, dim) { // what a shader writes to a picture that is not set is lost. One for each place: two may not share one
     const id = `lost ${k} ${name} ${dim}`; this.spares ??= new Map(); let v = this.spares.get(id); if (v) return v;
     const deep = dim === '3d', t = this.device.createTexture({ size: [1, 1, 1], format: name, dimension: deep ? '3d' : '2d', usage: GPUTextureUsage.STORAGE_BINDING }); v = t.createView({ dimension: dim.replace('cube', '2d-array') }); this.spares.set(id, v); return v;
@@ -298,8 +303,8 @@ export class Card {
 
   // ---- drawing
   draw(set, d) {
-    const vs = set.vs.shader, ps = set.ps.shader; if (!vs || vs.bad || ps?.bad || (!d.indirect && !(d.count && d.instances))) return; if (set.hs.shader || !TOPOLOGY[set.shape]) { this.say('tessellation is not here yet'); return; }
-    const one = set.targets.find(Boolean) ?? set.depth; if (!one) return; const gs = set.gs.shader; if (gs?.bad) return;
+    const vs = set.vs.shader, ps = set.ps.shader, gs = set.gs.shader; if (vs && !vs.known) this.learn(vs); if (ps && !ps.known) this.learn(ps); if (gs && !gs.known) this.learn(gs); if (!vs || vs.bad || ps?.bad || (!d.indirect && !(d.count && d.instances))) return; if (set.hs.shader || !TOPOLOGY[set.shape]) { this.say('tessellation is not here yet'); return; }
+    const one = set.targets.find(Boolean) ?? set.depth; if (!one || gs?.bad) return;
     if (gs) { const n = one.layers; for (let k = 0; k < n; k++) { const wait = this.one(set, d, vs, ps, gs, k); if (wait) return wait.then(() => this.draw(set, d)); } return; } // all layers use the same program, so it is always the first one that waits
     const wait = this.one(set, d, vs, ps, null, 0); if (wait) return wait.then(() => this.draw(set, d));
   }
@@ -335,7 +340,7 @@ export class Card {
     const { layout } = set, test = set.test ?? PLAIN_TEST, r = set.raster ?? PLAIN_RASTER, deep = set.depth, strides = []; if (layout) for (const e of layout.elements) strides[e.slot] = set.vertices[e.slot].stride;
     let p = this.pipes.get(id); if (p !== undefined) return p; const t0 = performance.now(); this.pipes.set(id, null);
     // what each corner brings, matched by name to what the shader wants
-    const slots = [], buffers = [], kinds = {}; for (const w of vs.code.in) {
+    const slots = [], buffers = [], kinds = {}; for (const w of this.opened(vs).in) {
       if (w.system || !w.mask) continue; const e = layout?.elements.find((x) => x.name === w.name && x.index === w.index), f = e && VERTEX[e.code]; if (!f) { this.say(`a corner without ${w.name}${w.index}`); return null; }
       let k = slots.indexOf(e.slot); if (k < 0) { k = slots.push(e.slot) - 1; buffers.push({ arrayStride: strides[e.slot], stepMode: e.instance ? 'instance' : 'vertex', attributes: [] }); } if (buffers[k].attributes.some((x) => x.shaderLocation === w.reg)) continue; buffers[k].attributes.push({ shaderLocation: w.reg, offset: e.offset, format: f[0] }); kinds[w.reg] = f[0].startsWith('uint') ? 'u' : f[0].startsWith('sint') ? 'i' : 'f';
     }
@@ -351,7 +356,7 @@ export class Card {
     if (deep) { const bias = set.shape >= 4 ? { depthBias: r.bias, depthBiasSlopeScale: r.slope, depthBiasClamp: r.clamp } : {}, st = deep.format.name.includes('stencil') && test.stencil, face = ([fail, deepFail, pass, fn]) => ({ failOp: STENCIL[fail], depthFailOp: STENCIL[deepFail], passOp: STENCIL[pass], compare: COMPARE[fn] }), calm = deep.flags & 2; desc.depthStencil = { format: deep.format.name, depthWriteEnabled: !!(test.depth && test.write) && !(deep.flags & 1), depthCompare: test.depth ? COMPARE[test.test] : 'always', ...bias, ...(st ? { stencilFront: calmed(face(test.front), calm), stencilBack: calmed(face(test.back), calm), stencilReadMask: test.read, stencilWriteMask: calm ? 0 : test.mask } : {}) }; }
     p = { gpu: null, slots, of: this.compile(desc, b ? [a.layout, b.layout] : [a.layout]) }; this.pipes.set(id, p); this.stats.ms += performance.now() - t0; return p;
   }
-  empty_() { if (!this.blank) { const text = '@fragment fn main() {}'; this.blank = this.device.createShaderModule({ code: text }); this.blank.name = digest(text); this.jot(this.blank.name, ['text', this.blank.name, text]); } return this.blank; }
+  empty_() { if (!this.blank) { const text = '@fragment fn main() {}'; this.blank = { name: digest(text), text, gpu: null, epoch: 0 }; this.jot(this.blank.name, ['text', this.blank.name, text]); } return this.blank; }
 
   // ---- compiling. The browser needs 10 to 400 ms to make a graphics program for this card. That happens beside everything
   // else: only the thread that draws with a new one waits for it. What was needed is written down on this device, in `box`
@@ -362,7 +367,7 @@ export class Card {
     if (!p.gpu && !p.wait && !p.bad) this.order(p, desc); return p;
   }
   order(p, desc) {
-    const make = desc.compute ? 'createComputePipelineAsync' : 'createRenderPipelineAsync'; this.compiling++; this.stats.pipelines++;
+    const make = desc.compute ? 'createComputePipelineAsync' : 'createRenderPipelineAsync'; this.compiling++; this.stats.pipelines++; for (const k of ['vertex', 'fragment', 'compute']) if (desc[k]) desc[k] = { ...desc[k], module: this.real(desc[k].module) };
     p.wait = this.device[make](desc).then((g) => { p.gpu = g; }, (e) => { p.bad = true; this.say('a graphics program: ' + String(e.message).split('\n')[0].slice(0, 300), e.message); }).then(() => { p.wait = null; this.compiling--; this.ahead_(); });
   }
   ahead_() { // the next ones of last time, a few at once
@@ -370,9 +375,9 @@ export class Card {
       const p = this.todo.shift(); if (p.gpu || p.wait || p.bad) continue;
       try { const d = JSON.parse(p.key), part = (x) => x && { ...x, module: this.said_(x.module) }; if (d.vertex) d.vertex = part(d.vertex); if (d.fragment) d.fragment = part(d.fragment); if (d.compute) d.compute = part(d.compute); d.layout = this.device.createPipelineLayout({ bindGroupLayouts: d.layout.map((entries) => this.device.createBindGroupLayout({ entries })) }); this.order(p, d); } catch { this.programs.delete(p.key); }
     }
-    if (!this.todo.length) this.texts.clear();
+    if (!this.todo.length) { this.texts.clear(); this.made.clear(); }
   }
-  said_(name) { let m = this.made.get(name); if (!m) { m = this.device.createShaderModule({ code: this.texts.get(name) }); m.name = name; this.made.set(name, m); } return m; }
+  said_(name) { let m = this.made.get(name); if (!m) { if (!this.texts.has(name)) throw new Error('its text is missing'); m = { name, text: this.texts.get(name), gpu: null }; this.made.set(name, m); } return m; }
   remember(box) { // reads what earlier visits needed
     const v = new DataView(new ArrayBuffer(4)), words = new TextDecoder(), size = box.size(); let at = 0;
     try { while (at + 4 <= size) { v.setUint32(0, new DataView(box.read(at, 4).buffer).getUint32(0)); const n = v.getUint32(0); if (!n || at + 4 + n > size) break; const [kind, a, b] = JSON.parse(words.decode(box.read(at + 4, n))); at += 4 + n; if (kind === 'text') { this.texts.set(a, b); this.noted.add(a); } else { const p = { gpu: null, wait: null, bad: false, key: a }; this.programs.set(a, p); this.todo.push(p); this.noted.add(a); } } } catch { /* the rest cannot be read: it is written anew */ }
@@ -383,7 +388,7 @@ export class Card {
     try { this.box.write(this.end_, out); this.end_ += out.length; } catch { this.box = null; } // no room: it works without
   }
   compute(set, d) {
-    const cs = set.cs.shader; if (!cs || cs.bad) return; const n = this.aimed = this.aimed + 1; for (const v of set.csAny) if (v) this.mark(v, n); const a = this.gather(cs, set.cs, 0, null, set.csAny, { first: 0, instance: 0, layer: 0 }); this.aim(set); const id = `cs|${cs.id}|${a.layout.id}|${a.forms}`; let p = this.pipes.get(id);
+    const cs = set.cs.shader; if (cs && !cs.known) this.learn(cs); if (!cs || cs.bad) return; const n = this.aimed = this.aimed + 1; for (const v of set.csAny) if (v) this.mark(v, n); const a = this.gather(cs, set.cs, 0, null, set.csAny, { first: 0, instance: 0, layer: 0 }); this.aim(set); const id = `cs|${cs.id}|${a.layout.id}|${a.forms}`; let p = this.pipes.get(id);
     if (p === undefined) { const m = this.module(cs, a.forms, { group: 0, formats: a.formats }); p = m ? { gpu: null, of: this.compile({ layout: this.device.createPipelineLayout({ bindGroupLayouts: [a.layout] }), compute: { module: m } }, [a.layout]) } : null; this.pipes.set(id, p); } if (!p) return; if (!p.gpu) { if (p.of.bad) return; if (!p.of.gpu) return p.of.wait.then(() => this.compute(set, d)); p.gpu = p.of.gpu; }
     const from = d.indirect ? this.find(d.indirect) : null; this.settle(); if (this.pass) this.stop(); this.compute_ ??= this.e.beginComputePass(); const c = this.compute_; c.setPipeline(p.gpu); if (a.offsets.length) c.setBindGroup(0, a.group, a.offsets, 0, a.offsets.length); else c.setBindGroup(0, a.group); if (from) c.dispatchWorkgroupsIndirect(from.gpu, from.at + d.at); else c.dispatchWorkgroups(d.x, d.y, d.z);
   }
