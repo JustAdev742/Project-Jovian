@@ -20,6 +20,7 @@ const HANDED = [4, 1, 2, 8, 9];
 
 const RAX = 0, RCX = 1, RDX = 2, RBX = 3, RSP = 4, RBP = 5, RSI = 6, RDI = 7;
 const low32 = (d) => Number(BigInt.asIntN(32, BigInt(d)));
+const GOES = { x: [], t: [], o: { x: 0 } }; // work space of hand() below
 const NOTHING = new Uint8Array(16), ONE = { i: 1 };
 const FLAG_BITS = [[C, 0], [P, 2], [Z, 6], [S, 7], [O, 11]];
 const FORTH = { 1: ['lt_u', 'ge_u'], 2: ['eq', 'ne'], 3: ['le_u', 'gt_u'], 6: ['lt_s', 'ge_s'], 7: ['le_s', 'gt_s'] }, BACK = { 1: ['gt_u', 'le_u'], 2: ['eq', 'ne'], 3: ['ge_u', 'lt_u'], 6: ['gt_s', 'le_s'], 7: ['ge_s', 'lt_s'] }; // by condition / 2, with the two values in this order or the other
@@ -956,18 +957,18 @@ class Function_ {
   }
   across(x, t) { return (this.N[t][x] ??= this.c.local(t === 'f32' ? F32 : F64)); }
   // The end of a block: leaves every register the way the blocks after it like to find it.
-  hand(b) {
-    const c = this.c, sets = [];
-    for (let x = 0; x < 16; x++) {
-      const bit = (1 << (x + 16)) >>> 0;
-      if (!(b.liveOut & bit)) continue;
-      const likes = new Set(b.succ.filter((s) => s.liveIn & bit && !(s.loads & bit)).map((s) => s.likes[x])), k = this.low[x];
-      if (likes.has(null) || likes.size > 1 || (k?.t === 'f64' && !likes.has('f64'))) { if (k?.newer) { this.wide(x); c.op('drop'); } } else if (k?.newer && k.alone && likes.size) c.v128(NOTHING).set(this.X[x]);
-      for (const t of likes) if (t && !(this.low[x]?.t === t && this.low[x].l === this.N[t][x])) sets.push([x, t]);
+  hand(b) { // for every block and every live register, so it makes no objects: they were a fifth of what translating leaves behind
+    const c = this.c; let many = 0;
+    for (let x = 0, live = b.liveOut >>> 16; live; x++, live >>>= 1) {
+      if (!(live & 1)) continue;
+      const bit = 1 << (x + 16), k = this.low[x]; let whole = false, one = null, two = null; // as what the blocks after it want it
+      for (const s of b.succ) if (s.liveIn & bit && !(s.loads & bit)) { const t = s.likes[x]; if (!t) whole = true; else if (!one) one = t; else if (t !== one) two = t; }
+      if (whole || two || (k?.t === 'f64' && one !== 'f64')) { if (k?.newer) { this.wide(x); c.op('drop'); } } else if (k?.newer && k.alone && one) c.v128(NOTHING).set(this.X[x]);
+      for (let t = one; t; t = t === one ? two : null) if (!(this.low[x]?.t === t && this.low[x].l === this.N[t][x])) { GOES.x[many] = x; GOES.t[many++] = t; }
     }
     // All of them are read before any is written: one may be on its way to where another still is.
-    for (const [x, t] of sets) this.number({ x }, t);
-    for (const [x, t] of sets.reverse()) c.set(this.across(x, t));
+    for (let n = 0; n < many; n++) { GOES.o.x = GOES.x[n]; this.number(GOES.o, GOES.t[n]); }
+    while (many--) c.set(this.across(GOES.x[many], GOES.t[many]));
   }
   setWide(x) { this.c.set(this.X[x]); this.low[x] = null; }
   setZero(x) { this.low[x] = { zero: true, newer: true, alone: true }; }
