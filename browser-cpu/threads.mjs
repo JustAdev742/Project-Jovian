@@ -40,7 +40,7 @@ export class Threads {
       if ((this.out || this.guest()) && performance.now() - this.aired > AIR) { await this.breathe(); this.aired = performance.now(); }
       this.serve?.();
       const t = this.pick() ?? await this.rest();
-      if (!t) continue;
+      if (!t) continue; this.m.look(); // rest() may have found it just now, after another core made the memory larger
       this.enter(t); this.turn?.(); this.began = performance.now(); this.m.view.setFloat64(BEGAN, time(), true); this.turns++;
       const paused = new Promise((go) => { this.paused = go; });
       if (t.body) this.begin(t); else { const go = t.resume, value = t.value; t.resume = t.ready = null; t.value = undefined; go(value); }

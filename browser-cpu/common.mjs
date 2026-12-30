@@ -183,7 +183,7 @@ export class Common {
   named(index) { this.m.look(); const p = this.c[this.names + index] >>> 0; return p ? JSON.parse(this.read(p)) : null; }
   // What every core must know, such as that a DLL was loaded. They look at the latest number of it before they go on.
   tell(o) {
-    if (!MANY) return; const c = this.c, p = this.keep(JSON.stringify({ ...o, core: CORE })); c[p / 4] = 0; this.lock();
+    if (!MANY) return; const p = this.keep(JSON.stringify({ ...o, core: CORE })); this.lock(); this.m.look(); const c = this.c; c[p / 4] = 0; // the one before it may lie in memory that another core has just added
     if (c[CELL.LAST]) c[c[CELL.LAST] >>> 2] = p; else c[CELL.FIRST] = p; c[CELL.LAST] = p; Atomics.add(c, CELL.NEWS, 1); this.unlock();
   }
   hear(what) { // calls what(o) for everything that is new and from another core
