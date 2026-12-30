@@ -67,6 +67,13 @@ int main(int count, char** args) {
     { SOCKET x = socket(AF_INET, SOCK_DGRAM, 0), y = socket(AF_INET, SOCK_DGRAM, 0); sockaddr_in a = home(0); int n = sizeof a; bind(x, (sockaddr*)&a, sizeof a); getsockname(x, (sockaddr*)&a, &n); sendto(y, "first", 5, 0, (sockaddr*)&a, sizeof a); sendto(y, "second", 6, 0, (sockaddr*)&a, sizeof a);
       char b[20] = ""; sockaddr_in f{}; n = sizeof f; int k = recvfrom(x, b, 20, 0, (sockaddr*)&f, &n); printf("  datagram %d %.*s from a port %d\n", k, k, b, f.sin_port != 0); k = recvfrom(x, b, 3, 0, nullptr, nullptr); printf("  too long for the room: %d %d %.3s\n", k, WSAGetLastError(), b); quiet(x); printf("  none left: %d", recvfrom(x, b, 20, 0, nullptr, nullptr)); printf(" %d\n", WSAGetLastError()); closesocket(x); closesocket(y); }
 
+    printf("closed by another thread\n"); // while somebody waits for it: that must not last for ever
+    auto closed = [](const char* what, SOCKET s, auto wait) { int r = 0, e = 0; std::thread t([&] { r = wait(); e = r < 0 ? WSAGetLastError() : 0; }); Sleep(120); closesocket(s); t.join(); printf("  %s: %d, %d\n", what, r, e); };
+    { SOCKET s = tcp(); go(s, port); closed("recv", s, [s] { char b[4]; return recv(s, b, 4, 0); }); }
+    { SOCKET s = socket(AF_INET, SOCK_DGRAM, 0); sockaddr_in a = home(0); bind(s, (sockaddr*)&a, sizeof a); closed("recvfrom", s, [s] { char b[4]; return recvfrom(s, b, 4, 0, nullptr, nullptr); }); }
+    { SOCKET s = tcp(); sockaddr_in a = home(0); bind(s, (sockaddr*)&a, sizeof a); listen(s, 1); closed("accept", s, [s] { return accept(s, nullptr, nullptr) == INVALID_SOCKET ? -1 : 1; }); }
+    { SOCKET s = tcp(); go(s, port); closed("select", s, [s] { return look(s, true, false, 5000); }); }
+
     printf("a match\n");
     { SOCKET s = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP); quiet(s); sockaddr_in a = home(0), to = home(match), from{}; a.sin_addr.s_addr = 0; int v = 0x8000; printf("  bind %d", bind(s, (sockaddr*)&a, sizeof a)); printf(", room %d", setsockopt(s, SOL_SOCKET, SO_RCVBUF, (char*)&v, sizeof v));
       char b[2000]; int n = sizeof from; printf(", nothing yet %d", recvfrom(s, b, sizeof b, 0, (sockaddr*)&from, &n)); printf(" %d\n", WSAGetLastError()); printf("  sent %d", sendto(s, "hello", 5, 0, (sockaddr*)&to, sizeof to)); printf(", heard %x", look(s, true, false, 5000));
