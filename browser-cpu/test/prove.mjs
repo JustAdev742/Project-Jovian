@@ -30,8 +30,9 @@ function enc(op, reg, rm, { p, s = 4, imm = [], byte = false, old = false } = {}
   return [...out, ...le(rm.d, near ? 1 : 4), ...imm];
 }
 const at = (b, d) => ({ b, x: -1, s: 0, d });
+const known = (n) => enc([0xc7], 0, n, { s: 4, imm: le(next() | 0, 4) });
 
-// ---- random instructions. r15 points at 256 bytes of memory, r14 is a small number, rsp is the stack: never changed.
+// ---- random instructions. r15 points at 256 bytes of memory, r14 is a small number, rsp is the stack: only pile() moves it.
 let FREE = [0, 1, 2, 3, 5, 6, 7, 8, 9, 10, 11, 12, 13];
 let USE = FREE, WIDE = Array.from({ length: 16 }, (_, x) => x); // which of them the next instructions may touch
 const reg = () => pick(USE), xmm = () => pick(WIDE), size = () => pick([1, 2, 4, 4, 4, 8, 8, 8]);
@@ -118,6 +119,42 @@ const KINDS = {
     return { does: ALL * (after.some((x) => x[1] === 0x2b) || (way !== 3 && (!rep || n > 0)) ? 1 : 0), bytes: [
       ...enc([0x8d], 7, at(15, from), { s: 8 }), ...enc([0x8d], 6, at(15, upTo(2) ? from : upTo(12) * 8), { s: 8 }), ...enc([0xc7], 0, 1, { s: 4, imm: [n, 0, 0, 0] }),
       ...(rep ? [rep] : []), ...(s === 2 ? [0x66] : s === 8 ? [0x48] : []), op + (s > 1 ? 1 : 0), ...after.flat()] };
+  },
+  // The stack pointer goes up and down in every way there is and comes back. L: how far it is from where it was; has: the places with something
+  // in them; h: a register that remembers an earlier place. An address may not stay anywhere, because the two sides have different stacks.
+  pile() {
+    const out = [], has = new Set(), odd = !upTo(3); let L = 0, h = -1, H = 0, f = 0; // f: the flags are 0: as before, 1: known, 2: different on the two sides
+    const add = (...parts) => { for (const b of parts) out.push(...b); }, other = (...not) => { let r; do r = reg(); while (r === h || not.includes(r)); return r; }, spot = () => at(4, pick([...has]) - L);
+    const small = (k) => (upTo(2) ? [0x6a, k & 255] : [0x68, ...le(k, 4)]), level = (n) => { L = n; for (const a of has) if (a < n) has.delete(a); };
+    const go = (n) => { const d = n - L; if (upTo(3)) { add(d < 128 && d >= -128 && upTo(2) ? enc([0x83], 0, 4, { s: 8, imm: [d & 255] }) : upTo(2) ? enc([0x81], 0, 4, { s: 8, imm: le(d, 4) }) : enc([0x81], 5, 4, { s: 8, imm: le(-d, 4) })); f = 2; } else add(enc([0x8d], 4, at(4, d), { s: 8 })); level(n); };
+    const back = () => { const d = upTo(2) * 8; add(upTo(3) ? enc([0x8b], 4, h, { s: 8 }) : enc([0x8d], 4, at(h, 0), { s: 8 }), known(h)); level(H); h = -1; if (d && L < 0) go(L + d); };
+    for (let n = 2 + upTo(7); n; n--) {
+      const way = odd && !upTo(3) ? (h < 0 ? 10 : 11) : upTo(14), r = other(), q = other(r);
+      if (way < 3) { add(pick([() => push(r), () => small(pick([-1, 5, 77])), () => enc([0xff], 6, at(15, upTo(26) * 8)), () => (has.size ? enc([0xff], 6, spot()) : push(q))])()); L -= 8; has.add(L); }
+      else if (way < 5) {
+        if (L >= 0 || !has.has(L)) continue; has.delete(L); L += 8; const to = 8 * upTo(4);
+        add(pick([() => pop(r), () => pop(r), () => enc([0x8f], 0, at(15, upTo(26) * 8)), () => { has.add(to); return enc([0x8f], 0, at(4, to - L)); }])());
+      } else if (way === 5) go(Math.min(0, L + 8 * (upTo(9) - 5)));
+      else if (way === 6) { const a = L + 8 * upTo(Math.floor((0x20 - L) / 8)); if (a + 8 < 0x20 && upTo(2)) { add(enc([0x0f, 0x11], xmm(), at(4, a - L))); has.add(a + 8); } else if (upTo(3)) add(put(at(4, a - L), r)); else { const k = upTo(8); add(enc([0xc7], 0, q, { s: 4, imm: [k, 0, 0, 0] }), put({ b: 4, x: q, s: 3, d: a - L - k * 8 }, r)); } has.add(a); }
+      else if (way === 7 && has.size) { const s = size(), k = pick([0, 1, 4, 5, 6, 7]); add(enc([sized(k * 8 + (upTo(2) ? 2 : 0), s)], r, spot(), opts(s))); f = 1; }
+      else if (way === 8) { const s = size(), a = enc([sized(0x8a, s)], q, 4, opts(s)); if (upTo(2)) add(s === 8 && upTo(2) ? [0x54, ...pop(q)] : a); else { if (s < 8) continue; add(enc([0x8d], q, { b: 4, x: upTo(2) ? 14 : -1, s: upTo(4), d: upTo(300) - 99 }, { s })); } add(enc([sized(pick([0x2a, 0x3a]), s)], q, 4, opts(s))); f = 1; if (out.at(-2) >> 1 === 0x1d) add(known(q)); }
+      else if (way === 9) { const a = 8 * upTo(4); add(enc([0x8d], q, at(4, a - L + 40), { s: 8 }), put(at(q, -40), r), upTo(2) ? mov(r, at(4, a - L)) : [], known(q)); has.add(a); }
+      else if (way === 10 && h < 0) { h = q; H = L; add(enc([0x8b], h, 4, { s: 8 })); }
+      else if (way === 11 && h >= 0 && odd) { pick([ // where the layer cannot know any more where the pointer is
+        () => { add(enc([0x83], 4, 4, { s: 8, imm: [0xf0] })); L = Math.floor(L / 16) * 16; f = 2; },
+        () => { const k = 8 * upTo(9); add(enc([0xc7], 0, r, { s: 4, imm: le(k, 4) }), enc([0x2b], 4, r, { s: 8 })); L -= k; f = 2; },
+        () => { const k = upTo(6); add(enc([0xc7], 0, r, { s: 4, imm: [k, 0, 0, 0] }), enc([0x8d], 4, { b: 4, x: r, s: 3, d: -48 }, { s: 8 })); L += 8 * k - 48; if (L > 0) back(); else level(L); },
+        () => { const d = 8 * upTo(5) - 16; add(enc([0x8d], r, at(4, d), { s: 8 }), push(r), [0x5c], known(r)); L += d; if (L > 0) back(); else level(L); }, // pop rsp
+        () => { add(enc([0x87], h, 4, { s: 8 })); const l = L; level(H); H = l; if (L > 0) back(); },
+        () => { if (f !== 1) return; const one = push(r); add([0x70 | upTo(16), one.length], one); back(); },
+      ])(); if (has.size) { const to = other(); add(mov(to, spot())); } }
+      else if (way === 12 && h >= 0) back();
+      else if (way === 13 && f === 1) { // two ways that come to the same place
+        const one = push(r), two = upTo(2) ? small(9) : [...enc([0x8d], 4, at(4, -8), { s: 8 }), ...put(at(4, 0), q)]; add([0x70 | upTo(16), one.length + 2], one, [0xeb, two.length], two); L -= 8; has.add(L);
+      }
+    }
+    if (h >= 0) { if (upTo(2)) back(); else add(known(h)); } while (L < 0 && has.has(L) && upTo(4)) { add(pop(reg())); L += 8; } if (L) go(0);
+    return { does: f === 1 ? ALL : 0, spoils: f === 2 ? ALL : 0, bytes: out.length ? out : [0x90] };
   },
   flags() { // taken off the stack, changed and put back; what this layer does not keep is masked out
     const r = pick([0, 1, 2, 3, 6, 7]), mask = [0xc5, 0x08, 0, 0];
@@ -253,7 +290,6 @@ for (const text of wrong.values()) console.log(text);
 // any register its caller happens to have; a `wild` one changes whatever it likes, as code written by hand does.
 const PART = 0x500, WHOLE_ROOM = 0x3000, PLAIN = ['alu', 'short', 'test', 'mov', 'extend', 'lea', 'one', 'flip', 'times', 'find', 'when', 'float', 'logic', 'carry', 'compare', 'convert', 'packed', 'shuffle', 'slide', 'between'];
 const some = (list, n) => { const from = [...list], out = []; while (out.length < n && from.length) out.push(...from.splice(upTo(from.length), 1)); return out; };
-const known = (n) => enc([0xc7], 0, n, { s: 4, imm: le(next() | 0, 4) });
 class Part {
   constructor(a) { this.a = a; this.out = []; }
   get pc() { return this.a + this.out.length; }

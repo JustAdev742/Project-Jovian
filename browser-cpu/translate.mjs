@@ -132,6 +132,41 @@ class Places {
   static { for (let n = 0; n < 32; n++) Object.defineProperty(this.prototype, n, { get() { return (this.at[n] ??= this.body.local(this.type)); } }); }
 }
 
+// Where the stack pointer is, counted from where it was at the start, is known for nearly every instruction. Then its place holds the
+// deepest point the function reaches, once, and nothing has to be worked out for a push, a pop, or something on the stack: that is
+// a fixed distance from there. `moved` is what one instruction does to it; where it takes a new value from somewhere else, that place
+// may be called anything, because the translation then counts from the real value. When the function ends soon after, it is the start.
+function moved(list, n, k) {
+  const i = list[n], { a, b } = i;
+  switch (i.op) {
+    case 'push': case 'pushf': return k - 8;
+    case 'pop': return a.r === RSP ? NaN : k + 8;
+    case 'popf': case 'popm': return k + 8;
+    case 'call': case 'callr': case 'ret': return k;
+  }
+  if (!(i.fx.d & (1 << RSP))) return k;
+  if (i.op === 'leave') return ending(list, n, k);
+  if (i.s !== 8 || a.r !== RSP) return NaN;
+  if ((i.op === 'add' || i.op === 'sub') && b.i !== undefined) return k + (i.op === 'add' ? 1 : -1) * Number(b.i);
+  if (i.op === 'lea' && !b.narrow) return b.b === RSP && b.x < 0 ? k + Number(b.d) : ending(list, n, k);
+  return i.op === 'mov' || i.op === 'add' || i.op === 'sub' || i.op === 'and' ? ending(list, n, k) : NaN;
+}
+function ending(list, n, k) {
+  const last = list[list.length - 1]; if (!last.good || (last.op !== 'ret' && last.op !== 'jmpr' && !last.leaves)) return k;
+  let sum = 0; for (let j = n + 1; j < list.length; j++) { const i = list[j], d = i.fx.d & (1 << RSP) && i.op !== 'ret'; if (d && !['push', 'pop', 'add', 'sub', 'lea'].includes(i.op)) return k; if (d) sum = moved(list, j, sum); }
+  return sum === sum ? -sum : k;
+}
+// -> the deepest point, 0 or less, with the place at the start of every block in b.sunk; or 1 when it is not known everywhere.
+function depth(f) {
+  let low = 0; for (const b of f.blocks) b.sunk = undefined; f.first.sunk = 0;
+  for (const b of f.blocks) {
+    let k = b.sunk; if (k === undefined) return 1;
+    for (let n = 0; n < b.list.length; n++) { const { op } = b.list[n]; k = moved(b.list, n, k); if (k !== k || k > 4096) return 1; low = Math.min(low, op === 'call' || op === 'callr' ? k - 8 : k); }
+    for (const s of b.succ) if (s.sunk === undefined) s.sunk = k; else if (s.sunk !== k) return 1;
+  }
+  return low < -0x8000 ? 1 : low;
+}
+
 class Function_ {
   get choice() { return (this.chosen ??= this.c.local(I32)); } // which case a switch goes to
   constructor(f, link) {
@@ -142,6 +177,8 @@ class Function_ {
     this.N = { f32: [], f64: [] }; // the lowest number of an xmm register, kept as a plain float from one block to the next
     this.F = new Places(c, I32);
     this.pools = new Map();
+    const low = depth(f); this.fixed = low <= 0; this.low_ = this.fixed ? low : 0; this.k = this.then = 0; // k: where the stack pointer is now, then: after this instruction
+    if (low < 0) c.get(0).i64(low).op('i64.add').set(0);
     this.load(f.first.loads);
     this.labels = new Map(); this.loops = new Map();
     if (f.tangled) this.dispatch(); else { this.tree(f.first); this.rest(); }
@@ -168,6 +205,15 @@ class Function_ {
     }
   }
   keep(type) { const t = this.temp(type); this.c.set(t); return t; }
+
+  // ---- the stack pointer, see depth() above. Where its place is not known (`fixed` is not set) the local holds the pointer itself, and k stays 0.
+  above(d = 0) { return this.k - this.low_ + d; }
+  sp(d = 0) { const n = this.above(d); this.c.get(this.R[RSP]); if (n) this.c.i64(n).op('i64.add'); } // what is d above it
+  at(d = 0) { const n = this.above(d); this.c.get(this.R[RSP]).op('i32.wrap_i64'); if (n >= 0 && n < 65536) return n; this.c.i32(n).op('i32.add'); return 0; } // the same as an address: the rest is for the memory access to add
+  sink(k, d = 0) { const n = d - (k - this.low_); if (n) this.c.i64(n).op('i64.add'); this.c.set(this.R[RSP]); } // the value on the stack, and d more, is where it is at k
+  move(d) { if (!this.fixed) this.c.get(this.R[RSP]).i64(d).op('i64.add').set(this.R[RSP]); }
+  reg(r) { if (r === RSP) this.sp(); else this.c.get(this.R[r]); return this.c; } // any register's value
+  into(r) { if (r === RSP) this.sink(this.then); else this.c.set(this.R[r]); }
 
   // ---- registers to and from memory
   load(mask) {
@@ -211,15 +257,17 @@ class Function_ {
 
   block(b) {
     this.pending = null; this.top64 = null; this.low = []; this.free();
+    this.k = this.fixed ? b.sunk : 0;
     this.low = b.likes.map((t, x) => (t ? { t, l: this.across(x, t), newer: true, alone: false } : null));
     const c = this.c;
     if (b !== this.f.first) this.load(b.loads);
-    for (const i of b.list) {
+    for (let n = 0; n < b.list.length; n++, this.k = this.then) {
+      const i = b.list[n]; this.then = this.fixed ? moved(b.list, n, this.k) : 0;
       this.i = i; this.free(); if (this.pending && (i.op === 'jcc' || i.flags & ~i.fx.fw)) this.hold(i.fx.d);
       if (this.finish(b, i)) return;
-      if (i.skip) { if (i.op === 'push' || i.op === 'pop') c.get(this.R[RSP]).i64(i.op === 'push' ? -8 : 8).op('i64.add').set(this.R[RSP]); continue; } // a saved register nobody misses
+      if (i.skip) { if (i.op === 'push' || i.op === 'pop') this.move(i.op === 'push' ? -8 : 8); continue; } // a saved register nobody misses
       const name = i.op;
-      if (this.link.look) { c.i32(0).i64(i.pc).mem('i64.store', LOOK); for (let r = 0; r < 16; r++) c.i32(0).get(this.R[r]).mem('i64.store', LOOK + 8 + r * 8); }
+      if (this.link.look) { c.i32(0).i64(i.pc).mem('i64.store', LOOK); for (let r = 0; r < 16; r++) { c.i32(0); this.reg(r).mem('i64.store', LOOK + 8 + r * 8); } }
       if (!this[name + '_']) { c.i64(i.pc).i32(1).call(IMPORTS.stop).op('unreachable'); return; }
       // An operation that leaves some flags alone must not lose the ones still waiting to be computed.
       if (i.fx.fw && this.pending) { const kept = i.flags & ~i.fx.fw; if (kept) this.settle(kept); }
@@ -248,7 +296,7 @@ class Function_ {
       case 'jmpr': {
         this.push(i.a, 8); const t = this.keep(I64);
         this.save(i.saves);
-        if (i.good) { this.give(i, this.f.about(i), this.R[RSP]); c.get(t).call(HELPERS.slot).tailIndirect(0); } else this.away(t);
+        if (i.good) { this.give(i, this.f.about(i), 0); c.get(t).call(HELPERS.slot).tailIndirect(0); } else this.away(t);
         return true;
       }
       case 'switch': {
@@ -259,9 +307,8 @@ class Function_ {
         c.i64(i.pc).i32(2).call(IMPORTS.stop).op('unreachable'); return true;
       }
       case 'ret': {
-        const sp = this.R[RSP];
-        this.save(i.saves); c.get(sp).op('i32.wrap_i64').mem('i64.load'); if (i.good) { if (i.held) c.get(this.R[RAX]); else c.i32(0).mem('i64.load', REGS); c.op('return'); return true; }
-        const back = this.keep(I64); c.get(sp).i64(8 + i.pop).op('i64.add').set(sp); this.away(back); return true;
+        this.save(i.saves); c.mem('i64.load', this.at()); if (i.good) { if (i.held) c.get(this.R[RAX]); else c.i32(0).mem('i64.load', REGS); c.op('return'); return true; }
+        this.away(this.keep(I64), 8 + i.pop); return true;
       }
       case 'trap': this.save(i.saves); c.i64(i.pc).i32(0).call(IMPORTS.stop).op('unreachable'); return true;
       case 'raise': // see raise() in windows.mjs: a handler decides where to go on, and with which registers
@@ -273,9 +320,9 @@ class Function_ {
   }
 
   // ---- calls: see flow.mjs for what `saves`, `pass` and `good` promise
-  give(i, g, sp) { // the five values every function is given
+  give(i, g, d) { // the five values every function is given. d: how far from the stack pointer now its own begins
     const c = this.c;
-    c.get(sp);
+    this.sp(d);
     for (const r of HANDED.slice(1)) {
       const bit = 1 << r;
       if ((!g.open || g.ruled) && !(g.reads & bit)) c.i64(0); else if (i.pass & bit) c.get(this.R[r]); else c.i32(0).mem('i64.load', REGS + r * 8);
@@ -285,12 +332,12 @@ class Function_ {
     const c = this.c;
     this.save(i.saves);
     if (!i.good) { c.i64(i.to); this.away(this.keep(I64)); return; }
-    this.give(i, this.f.about(i), this.R[RSP]);
+    this.give(i, this.f.about(i), 0);
     const n = this.link.index(i.to);
     if (n >= 0) c.near(n, true); else { this.slotFor(i.to); c.tailIndirect(0); }
   }
   // Going on at the address in t, with a stack or registers the caller does not expect: it finds them in memory.
-  away(t) { this.c.i32(0).get(this.R[RSP]).mem('i64.store', REGS + RSP * 8).i32(0).get(t).mem('i64.store', ODD).i64(-1).i64(0).op('return'); }
+  away(t, d = 0) { this.c.i32(0); this.sp(d); this.c.mem('i64.store', REGS + RSP * 8).i32(0).get(t).mem('i64.store', ODD).i64(-1).i64(0).op('return'); }
   slotFor(to) { // the table slot of a function to jump to
     const c = this.c, cell = this.link.cell(to);
     if (!cell) { c.i64(to).call(HELPERS.find); return; }
@@ -303,11 +350,12 @@ class Function_ {
   }
   callr_(i) { this.push(i.a, 8); const t = this.keep(I64); this.invoke(i, () => { this.c.get(t).call(HELPERS.slot).callIndirect(0); }); }
   invoke(i, how) {
-    const c = this.c, g = this.f.about(i), sp = this.R[RSP], rax = this.R[RAX], below = this.temp(I64), next = this.temp(I64);
-    c.get(sp).i64(-8).op('i64.add').tee(below).op('i32.wrap_i64').i64(i.next).tee(next).mem('i64.store');
-    this.save(i.saves); this.give(i, g, below); how();
+    const c = this.c, g = this.f.about(i), rax = this.R[RAX], next = this.temp(I64), off = this.fixed ? this.at(-8) : 0; let below = null;
+    if (!this.fixed) { below = this.temp(I64); this.sp(-8); c.tee(below).op('i32.wrap_i64'); }
+    c.i64(i.next).tee(next).mem('i64.store', off); const low = () => { if (below === null) this.sp(-8); else c.get(below); };
+    this.save(i.saves); this.give(i, g, -8); how();
     if (g.open) {
-      const kept = (g.ruled ? 0 : i.live & ~SCRATCH & ~(1 << RSP) & ~(i.d & ~i.saves)) >>> 0, on = () => c.get(next).get(below).call(HELPERS.back).i64(8).op('i64.add').set(sp).set(rax);
+      const kept = (g.ruled ? 0 : i.live & ~SCRATCH & ~(1 << RSP) & ~(i.d & ~i.saves)) >>> 0, on = () => { c.get(next); low(); c.call(HELPERS.back); this.sink(this.k, 8); c.set(rax); };
       if (!kept) on(); else { const back = this.temp(I64); c.set(rax).tee(back).get(next).op('i64.ne').if().get(back).get(rax); on(); this.load(kept); c.end(); } // it may have changed these on its way, unless it was not even told what they held
     } else { if (g.writes & i.live & (1 << RAX)) c.set(rax); else c.op('drop'); c.op('drop'); }
     this.pending = null; this.top64 = null;
@@ -321,17 +369,19 @@ class Function_ {
   addr(m) {
     const c = this.c;
     if (m.b < 0 && m.x < 0) { c.i32(low32(m.d)); return 0; }
+    const d = this.far(m);
     if (m.b >= 0) c.get(this.R[m.b]);
     if (m.x >= 0) { c.get(this.R[m.x]); if (m.s) c.i64(m.s).op('i64.shl'); if (m.b >= 0) c.op('i64.add'); }
     c.op('i32.wrap_i64');
-    if (m.d >= 0 && m.d < 65536 && m.b >= 0) return m.d;
-    if (m.d) c.i32(low32(m.d)).op('i32.add');
+    if (d >= 0 && d < 65536 && m.b >= 0) return d;
+    if (d) c.i32(low32(d)).op('i32.add');
     return 0;
   }
+  far(m) { return m.b === RSP ? Number(m.d) + this.above() : m.d; } // how far an address is from what its registers' places hold
   // The same address twice, for something that is read and then written back.
   twice(m) {
     const c = this.c, off = this.addr(m);
-    if (m.b >= 0 && m.x < 0 && off === m.d) this.addr(m); else { const at = this.temp(I32); c.tee(at).get(at); }
+    if (m.b >= 0 && m.x < 0 && off === this.far(m)) this.addr(m); else { const at = this.temp(I32); c.tee(at).get(at); }
     return off;
   }
   read(s, off) { this.c.mem(s === 8 ? 'i64.load' : s === 4 ? 'i32.load' : s === 2 ? 'i32.load16_u' : 'i32.load8_u', off); }
@@ -341,13 +391,13 @@ class Function_ {
     if (o.i !== undefined) { if (s === 8) c.i64(o.i); else c.i32(s === 4 ? Number(o.i) : Number(o.i) & (s === 1 ? 255 : 65535)); return; }
     if (o.m) { this.read(s, this.addr(o)); return; }
     if (o.h !== undefined) { c.get(this.R[o.h]).op('i32.wrap_i64').i32(8).op('i32.shr_u').i32(255).op('i32.and'); return; }
-    c.get(this.R[o.r]); if (s === 8) return;
+    this.reg(o.r); if (s === 8) return;
     c.op('i32.wrap_i64'); if (s < 4) c.i32(s === 1 ? 255 : 65535).op('i32.and');
   }
   // Changes a register to the value on the stack (which may have rubbish above its size, for 1 and 2 bytes, unless it is `clean`).
   setReg(o, s, clean = false) {
-    const c = this.c, r = this.R[o.r ?? o.h];
-    if (s === 8) { c.set(r); return; }
+    const c = this.c; if (s === 8) { this.into(o.r); return; }
+    const r = this.R[o.r ?? o.h];
     if (s === 4) { c.op('i64.extend_i32_u').set(r); return; }
     const high = o.h !== undefined, mask = s === 2 ? 0xffffn : high ? 0xff00n : 0xffn;
     c.op('i64.extend_i32_u'); if (high) c.i64(8).op('i64.shl');
@@ -396,7 +446,7 @@ class Function_ {
   t(s) { return s === 8 ? 'i64.' : 'i32.'; }
   type(s) { return s === 8 ? I64 : I32; }
   trim(s) { if (s < 4) this.c.i32(s === 1 ? 255 : 65535).op('i32.and'); }
-  signed(l, s) { if (l.i !== undefined) { this.constant(s < 4 ? (Number(l.i) << (32 - s * 8)) >> (32 - s * 8) : l.i, s); return; } if (l.r !== undefined && s < 4) this.c.get(this.R[l.r]).op('i32.wrap_i64'); else this.val(l, s); if (s < 4) this.c.op(s === 1 ? 'i32.extend8_s' : 'i32.extend16_s'); }
+  signed(l, s) { if (l.i !== undefined) { this.constant(s < 4 ? (Number(l.i) << (32 - s * 8)) >> (32 - s * 8) : l.i, s); return; } if (l.r !== undefined && s < 4) this.reg(l.r).op('i32.wrap_i64'); else this.val(l, s); if (s < 4) this.c.op(s === 1 ? 'i32.extend8_s' : 'i32.extend16_s'); }
   constant(n, s) { if (s === 8) this.c.i64(n); else this.c.i32(Number(n)); }
 
   // ---- flags: remembered as "what was computed", and worked out only when asked for
@@ -466,7 +516,7 @@ class Function_ {
     if (i.noted) c.get(this.R[i.b.x]).op('i32.wrap_i64').set(this.choice);
     if (i.a.m) {
       const off = this.addr(i.a);
-      if (i.b.r !== undefined) c.get(this.R[i.b.r]).mem(i.s === 8 ? 'i64.store' : 'i64.store' + i.s * 8, off); else { this.push(i.b, i.s); this.store(i.s, off); } // a store cuts off what is above
+      if (i.b.r !== undefined) this.reg(i.b.r).mem(i.s === 8 ? 'i64.store' : 'i64.store' + i.s * 8, off); else { this.push(i.b, i.s); this.store(i.s, off); } // a store cuts off what is above
       return;
     }
     if (i.b.m && i.s === 4) { c.mem('i64.load32_u', this.addr(i.b)).set(this.R[i.a.r]); return; }
@@ -477,19 +527,20 @@ class Function_ {
     const c = this.c, m = i.b;
     if (i.s < 8) { const off = this.addr(m); if (off) c.i32(off).op('i32.add'); this.setReg(i.a, i.s); return; }
     if (m.narrow) { const off = this.addr(m); if (off) c.i32(off).op('i32.add'); c.op('i64.extend_i32_u').set(this.R[i.a.r]); return; }
-    if (m.b < 0 && m.x < 0) { c.i64(m.d).set(this.R[i.a.r]); return; }
-    if (m.b >= 0) c.get(this.R[m.b]);
+    if (m.b < 0 && m.x < 0) { c.i64(m.d); this.into(i.a.r); return; }
+    if (this.fixed && i.a.r === RSP && m.b === RSP && m.x < 0) return;
+    const d = this.far(m); if (m.b >= 0) c.get(this.R[m.b]);
     if (m.x >= 0) { c.get(this.R[m.x]); if (m.s) c.i64(m.s).op('i64.shl'); if (m.b >= 0) c.op('i64.add'); }
-    if (m.d) c.i64(m.d).op('i64.add');
-    c.set(this.R[i.a.r]);
+    if (d) c.i64(d).op('i64.add');
+    this.into(i.a.r);
   }
   movzx_(i) {
     const c = this.c, { b, from } = i;
-    if (i.s >= 4 && b.h === undefined) { if (b.m) c.mem(`i64.load${from * 8}_u`, this.addr(b)); else c.get(this.R[b.r]).i64(from === 1 ? 255 : 65535).op('i64.and'); c.set(this.R[i.a.r]); return; }
+    if (i.s >= 4 && b.h === undefined) { if (b.m) c.mem(`i64.load${from * 8}_u`, this.addr(b)); else this.reg(b.r).i64(from === 1 ? 255 : 65535).op('i64.and'); c.set(this.R[i.a.r]); return; }
     this.push(i.b, i.from); if (i.s === 8) this.c.op('i64.extend_i32_u'); this.setReg(i.a, i.s); }
   movsx_(i) {
     const c = this.c;
-    if (i.s === 8 && i.b.h === undefined) { if (i.b.m) c.mem(`i64.load${i.from * 8}_s`, this.addr(i.b)); else c.get(this.R[i.b.r]).op(`i64.extend${i.from * 8}_s`); c.set(this.R[i.a.r]); return; }
+    if (i.s === 8 && i.b.h === undefined) { if (i.b.m) c.mem(`i64.load${i.from * 8}_s`, this.addr(i.b)); else this.reg(i.b.r).op(`i64.extend${i.from * 8}_s`); c.set(this.R[i.a.r]); return; }
     this.push(i.b, i.from);
     if (i.from < 4) c.op(i.from === 1 ? 'i32.extend8_s' : 'i32.extend16_s');
     if (i.s === 8) c.op('i64.extend_i32_s');
@@ -497,6 +548,7 @@ class Function_ {
   }
   binary(i, kind, op, by = i.b) {
     const c = this.c, s = i.s, t = this.t(s), T = this.type(s), { a: to } = i, flags = i.flags;
+    if (this.fixed && to.r === RSP && by.i !== undefined && !flags && op !== 'and') return;
     if (op === 'xor' && by.r !== undefined && to.r === by.r && s >= 4) {
       c.i64(0).set(this.R[to.r]); if (flags) this.flagged({ kind: 'logic', s, r: { i: 0 } });
       if (to.r === RDX) { this.top64 = 'zero'; this.topBy = i; }
@@ -769,29 +821,29 @@ class Function_ {
   idiv_(i) { this.quotient(i, true); }
 
   push_(i) {
-    const c = this.c, sp = this.R[RSP];
+    const c = this.c;
     const late = !i.a.m && i.a.r !== RSP; let v; if (!late) { this.push(i.a, 8); v = this.keep(I64); }
-    c.get(sp).i64(-8).op('i64.add').tee(sp).op('i32.wrap_i64'); if (late) this.push(i.a, 8); else c.get(v); c.mem('i64.store');
+    const off = this.under(); if (late) this.push(i.a, 8); else c.get(v); c.mem('i64.store', off);
   }
+  under() { if (this.fixed) return this.at(-8); this.sp(-8); this.c.tee(this.R[RSP]).op('i32.wrap_i64'); return 0; } // 8 bytes further down: the address, as with at()
   // The flags as one number. The two this layer does not keep, "half carry" and "direction", are always 0.
   pushf_() {
-    const c = this.c, sp = this.R[RSP];
+    const c = this.c;
     c.i32(0x202); for (const [m, at] of FLAG_BITS) { this.flag(m); c.i32(at).op('i32.shl', 'i32.or'); }
     c.op('i64.extend_i32_u'); const v = this.keep(I64);
-    c.get(sp).i64(8).op('i64.sub').tee(sp).op('i32.wrap_i64').get(v).mem('i64.store');
+    const off = this.under(); c.get(v).mem('i64.store', off);
   }
   popf_() {
-    const c = this.c, sp = this.R[RSP];
-    c.get(sp).op('i32.wrap_i64').mem('i32.load'); const v = this.keep(I32);
-    c.get(sp).i64(8).op('i64.add').set(sp); this.pending = null;
+    const c = this.c;
+    c.mem('i32.load', this.at()); const v = this.keep(I32);
+    this.move(8); this.pending = null;
     for (const [m, at] of FLAG_BITS) c.get(v).i32(at).op('i32.shr_u').i32(1).op('i32.and').set(this.F[m]);
   }
   pop_(i) {
-    const c = this.c, sp = this.R[RSP];
-    c.get(sp).op('i32.wrap_i64').mem('i64.load'); if (i.a.r === RSP) { c.set(sp); return; }
-    c.set(this.R[i.a.r]).get(sp).i64(8).op('i64.add').set(sp);
+    const c = this.c;
+    c.mem('i64.load', this.at()).set(this.R[i.a.r]); if (i.a.r !== RSP) this.move(8);
   }
-  leave_() { const c = this.c; c.get(this.R[RBP]).i64(8).op('i64.add').set(this.R[RSP]).get(this.R[RBP]).op('i32.wrap_i64').mem('i64.load').set(this.R[RBP]); }
+  leave_() { const c = this.c; c.get(this.R[RBP]); this.sink(this.then, 8); c.get(this.R[RBP]).op('i32.wrap_i64').mem('i64.load').set(this.R[RBP]); }
   xchg_(i) {
     if (MANY && i.a.m) { const T = this.type(i.s); this.push(i.b, i.s); const b = this.keep(T), off = this.addr(i.a), at = this.keep(I32); this.swap(at, off, i.s, b); this.setReg(i.b, i.s); return; } // always for one core at a time, also without saying so
     this.push(i.b, i.s); const b = this.keep(this.type(i.s)); this.change(i.a, i.s, (a) => { this.was = a; return b; }); this.c.get(this.was); this.setReg(i.b, i.s);
@@ -910,12 +962,12 @@ class Function_ {
   clc_() { this.carry(() => this.c.i32(0)); }
   stc_() { this.carry(() => this.c.i32(1)); }
   popm_(i) { // to memory: an address that goes by the stack pointer means the one after it
-    const c = this.c, sp = this.R[RSP]; c.get(sp).op('i32.wrap_i64').mem('i64.load'); const v = this.keep(I64);
-    c.get(sp).i64(8).op('i64.add').set(sp); const off = this.addr(i.a); c.get(v).mem('i64.store', off);
+    const c = this.c; c.mem('i64.load', this.at()); const v = this.keep(I64);
+    this.move(8); this.k = this.then; const off = this.addr(i.a); c.get(v).mem('i64.store', off);
   }
   rare_(i) { // done by the host, see rare.mjs: what it looks at goes to memory, what it changed comes back
     const c = this.c, { r, d, fr, fw } = i.fx, X = RARE + 0x100;
-    for (let n = 0; n < 16; n++) { if (r & (1 << n)) c.i32(0).get(this.R[n]).mem('i64.store', RARE + n * 8); if ((r >>> 16) & (1 << n)) { c.i32(0); this.wide(n); c.mem('v128.store', X + n * 16); } }
+    for (let n = 0; n < 16; n++) { if (r & (1 << n)) { c.i32(0); this.reg(n).mem('i64.store', RARE + n * 8); } if ((r >>> 16) & (1 << n)) { c.i32(0); this.wide(n); c.mem('v128.store', X + n * 16); } }
     if (fr) { c.i32(0).i32(0); for (const [m, at] of FLAG_BITS) if (fr & m) { this.flag(m); c.i32(at).op('i32.shl', 'i32.or'); } c.mem('i32.store', RARE + 128); }
     c.i64(i.pc).i32(i.down ? 7 : 6).call(IMPORTS.ask);
     for (let n = 0; n < 16; n++) { if (d & (1 << n)) c.i32(0).mem('i64.load', RARE + n * 8).set(this.R[n]); if ((d >>> 16) & (1 << n)) { c.i32(0).mem('v128.load', X + n * 16); this.setWide(n); } }
