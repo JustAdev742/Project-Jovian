@@ -31,7 +31,7 @@ class About {
   constructor(bytes) {
     const [n, cells, parts, letters] = new Uint32Array(bytes.buffer, 0, 4); let at = 16; const part = (Kind, many) => { const p = new Kind(bytes.buffer, at, many); at += many * Kind.BYTES_PER_ELEMENT; return p; };
     this.count = n; this.sums = part(Float64Array, n * 2); this.cells = part(Float64Array, cells * 2); this.facts = part(Int32Array, n * 4); this.parts = part(Int32Array, parts); this.map = String.fromCharCode(...part(Uint8Array, letters));
-    this.first = this.code = this.older = undefined; this.here = this.bad = false; this.asked = 0;
+    this.first = this.code = this.older = this.ends = undefined; this.here = this.bad = false; this.asked = 0;
   }
   static make(list, cells, map) { // list: what Saved.about() made of each function
     const many = list.reduce((n, f) => n + 1 + f.parts.length + f.moves.length, 0), size = 16 + list.length * 32 + cells.length * 16 + many * 4 + map.length, bytes = new Uint8Array(Math.ceil(size / 8) * 8), head = new Uint32Array(bytes.buffer, 0, 4), o = (head.set([list.length, cells.length, many, map.length]), new About(bytes));
@@ -54,7 +54,7 @@ class Bundle { // a module of groups that come from several others
 const number = (b, p) => { let v = 0, s = 0, x; do { x = b[p++]; v |= (x & 127) << s; s += 7; } while (x & 128); return [v, p]; }; // -> a number as WebAssembly writes it, and where the next thing begins
 const kin = (o, n) => { const g = o.group(n); let from = n, to = n; while (from && o.group(from - 1) === g) from--; while (to + 1 < o.count && o.group(to + 1) === g) to++; return [from, to]; }; // the first and the last of its group
 
-const LONG = 600000, EACH = 65536, MOST = 3, MERGE = 128, WHOLE = 12; // milliseconds; the most functions one module can have; milliseconds that round() may take modules apart; how many functions that came back by themselves are put together; see find()
+const LONG = 600000, EACH = 65536, MOST = 3, MERGE = 128, WHOLE = 12, LOT = 512; // milliseconds; the most functions one module can have; milliseconds that round() may take modules apart; how many functions that came back by themselves are put together; see find(); see bundle()
 export class Saved {
   constructor(machine, box = null) {
     this.m = machine; this.box = box; this.end = 0; this.cells = 0; this.pieces = 0; this.used = 0; machine.saved = this;
@@ -100,8 +100,11 @@ export class Saved {
     if (!this.at.has(a)) return false; const found = this.fitting(a); if (!found) return false; const [o, from, to] = found;
     for (let n = from; n <= to; n++) if (o.address(n) === a && !this.m.high.has(a)) this.note(o, n); return true;
   }
-  code(o) { // from the file. at: where the first of its functions begins, behind the helpers that every module has
-    try { const b = this.box?.read(...o.code); if (!b) return null; let p = 8, size, many; for (;;) { const id = b[p]; [size, p] = number(b, p + 1); if (id === 10) break; p += size; } [many, p] = number(b, p); for (let k = o.count; k < many; k++) { [size, p] = number(b, p); p += size; } b.at = p; return b; } catch { return null; }
+  code(o) { // from the file. ends: where in it each of its functions begins, behind the helpers that every module has, and where the last one ends
+    try {
+      const b = this.box?.read(...o.code); if (!b || o.ends) return b ?? null; let p = 8, size, many; for (;;) { const id = b[p]; [size, p] = number(b, p + 1); if (id === 10) break; p += size; }
+      [many, p] = number(b, p); for (let k = o.count; k < many; k++) { [size, p] = number(b, p); p += size; } const ends = new Uint32Array(o.count + 1); for (let n = 0; n <= o.count; n++) { ends[n] = p; if (n < o.count) { [size, p] = number(b, p); p += size; } } o.ends = ends; return b;
+    } catch { return null; }
   }
   bring(o) { // the whole module comes from the file
     const { m } = this, code = this.code(o); if (!code) return false;
@@ -143,21 +146,28 @@ export class Saved {
   }
   // The groups of a module that were in use, from the file, as join() in machine.mjs wants them.
   moving(u) {
-    const groups = [], codes = new Map(); let fine = true;
+    const groups = [], code = u.o.sums ? this.code(u.o) : null; let fine = !u.o.sums || !!code;
     for (let n = 0, to; fine && n < u.o.count; n = to + 1) {
       [, to] = kin(u.o, n); let some = false; for (let k = n; k <= to; k++) some ||= u.used[k] > 0; if (!some) continue;
       const [o, from, last] = u.o.sums ? [u.o, n, to] : this.fitting(u.o.address(n)) ?? []; fine = !!o && last - from === to - n; for (let k = n; fine && k <= to; k++) fine = o.address(from + k - n) === u.o.address(k); if (!fine) break;
-      if (!codes.has(o)) codes.set(o, this.code(o)); const code = codes.get(o); if (!code) { fine = false; break; } groups.push(this.group(o, code, from, last, u.first + n));
+      const g = this.group(o, from, last, u.first + n, code); if (g) groups.push(g); else fine = false;
     }
-    for (const c of codes.values()) free(c); return fine ? groups : null;
+    free(code); return fine ? groups : null;
   }
-  group(o, code, from, to, slot) { // slot: where the first of them is now, or 0
-    const list = []; let p = code.at; for (let n = 0; n <= to; n++) { const [size, at] = number(code, p), end = at + size; if (n >= from) { const f = { type: 0, address: o.address(n), slot: slot && slot + n - from, bytes: code.slice(p, end), moves: o.moves(n) }; move(f, -from); list.push(f); } p = end; } return list;
+  group(o, from, to, slot, all = null) { // slot: where the first of them is now, or 0. all: the code of the whole module, if somebody has it: otherwise only these are read
+    if (!o.ends) free(this.code(o)); const { ends } = o, list = []; let b = all; if (ends && !b) try { b = this.box.read(o.code[0] + ends[from], ends[to + 1] - ends[from]); } catch { /* the same as nothing */ } if (!b) return null;
+    const at = all ? 0 : ends[from]; for (let n = from; n <= to; n++) { const f = { type: 0, address: o.address(n), slot: slot && slot + n - from, bytes: b.slice(ends[n] - at, ends[n + 1] - at), moves: o.moves(n) }; move(f, -from); list.push(f); } if (!all) free(b); return list;
   }
-  bundle(groups, wait) { const made = this.m.join(groups); if (!made) return false; this.start(new Bundle(made.list, groups, made.code.length), made.first, wait); free(made.code); return true; }
+  bundle(groups, wait) { // in modules of at most LOT functions, so that taking one of them apart again is quick
+    for (let k = 0; k < groups.length;) {
+      const from = k, lot = []; for (let n = 0; k < groups.length && (!n || n + groups[k].length <= LOT);) { n += groups[k].length; lot.push(groups[k++]); }
+      const made = this.m.join(lot); if (!made) return from > 0; this.start(new Bundle(made.list, lot, made.code.length), made.first, wait); free(made.code); // no room for the rest: those come back from the file
+    }
+    return true;
+  }
   // One group of a module that has gone. When many of its functions are asked for again, it comes back as a whole.
   pick(o, from, to) {
-    const code = this.code(o); if (!code) return false; const g = this.group(o, code, from, to, 0), made = this.m.join([g]); free(code); if (!made) return false; free(made.code); this.stats.picked++; this.picked.push(g); return true;
+    const g = this.group(o, from, to, 0), made = g && this.m.join([g]); if (!made) return false; free(made.code); this.stats.picked++; this.picked.push(g); return true;
   }
 
   // ---- when it starts: only the descriptions are read

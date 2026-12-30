@@ -7,6 +7,7 @@ import { analyse, frame, UNKNOWN } from './flow.mjs';
 import { Rare } from './rare.mjs';
 import { Column, Ledger, answer, shared } from './ledger.mjs';
 import { free } from './tidy.mjs';
+import { JUMPS } from './jumps.mjs';
 import { plan, translate, helpers, CACHE, FIRST, ODD, REGS, SPARE, XMMS, TYPES, FAULT, RAISE } from './translate.mjs';
 
 const RAX = 0, RCX = 1, RDX = 2, RSP = 4, GIVEN = [RCX, RDX, 8, 9];
@@ -15,6 +16,13 @@ const BEHIND = RAISE + 0x80000; // from here up: functions of the program that s
 const CELLS = BASE + 0x3000, LOW = BASE + 0x10000; // table slots of functions that do not start at a 16th byte
 const GB4 = 4294967296, MERGE = 256, LARGE = 32; // how many functions from small modules make one large module, and when a module is large enough by itself
 const PAGE = 65536, STEP = 1024; // memory grows by at least this many pieces of 64 KB: one step takes the browser 2 to 50 milliseconds, however small it is
+// Safari's engine can copy all of the memory each time it grows, also what nobody ever wrote to, and needs room for both meanwhile. 1.10 begins
+// with 512 MB, and Windows' own page near 2 GB comes a second later: that alone took 800 MB for a moment, and 300 MB for good. So there a
+// large program gets a lot at once, if the browser agrees. Memory that is not used yet is only a promise.
+const begin = (pieces) => {
+  const make = (initial) => new WebAssembly.Memory({ initial, maximum: 65536, shared: MANY });
+  if (!JUMPS && !MANY && pieces >= 8192) for (const all of [49152, 40960, 33024]) if (all > pieces) try { return make(all); } catch { /* less, then */ } return make(pieces);
+};
 export const PAUSES = typeof WebAssembly.Suspending === 'function'; // can a running program be paused? Threads need it
 const MEMORY = { module: 'nova', name: 'memory', memory: { min: 1, max: 65536, shared: MANY } }, TABLE = { module: 'nova', name: 'table', table: { min: 1 } };
 
@@ -76,7 +84,7 @@ export class Machine {
   // together: how many functions to translate at once. More makes more calls direct, and the first call slower.
   // memory: what the first of several cores made, for the others.
   constructor({ megabytes = 64, together = 64, memory } = {}) {
-    this.memory = memory ?? new WebAssembly.Memory({ initial: megabytes * 16, maximum: 65536, shared: MANY });
+    this.memory = memory ?? begin(megabytes * 16);
     this.table = new WebAssembly.Table({ initial: 1024, element: 'anyfunc' });
     this.litter = null; this.fresh = false; this.got = new Map(); this.wants = undefined; // fresh: translate on a call stack of its own. Only for programs that can be paused
     this.used = 1; this.together = together; // slot 0 stays empty: it means "not translated yet"

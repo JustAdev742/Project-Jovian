@@ -13,9 +13,10 @@ import { JUMPS } from './jumps.mjs';
 export const free = ArrayBuffer.prototype.transfer ? (b) => { if (b?.buffer instanceof ArrayBuffer && b.byteLength === b.buffer.byteLength) try { b.buffer.transfer(0); } catch { /* in use: then the browser clears it away some day */ } } : () => {};
 
 const ENOUGH = 48 * 2 ** 20; let pile = 0;
-export const tidied = { asked: 0, done: 0 }; // how often it asked for a cleaning, and how often there was one
+export const tidied = { asked: 0, done: 0, refused: 0 }; // how often it asked for a cleaning, how often there was one, and how often the browser gave it nothing at all to ask with
 const seen = globalThis.FinalizationRegistry && new FinalizationRegistry(() => { tidied.done++; watch(); }), watch = () => seen?.register({}, 0);
 export const litter = JUMPS ? null : (bytes) => {
   pile += bytes; if (pile < ENOUGH) return; pile = 0; if (!tidied.asked++) watch();
-  for (const size of [2 ** 30, 2 ** 29, 2 ** 28]) try { new ArrayBuffer(size, { maxByteLength: size }); return; } catch { /* a smaller one, then */ }
+  let left = 2 ** 30; for (let size = left; left > 0 && size >= 2 ** 26;) try { new ArrayBuffer(size, { maxByteLength: size }); left -= size; } catch { size /= 2; } // where it refuses that much at once, several smaller ones count the same
+  if (left === 2 ** 30) tidied.refused++;
 };
