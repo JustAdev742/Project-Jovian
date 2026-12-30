@@ -73,7 +73,7 @@ export class Windows {
     this.m = machine; this.host = host; this.disk = host.disk ?? new Disk();
     this.common = new Common(machine, host.bells); this.home = this.cwd = 'C:\\nova'; this.near = []; this.extra = ''; this.handles = new Map(); this.free = LATER + CORE * 0x1000000; this.homes = []; this.names = new Map(); this.sent = new Set(); this.known = new Map(); this.modules = new Modules(this, PROCESS); this.functions = FUNCTIONS;
     this.variables = new Map([['SystemRoot', 'C:\\Windows'], ['TEMP', 'C:\\nova\\temp']]);
-    this.classes = new Map(); this.windows = new Map(); this.queue = []; this.inputs = []; this.quits = new Map(); this.timers = new Map(); this.keys = new Uint8Array(256); this.pointer = [0, 0]; this.moves = new Map(); this.used = new Map();
+    this.classes = new Map(); this.windows = new Map(); this.queue = []; this.inputs = []; this.spared = []; this.quits = new Map(); this.timers = new Map(); this.keys = new Uint8Array(256); this.pointer = [0, 0]; this.moves = new Map(); this.used = new Map();
     this.kin = (o, id) => bridge(this, o, id); this.libraries = new Map(); this.unstarted = []; // DLLs from the program's own folder
     if (CORE) this.windows = { get: (id) => this.common.view(id), values: () => [], size: 0 };
     this.ticked = -1; this.began = performance.now(); this.sound = host.sound ? new Desk(host.sound) : null; // where its voices are, see mixer.mjs
@@ -502,7 +502,11 @@ function waitMany(n, list, all, ms) {
 }
 // A lock lies in the program's memory: who has it at +16, how many times at +12, at +8 what older code looks at, and at
 // +24 how many threads wait for it. Whoever leaves it looks at that number afterwards, and tells the other cores.
-const slot = function () { const n = Atomics.add(this.m.cells, CELL.SLOTS, 1); return n < OWNS ? n : this.fail(1450, 0xffffffff); };
+const slot = function () { const n = this.spared.pop() ?? Atomics.add(this.m.cells, CELL.SLOTS, 1); return n < OWNS ? n : this.fail(1450, 0xffffffff); };
+const unslot = function (n) { // whoever gets this number next finds nothing under it, in no thread. With several cores one can't reach the threads of the others, so there a number is used once
+  if (n >= OWNS || n < 1 || n >= this.m.cells[CELL.SLOTS] || this.spared.includes(n)) return this.fail(87); if (MANY) return TRUE;
+  for (const t of this.threads.all) if (!t.over) this.set64(t.at + KEPT.OWN + n * 8, 0); this.set64(OWN + n * 8, 0); this.spared.push(n); return TRUE;
+};
 // The functions that games call millions of times a second, as WebAssembly (see objects.mjs for how they are written).
 const owned = (c) => { // the thread's own value number rcx
   at(c, 1).i32(OWNS).op('i32.lt_u').if(); c.i32(0).i32(0).mem('i32.store', THREAD + 0x68); back(c, () => at(c, 1).i32(3).op('i32.shl').mem('i64.load', OWN)).end();
@@ -646,7 +650,7 @@ async function front(w, first = false) { // the window that gets the keyboard an
 }
 async function make(name, title, style, x, y, width, height, parent, instance, param) {
   const c = this.classes.get(name); if (!c) return this.fail(1407);
-  const usual = -2147483648, w = { id: 0, proc: c.proc, data: new Map(), style, title, shown: false, stale: true, thread: this.me.id };
+  const usual = -2147483648, w = { id: 0, proc: c.proc, data: new Map(), style, title, shown: false, stale: true, thread: this.me.id, parent };
   if (width === usual) { width = 976; height = 579; }
   const { side, top } = frame(style); w.width = Math.max(1, width - 2 * side); w.height = Math.max(1, height - top - side);
   w.id = this.handle({ window: w }); this.windows.set(w.id, w); this.focus ??= w; this.common.window(w.id, w.width, w.height); this.m.cells[this.common.life(this.me.k) + LIFE.WINDOWS] = 1;
@@ -657,7 +661,13 @@ async function make(name, title, style, x, y, width, height, parent, instance, p
   if (!wanted) { this.gone(w); return 0; } return w.id;
 }
 function load(text, p) { return after(this.module(text(p)), (h) => h || this.fail(NO_MODULE)); }
-const register = (text, proc, name) => function (p) { const n = this.u64(p + name), id = this.free; const s = n < 65536 ? n : text.call(this, n).toLowerCase(); this.free += 4; const c = { proc: this.u64(p + proc) }; this.classes.set(s, c); this.classes.set(id, c); return id; };
+const register = (text, proc, name) => function (p) { // its number has 16 bits, and the program only looks at those
+  const n = this.u64(p + name), s = n < 65536 ? n : text.call(this, n).toLowerCase(), c = { proc: this.u64(p + proc), id: this.classes.get(s)?.id ?? 0xc000 + this.classes.size }; this.classes.set(s, c); this.classes.set(c.id, c); return c.id;
+};
+async function destroy(w) { // and with it those that belong to it, as Windows does: the ones it owns before it hears of it, the ones inside it afterwards
+  const others = async (inside) => { for (const o of [...this.windows.values()]) if (o.parent === w.id && !(o.style & 0x40000000) !== inside && this.windows.has(o.id)) { if (o.thread === this.me.id) await destroy.call(this, o); else this.gone(o); } };
+  await others(false); await this.send(w, WM.DESTROY); await others(true); this.gone(w);
+}
 const className = (text, p) => (p < 65536 ? p : text(p).toLowerCase());
 
 // What runs on the core that calls it: these need only the program's memory, the thread's own block and what all cores share.
@@ -806,8 +816,8 @@ export const FUNCTIONS = {
     return after(this.threads.wait(() => begins(this, p), Infinity, 'waiting for something that is done once'), (v) => { this.set32(pending, v === 1 ? 1 : 0); if (v === 2 && to) this.set64(to, this.u64(p) - 2); return TRUE; });
   },
   InitOnceComplete(p, flags, value) { finish.call(this, p, flags & 4 ? 0 : value + 2); return TRUE; },
-  TlsAlloc() { return slot.call(this); }, TlsGetValue(n) { this.fail(0); return this.locals[n] ?? 0; }, TlsSetValue(n) { if (n >= OWNS) return this.fail(87); this.locals[n] = BigInt.asUintN(64, BigInt(this.raw(1))); return TRUE; }, TlsFree: yes,
-  FlsAlloc(clean) { const n = slot.call(this); if (n < OWNS) this.set64(CELL.CLEAN * 4 + n * 8, clean); return n; }, FlsGetValue(n) { this.fail(0); return this.locals[n] ?? 0; }, FlsSetValue(n) { if (n >= OWNS) return this.fail(87); this.locals[n] = BigInt.asUintN(64, BigInt(this.raw(1))); return TRUE; }, FlsFree(n) { if (n < OWNS) this.set64(CELL.CLEAN * 4 + n * 8, 0); return TRUE; },
+  TlsAlloc() { return slot.call(this); }, TlsGetValue(n) { this.fail(0); return this.locals[n] ?? 0; }, TlsSetValue(n) { if (n >= OWNS) return this.fail(87); this.locals[n] = BigInt.asUintN(64, BigInt(this.raw(1))); return TRUE; }, TlsFree(n) { return unslot.call(this, n); },
+  FlsAlloc(clean) { const n = slot.call(this); if (n < OWNS) this.set64(CELL.CLEAN * 4 + n * 8, clean); return n; }, FlsGetValue(n) { this.fail(0); return this.locals[n] ?? 0; }, FlsSetValue(n) { if (n >= OWNS) return this.fail(87); this.locals[n] = BigInt.asUintN(64, BigInt(this.raw(1))); return TRUE; }, FlsFree(n) { if (n < OWNS) this.set64(CELL.CLEAN * 4 + n * 8, 0); return unslot.call(this, n); },
   InitializeSListHead(p) { this.zero(p, 16); }, QueryDepthSList(p) { return this.u32(p); },
   InterlockedPushEntrySList(p, e) { this.common.lock(); const old = this.u64(p + 8); this.set64(e, old); this.set64(p + 8, e); this.set32(p, this.u32(p) + 1); this.common.unlock(); return old; },
   InterlockedPopEntrySList(p) { this.common.lock(); const e = this.u64(p + 8); if (e) { this.set64(p + 8, this.u64(e)); this.set32(p, this.u32(p) - 1); } this.common.unlock(); return e; },
@@ -876,7 +886,7 @@ export const FUNCTIONS = {
   ...both('CreateWindowEx', function (text, ex, name, title, style) { return make.call(this, className(text, name), text(title), style, this.arg(4), this.arg(5), this.arg(6), this.arg(7), this.ptr(8), this.ptr(10), this.ptr(11)); }),
   DefWindowProcW(id, message, a, b) { const w = this.windows.get(id); if (message === WM.CLOSE && w) return FUNCTIONS.DestroyWindow.call(this, id); if (message === WM.PAINT && w) w.stale = false; return message === WM.NCCREATE ? 1 : 0; },
   DefWindowProcA(...a) { return FUNCTIONS.DefWindowProcW.apply(this, a); },
-  async DestroyWindow(id) { const w = this.windows.get(id); if (!w) return this.fail(1400); if (w.thread !== this.me.id) return this.fail(5); await this.send(w, WM.DESTROY); this.gone(w); return TRUE; },
+  async DestroyWindow(id) { const w = this.windows.get(id); if (!w) return this.fail(1400); if (w.thread !== this.me.id) return this.fail(5); await destroy.call(this, w); return TRUE; },
   async ShowWindow(id, how) { const w = this.windows.get(id), was = w?.shown; if (w && how && !was) { w.shown = true; this.appear(w); await this.send(w, WM.SIZE, 0, this.spot(w.width, w.height)); if (![4, 7, 8].includes(how)) await front.call(this, w, true); } return was ? 1 : 0; },
   async UpdateWindow(id) { const w = this.windows.get(id); if (w?.stale) await this.send(w, WM.PAINT); return TRUE; }, InvalidateRect(id) { const w = this.windows.get(id); if (w) w.stale = true; return TRUE; },
   GetMessageW(p, id) { return after(this.next(id), (q) => { this.tell(p, q); return q.message === WM.QUIT ? 0 : 1; }); }, 

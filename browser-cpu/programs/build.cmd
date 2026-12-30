@@ -11,6 +11,7 @@ cl /nologo /std:c++17 /O2 /EHsc /MT /DNOMINMAX /D_CRT_SECURE_NO_WARNINGS /Fo..\b
 cl /nologo /std:c++17 /O2 /EHsc /MT /DNOMINMAX /D_CRT_SECURE_NO_WARNINGS /Fo..\bench\out\ regions.cpp /link /OUT:..\bench\out\regions.exe || exit /b 1
 cl /nologo /std:c++17 /O2 /EHsc /MT /DNOMINMAX /D_CRT_SECURE_NO_WARNINGS /Fo..\bench\out\ grow.cpp /link /OUT:..\bench\out\grow.exe || exit /b 1
 cl /nologo /std:c++17 /O2 /EHsc /MT /DNOMINMAX /D_CRT_SECURE_NO_WARNINGS /Fo..\bench\out\ calls.cpp /link /OUT:..\bench\out\calls.exe || exit /b 1
+cl /nologo /std:c++17 /O2 /EHsc /MT /DNOMINMAX /D_CRT_SECURE_NO_WARNINGS /Fo..\bench\out\ leaks.cpp /link /OUT:..\bench\out\leaks.exe || exit /b 1
 cl /nologo /std:c++17 /O2 /EHsc /MT /DNOMINMAX /D_CRT_SECURE_NO_WARNINGS /Fo..\bench\out\ race.cpp /link /OUT:..\bench\out\race.exe || exit /b 1
 cl /nologo /std:c++17 /O2 /EHsc /MT /DNOMINMAX /D_CRT_SECURE_NO_WARNINGS /Fo..\bench\out\ turns.cpp /link ..\..\Project-Reboot-DLL\other\lib\minhook.x64.lib /OUT:..\bench\out\turns.exe || exit /b 1
 cl /nologo /std:c++17 /O2 /EHsc /MT /DNOMINMAX /D_CRT_SECURE_NO_WARNINGS /Fo..\bench\out\ sounds.cpp /link ole32.lib /OUT:..\bench\out\sounds.exe || exit /b 1
