@@ -130,7 +130,7 @@ shape of its own screen. It is also told how little memory there is, and the lay
 (JSPI) and WebGPU. Without them the page can't run the game. Chrome on Android 12 or newer has both on most phones.
 
 **Safari.** Safari 27 has both too, but it can't pause a program behind a jump from one WebAssembly module into another: it stops with
-"JSPI stack scan failed". `jumps.mjs` tries that once at the start, and where it fails, such jumps are written as calls. An iPhone counts
+"JSPI stack scan failed" on a PC, and on an iPhone the tab closes. So `jumps.mjs` knows Safari by its name and writes every jump there as a call. An iPhone counts
 as a device with 3 GB and one core, because Safari doesn't say how much memory there is. No iPhone has run the game yet.
 
 **How long it takes to load.** About two minutes to the first window of the lobby on the first visit, and one minute after that. The first start

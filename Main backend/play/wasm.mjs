@@ -107,8 +107,8 @@ export class Body {
   brTable(labels, other) { this.out.push(0x0e); unsigned(this.out, labels.length); for (const l of [...labels, other]) unsigned(this.out, this.depth - l); return this; }
   call(f) { this.out.push(0x10); unsigned(this.out, f); return this; }
   callIndirect(type) { this.out.push(0x11); unsigned(this.out, type); this.out.push(0); return this; }
-  tail(f) { this.out.push(0x12); unsigned(this.out, f); return this; }
-  near(f, tail = false) { this.out.push(tail ? 0x12 : 0x10); this.moves.push(this.out.length); this.out.push((f & 127) | 128, ((f >> 7) & 127) | 128, (f >> 14) & 127); return this; } // always three bytes, so that the number can be changed when the function goes to another module
+  tail(f) { if (!JUMPS) return this.call(f).op('return'); this.out.push(0x12); unsigned(this.out, f); return this; }
+  near(f, tail = false) { if (tail && !JUMPS) return this.near(f).op('return'); this.out.push(tail ? 0x12 : 0x10); this.moves.push(this.out.length); this.out.push((f & 127) | 128, ((f >> 7) & 127) | 128, (f >> 14) & 127); return this; } // always three bytes, so that the number can be changed when the function goes to another module
   tailIndirect(type) { if (!JUMPS) return this.callIndirect(type).op('return'); this.out.push(0x13); unsigned(this.out, type); this.out.push(0); return this; }
 }
 

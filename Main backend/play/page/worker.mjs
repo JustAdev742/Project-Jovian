@@ -3,7 +3,7 @@
 //
 // With several processor cores there is one of these workers for each (core.mjs): the first has the program's main thread,
 // its files and windows, the second draws, and the others do what the program gives to threads of its own.
-import { JUMPS } from '../jumps.mjs';
+import { JUMPS, pauses } from '../jumps.mjs';
 import { PROBLEM } from '../report.mjs';
 const CHOICE = /(?:panel activated complete|Adding (pop) for panel): (SubgameSelectScreen|AthenaNewsModal)/g; // 1.10 asks which game it should be, or shows its news; pop: it is over
 import { Brush, HEAD } from '../brush.mjs';
@@ -197,6 +197,7 @@ async function help({ memory: given, shared, sound, canvas, brush, name, size, w
 
 async function run({ files, program, args = '', megabytes = 64, shared, sound, canvas, brush, watch, reports, wire, nova, match, settings, phone = false, shape = 0, memory = navigator.deviceMemory ?? 4, stream, noted }) {
   const step = noted ? (text) => postMessage({ step: text }) : () => {}; step(`the worker runs, jumps ${JUMPS ? 'as jumps' : 'as calls'}`);
+  if (noted && !JUMPS) try { await pauses((text) => { step(text); return new Promise((r) => setTimeout(r, 40)); }); } catch (e) { step(`pausing failed: ${e.message}`); } // each is written down before it is tried
   if (memory < 4) most = 64;
   const ring = new Int32Array(shared), heard = () => windows?.net?.heard ?? Atomics.load(ring, BELL), disk = new Disk();
   if (stream) flowing(stream); else if (files.some((f) => f.first !== undefined)) try { await unpack(); } catch (e) { postMessage({ stopped: /access|lock|modif/i.test(`${e.name} ${e.message}`) ? 'the saved game is open in another tab' : e.message, where: e.stack }); return; }
