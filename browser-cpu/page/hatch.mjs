@@ -39,7 +39,9 @@ export class Hatch {
     if (k === undefined) return -1; this.ring(k); const size = Math.min(PIECE, f.size - n * PIECE); this.at.set(key, k); Atomics.store(this.state, k, COMES); this.noted(size); this.port.postMessage({ n: key, size, k }); return k;
   }
   take(k, n, from, to, out) { const p = place(k) - n * PIECE; out.set(this.bytes.subarray(p + from, p + to)); } // from, to: in the file
-  sleep(k) { const t = performance.now(); while (!this.come(k)) if (Atomics.wait(this.state, k, COMES, this.patience) === 'timed-out') { this.gone ||= 'the files of the game don’t answer any more'; break; } this.slept += performance.now() - t; }
+  sleep(k) { // a tab that the device put aside for a while finds its time over the moment it is back, so only the second time counts
+    let late = 0; const t = performance.now(); while (!this.come(k)) if (Atomics.wait(this.state, k, COMES, this.patience) === 'timed-out' && late++) { this.gone ||= 'the files of the game don’t answer any more'; break; } this.slept += performance.now() - t;
+  }
   wait(k) { let b = this.bells.get(k); if (!b) { b = {}; b.all = new Promise((yes) => { b.yes = yes; }); this.bells.set(k, b); } return b.all; }
 
   read(f, from, out) { // -> how many bytes. This worker sleeps until they are here
