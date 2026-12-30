@@ -1,5 +1,6 @@
 // Direct3D 11 and DXGI, the side a program sees: it makes objects, sets the state, and draws. What is set is remembered here;
 // drawing itself is the card's job (gpu.mjs). Written from Microsoft's public documentation.
+import { blank } from './brush.mjs';
 import { INTERFACES } from './interfaces.mjs';
 import { depthOf, format, level } from './formats.mjs';
 import { kind, object } from './objects.mjs';
@@ -119,8 +120,7 @@ Object.assign(MAKE, {
 KINDS.Device = make('ID3D11Device', MAKE);
 
 // ---- the context: what is set now, and drawing with it
-const STAGES = ['VS', 'PS', 'GS', 'HS', 'DS', 'CS'], fresh = () => ({ shader: null, buffers: Array(14).fill(null), views: Array(128).fill(null), samplers: Array(16).fill(null) });
-export const blank = () => ({ vs: fresh(), ps: fresh(), gs: fresh(), hs: fresh(), ds: fresh(), cs: fresh(), layout: null, vertices: Array.from({ length: 32 }, () => ({ buffer: null, stride: 0, offset: 0 })), index: { buffer: null, code: 0, offset: 0 }, shape: 0, targets: Array(8).fill(null), depth: null, any: Array(8).fill(null), csAny: Array(8).fill(null), blend: null, factor: [1, 1, 1, 1], samples: 0xffffffff, test: null, ref: 0, raster: null, viewports: [], scissors: [] });
+const STAGES = ['VS', 'PS', 'GS', 'HS', 'DS', 'CS'];
 const DRAW = {
   ...CHILD, GetType: () => 0, GetContextFlags: () => 0, FinishCommandList: () => NO, ExecuteCommandList: () => 0, SetResourceMinLOD: () => 0, GetResourceMinLOD: () => 0, SOSetTargets: () => 0, SetPredication: () => 0,
   IASetInputLayout(p, l) { this.set.layout = it(this, l); this.gpu.setLayout?.(this.set.layout); }, IASetPrimitiveTopology(p, n) { this.set.shape = n; this.gpu.setShape?.(n); }, IASetIndexBuffer(p, b, code, offset) { const i = this.set.index = { buffer: it(this, b), code, offset }; this.gpu.setIndex?.(i.buffer, code, offset); },

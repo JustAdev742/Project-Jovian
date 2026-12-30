@@ -156,5 +156,11 @@ export class Brush {
   }
 }
 
+// What is set, when nothing is yet. It is here and not in direct3d.mjs because the painter needs it too: its worker then loads nothing of
+// the translator. That is less memory, and the translator waits for the browser once while it loads (jumps.mjs), and a message that
+// comes to a worker during that time is lost.
+const fresh = () => ({ shader: null, buffers: Array(14).fill(null), views: Array(128).fill(null), samplers: Array(16).fill(null) });
+export const blank = () => ({ vs: fresh(), ps: fresh(), gs: fresh(), hs: fresh(), ds: fresh(), cs: fresh(), layout: null, vertices: Array.from({ length: 32 }, () => ({ buffer: null, stride: 0, offset: 0 })), index: { buffer: null, code: 0, offset: 0 }, shape: 0, targets: Array(8).fill(null), depth: null, any: Array(8).fill(null), csAny: Array(8).fill(null), blend: null, factor: [1, 1, 1, 1], samples: 0xffffffff, test: null, ref: 0, raster: null, viewports: [], scissors: [] });
+
 // What a format can be used for, as Direct3D says it.
 export function can(code) { const f = format(code); if (!f) return 0; if (!f.name) return 0x3; return f.kind === 'depth' ? 0x10b30 | 0x630000 : f.block > 1 ? 0x8213f0 : 0x7ffffff & ~0x10000 & ~(f.kind === 'float' ? 0 : 0x82200); }

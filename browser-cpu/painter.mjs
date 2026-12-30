@@ -1,7 +1,6 @@
 // The other side of brush.mjs: reads the list that the program writes and draws it with the graphics card (gpu.mjs). It has
 // its own copy of every thing the program made, by number, and of what is set.
-import { ANSWERS, HEAD, LIST, OP, PARCEL, PIECE, QUESTIONS, STAGES, STAGING, THINGS } from './brush.mjs';
-import { blank } from './direct3d.mjs';
+import { ANSWERS, HEAD, LIST, OP, PARCEL, PIECE, QUESTIONS, STAGES, STAGING, THINGS, blank } from './brush.mjs';
 import { depthOf, format } from './formats.mjs';
 
 const DEPTH = 0x40, AIR = 6, LOOKS = 0.05; // milliseconds after which the browser gets a moment; and for how long it looks for more before it sleeps
