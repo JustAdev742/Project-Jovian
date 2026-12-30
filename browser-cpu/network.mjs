@@ -5,7 +5,7 @@ import { redirect } from './redirect.mjs';
 import { CLOSE, DATA, END, FAILED, OPEN, PIECE, PLACE, Ring, UDP, datagram, place } from './wire.mjs';
 
 const ERROR = 0xffffffff, NONE = -1, INET = 2, STREAM = 1, DGRAM = 2, HOME = 0x0100007f; // HOME: 127.0.0.1
-const E = { STOPPED: 10004, BAD: 10022, WAIT: 10035, BUSY: 10036, NOT: 10038, LONG: 10040, OPTION: 10042, FAMILY: 10047, USED: 10048, NOWHERE: 10051, RESET: 10054, ALREADY: 10056, OPEN: 10057, SHUT: 10058, LATE: 10060, REFUSED: 10061, HOST: 11001 };
+const E = { STOPPED: 10004, ENDED: 10053, BAD: 10022, WAIT: 10035, BUSY: 10036, NOT: 10038, LONG: 10040, OPTION: 10042, FAMILY: 10047, USED: 10048, NOWHERE: 10051, RESET: 10054, ALREADY: 10056, OPEN: 10057, SHUT: 10058, LATE: 10060, REFUSED: 10061, HOST: 11001 };
 const READ = 1, WRITE = 2, ACCEPT = 8, CONNECT = 16, OVER = 32; // what a program can ask to be told of
 const ROOM = 1 << 20; // so many bytes of datagrams wait for a program that is busy, and no more
 const NOTHING = new Uint8Array(0), text = new TextEncoder(), swap = (n) => ((n & 255) << 8) | ((n >> 8) & 255);
@@ -102,7 +102,7 @@ function receive(n, s, p, room, flags, from, length) {
   const ready = () => (canRead(s) || s.gone ? true : undefined); let value = ready();
   if (!value) { if (!s.block) return this.fail(E.WAIT, ERROR); value = until(this, ready, patience(s, LATE), 'data from the network'); }
   return then(value, (some) => {
-    if (s.gone) return this.fail(E.STOPPED, ERROR); if (!some) return this.fail(E.LATE, ERROR);
+    if (s.gone) return this.fail(s.kind === DGRAM ? E.STOPPED : E.ENDED, ERROR); if (!some) return this.fail(E.LATE, ERROR);
     if (s.kind === DGRAM) { const d = s.parts[0]; if (!(flags & 2)) { s.parts.shift(); s.size -= d.data.length; if (s.parts.length) n.tell(s, READ); } this.m.bytes.set(d.data.subarray(0, room), p); putAddress(this, from, length, d.from); return d.data.length > room ? this.fail(E.LONG, ERROR) : d.data.length; }
     if (!s.size) return s.error ? this.fail(s.error, ERROR) : 0;
     const d = n.read(s, room, flags & 2); this.m.bytes.set(d, p); return d.length;
@@ -177,8 +177,8 @@ export const NETWORK = {
     const sets = [reads, writes, faults].map((p) => (p ? Array.from({ length: Math.min(this.u32(p), 64) }, (_, k) => this.u64(p + 8 + k * 8)) : []));
     if (!sets.some((l) => l.length)) return this.fail(E.BAD, ERROR);
     const all = sets.map((l) => l.map((h) => [h, this.handles.get(h)])); if (all.some((l) => l.some(([, s]) => !s?.socket))) return this.fail(E.NOT, ERROR);
-    const ready = () => { // asked each time the turn passes on, so it makes no lists before there is something
-      for (let k = 0; k < 3; k++) for (let j = 0; j < all[k].length; j++) { const s = all[k][j][1]; if (s.gone) return ERROR; if (LOOKS[k](s)) return all.map((l, k) => l.filter(([, s]) => LOOKS[k](s))); } return undefined;
+    const ready = () => { // asked each time the turn passes on, so it makes no lists before there is something. One that is closed meanwhile can be read, says Windows
+      for (let k = 0; k < 3; k++) for (let j = 0; j < all[k].length; j++) { const s = all[k][j][1]; if (s.gone && k) return ERROR; if (s.gone || LOOKS[k](s)) return all.map((l, k) => l.filter(([, s]) => (s.gone ? !k : LOOKS[k](s)))); } return undefined;
     };
     return then(until(this, ready, ms, 'the network (select)'), (found) => {
       if (found === ERROR) return this.fail(E.NOT, ERROR); // one of them was closed meanwhile
