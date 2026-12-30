@@ -51,9 +51,11 @@ export class Card {
     this.stop(); this.settle(); for (const b of this.late) this.finish(b); this.late.clear(); for (const b of this.wides) this.send(b); this.wides.clear();
     for (const h of this.heaps) if (h.high > h.low) { this.q.writeBuffer(h.gpu, h.low, h.bytes, h.low, h.high - h.low); this.stats.sent += h.high - h.low; h.low = HEAP; h.high = 0; }
     for (const p of this.gone) { const l = this.places.get(p.size); if (l) l.push(p); else this.places.set(p.size, [p]); } this.gone.length = 0; const sent = this.returned.length > 0;
-    for (const c of this.chunks) if (c.used) { this.q.writeBuffer(c.gpu, 0, c.bytes, 0, c.used); this.stats.sent += c.used; c.used = 0; } const keep = this.light ? 6 : 12; if (this.chunks.length > keep) for (const c of this.chunks.splice(keep)) c.gpu.destroy();
+    for (const c of this.chunks) if (c.used) { this.q.writeBuffer(c.gpu, 0, c.bytes, 0, c.used); this.stats.sent += c.used; c.used = 0; }
     this.chunk = null; if (this.open_.size) this.open_.clear(); if (this.encoder || this.set_?.asked.some((q) => q !== this.asking)) { this.collect(); // a question about nothing still gets its answer
-      this.q.submit([this.e.finish()]); this.encoder = null; for (const f of this.afters.splice(0)) f(); } if (this.left.length) { for (const p of this.left) { const l = this.pools.get(p.size); if (!l) this.pools.set(p.size, [p.gpu]); else if (l.length < 8) l.push(p.gpu); else p.gpu.destroy(); } this.left.length = 0; } if (sent) this.takeBack(); this.epoch++; if (!(this.epoch & 255)) this.tidy();
+      this.q.submit([this.e.finish()]); this.encoder = null; for (const f of this.afters.splice(0)) f(); }
+    const keep = this.light ? 2 : 12; if (this.chunks.length > keep) for (const c of this.chunks.splice(keep)) c.gpu.destroy(); // each is there twice, here and on the card. Only now: the batch just sent still reads them, and one that uses something destroyed is lost
+    if (this.left.length) { for (const p of this.left) { const l = this.pools.get(p.size); if (!l) this.pools.set(p.size, [p.gpu]); else if (l.length < 8) l.push(p.gpu); else p.gpu.destroy(); } this.left.length = 0; } if (sent) this.takeBack(); this.epoch++; if (!(this.epoch & 255)) this.tidy();
   }
   get e() { return (this.encoder ??= this.device.createCommandEncoder()); }
   stop() { if (this.pass) { if (this.asking?.open) { this.pass.endOcclusionQuery(); this.asking.open = false; } this.pass.end(); this.pass = this.asks = null; this.at = null; } if (this.compute_) { this.compute_.end(); this.compute_ = null; } }
