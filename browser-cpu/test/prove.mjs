@@ -32,8 +32,9 @@ function enc(op, reg, rm, { p, s = 4, imm = [], byte = false, old = false } = {}
 const at = (b, d) => ({ b, x: -1, s: 0, d });
 
 // ---- random instructions. r15 points at 256 bytes of memory, r14 is a small number, rsp is the stack: never changed.
-const FREE = [0, 1, 2, 3, 5, 6, 7, 8, 9, 10, 11, 12, 13];
-const reg = () => pick(FREE), xmm = () => upTo(16), size = () => pick([1, 2, 4, 4, 4, 8, 8, 8]);
+let FREE = [0, 1, 2, 3, 5, 6, 7, 8, 9, 10, 11, 12, 13];
+let USE = FREE, WIDE = Array.from({ length: 16 }, (_, x) => x); // which of them the next instructions may touch
+const reg = () => pick(USE), xmm = () => pick(WIDE), size = () => pick([1, 2, 4, 4, 4, 8, 8, 8]);
 const mem = (align = 1) => (upTo(3) ? at(15, upTo(Math.floor(200 / align)) * align) : { b: 15, x: 14, s: upTo(3), d: upTo(64) });
 const place = () => (upTo(3) ? reg() : mem());
 const sized = (op, s) => (s === 1 ? op : op + 1);
@@ -147,7 +148,7 @@ function body(length) {
 const SAVED = [3, 5, 6, 7, 12, 13, 14, 15], FRAME = 0x108, XMM = 0x80, FLAGS = 0x180, MEMORY = 0x200;
 const push = (r) => [...(r > 7 ? [0x41] : []), 0x50 | (r & 7)], pop = (r) => [...(r > 7 ? [0x41] : []), 0x58 | (r & 7)];
 const mov = (r, m) => enc([0x8b], r, m, { s: 8 }), put = (m, r) => enc([0x89], r, m, { s: 8 });
-function wrap(list) {
+function wrap(list, before = false) {
   const out = [];
   for (const r of SAVED) out.push(...push(r));
   out.push(...enc([0x81], 5, 4, { s: 8, imm: le(FRAME, 4) }), ...put(at(4, 0x20), 1));
@@ -155,6 +156,7 @@ function wrap(list) {
   for (let x = 0; x < 16; x++) out.push(...enc([0x0f, 0x10], x, at(1, XMM + x * 16)));
   for (let r = 0; r < 16; r++) if (r !== 4 && r !== 1) out.push(...mov(r, at(1, r * 8)));
   out.push(...mov(1, at(1, 8)));
+  if (before) return out.length;
   for (const i of list) out.push(...i.bytes);
   [0x90, 0x92, 0x94, 0x98, 0x9a].forEach((op, k) => out.push(...enc([0x0f, op], 0, at(4, 0x28 + k)))); // o c z s p
   out.push(...put(at(4, 0x30), 0), ...mov(0, at(4, 0x20)));
@@ -166,6 +168,7 @@ function wrap(list) {
   for (const r of [...SAVED].reverse()) out.push(...pop(r));
   return [...out, 0xc3];
 }
+const TAIL = wrap([]).length - wrap([], true); // how much of it comes after the test's own code
 
 const WHOLE = [0n, 1n, -1n, 2n, 0x7fn, 0x80n, 0xffn, 0x7fffn, 0x8000n, 0x7fffffffn, 0x80000000n, 0xffffffffn, 0x7fffffffffffffffn, -0x8000000000000000n];
 const number = () => (upTo(3) ? BigInt.asIntN(64, (BigInt(next()) << 32n) | BigInt(next())) >> BigInt(upTo(64)) : pick(WHOLE));
@@ -180,7 +183,7 @@ function start(view, state) {
   }
 }
 
-function run(tests, states) { // the memory afterwards: [real processor, layer]
+function run(tests, states) {
   const image = new Uint8Array(SIZE), view = new DataView(image.buffer), drivers = [];
   let at_ = CODE;
   tests.forEach((list, n) => {
@@ -195,11 +198,15 @@ function run(tests, states) { // the memory afterwards: [real processor, layer]
     image.set([...code, 0x48, 0x83, 0xc4, 0x28, 0xc3], at_); at_ += ROOM;
   }
   view.setUint32(0, drivers.length, true); drivers.forEach((d, k) => view.setUint32(4 + k * 4, d, true));
+  return both(image, drivers, GROUP + 1, !!upTo(2));
+}
+// The memory afterwards: [real processor, layer]. usual: the layer is told that this is a program's own code, which keeps to Windows' rules.
+function both(image, drivers, together, usual) {
   const [input, output] = ['in', 'out'].map((x) => here(`../bench/out/prove-${x}-${process.pid}.bin`)); // several runs may go on at once
   fs.writeFileSync(input, image); execFileSync(here('../bench/out/prove.exe'), [input, output]);
   const real_ = new Uint8Array(fs.readFileSync(output)); fs.rmSync(input); fs.rmSync(output);
-  const m = new Machine({ megabytes: 96, together: GROUP + 1 });
-  m.bytes.set(image, BASE);
+  const m = new Machine({ megabytes: 96, together });
+  m.bytes.set(image, BASE); if (usual) m.images.push(m.image = { base: BASE, low: BASE + CODE, high: BASE + SIZE });
   for (const d of drivers) m.call(d);
   return [real_, m.bytes.slice(BASE, BASE + SIZE)];
 }
@@ -239,6 +246,124 @@ while (done < count) {
   console.log(`${done} tests, ${failed} different`);
 }
 for (const text of wrong.values()) console.log(text);
+
+// ---- Several functions that call one another. What the layer leaves out around a call depends on what both sides do, so here they do
+// everything code does: keep to Windows' rules or not, hand registers on, end in a jump, come back through a register, call through
+// pointers. A `neat` one keeps to the rules and can be reached through a pointer; a `near` one hands back what it must but looks at
+// any register its caller happens to have; a `wild` one changes whatever it likes, as code written by hand does.
+const PART = 0x500, WHOLE_ROOM = 0x3000, PLAIN = ['alu', 'short', 'test', 'mov', 'extend', 'lea', 'one', 'flip', 'times', 'find', 'when', 'float', 'logic', 'carry', 'compare', 'convert', 'packed', 'shuffle', 'slide', 'between'];
+const some = (list, n) => { const from = [...list], out = []; while (out.length < n && from.length) out.push(...from.splice(upTo(from.length), 1)); return out; };
+const known = (n) => enc([0xc7], 0, n, { s: 4, imm: le(next() | 0, 4) });
+class Part {
+  constructor(a) { this.a = a; this.out = []; }
+  get pc() { return this.a + this.out.length; }
+  add(...bytes) { for (const b of bytes) this.out.push(...b); return this; }
+  far(op, to) { this.out.push(...op, ...le(to - (this.pc + op.length + 4), 4)); return this; } // an address counted from the next instruction
+}
+// What one function may expect of another when it looks at more than it was given. The layer passes on a preserved register (rbx and so on)
+// that its caller has set itself, also to a function it has not seen yet; one that comes from further up only to a function it has
+// seen and that ends as usual. A `wild` one ends in an unusual way, and then everything is exact.
+const may = (self, f, family) => f.kind === 'neat' || self.every || self.kind === 'wild' || (family.known && f.kind === 'near' && !f.odd && self.kind === 'near');
+// Code in the middle of a function. has: the registers whose content is the same on both sides, xmm registers from 16 on. slots: free places on the stack.
+function middle(p, has, slots, family, self, length, deep = 0) {
+  let bad = ALL; const all = () => [...FREE.filter((r) => r !== self.frame), ...self.wide.map((x) => x + 16)], full = () => all().every((r) => has.has(r));
+  const fill = () => { for (const r of all()) if (!has.has(r)) { p.add(r > 15 ? enc([0x0f, 0x10], r - 16, at(15, upTo(26) * 8)) : upTo(2) ? known(r) : mov(r, at(15, upTo(26) * 8))); has.add(r); } };
+  for (let n = 0; n < length; n++) {
+    USE = FREE.filter((r) => r !== self.frame && has.has(r)); WIDE = self.wide.filter((x) => has.has(x + 16)); if (!WIDE.length || USE.length < 3) fill();
+    const way = upTo(12);
+    if (way < 6) {
+      const names = full() && self.frame === undefined && self.wide.length === 16 ? Object.keys(KINDS) : PLAIN, k = KINDS[pick(names)](bad); if ((k.needs ?? 0) & bad) continue;
+      bad = ((bad & ~(k.does ?? 0)) | (k.spoils ?? 0)) & ALL; p.add(k.bytes);
+    } else if (way === 6) { // a place on the stack, directly or through a pointer
+      const s = pick(slots), r = pick(USE), q = pick(USE);
+      if (upTo(2)) p.add(put(at(4, s), r), upTo(2) ? mov(q, at(4, s)) : enc([0x03], q, at(4, s), { s: 8 })), bad = ALL;
+      else if (r !== q) p.add(enc([0x8d], q, at(4, s), { s: 8 }), put(at(q, 0), r), mov(r, at(4, s)), known(q));
+    } else if (way === 7 && deep < 2) { // around a jump, or again and again
+      const s = pick(slots), rest = slots.filter((x) => x !== s), again = rest.length && upTo(2), q = new Part(p.a), cc = upTo(16); fill();
+      if (!again) { if (flagsOf(cc) & bad) continue; }
+      const from = again ? enc([0xc7], 0, at(4, s), { s: 4, imm: le(2 + upTo(3), 4) }) : [0x0f, 0x80 + cc, 0, 0, 0, 0];
+      q.a = p.pc + from.length; const inner = new Set(has); middle(q, inner, again ? rest : slots, family, self, 1 + upTo(3), deep + 1);
+      for (const r of all()) if (!inner.has(r)) q.add(r > 15 ? enc([0x0f, 0x57], r - 16, r - 16) : known(r));
+      if (again) { q.add(enc([0xff], 1, at(4, s), { s: 4 })); q.far([0x0f, 0x85], q.a); } else from.splice(2, 4, ...le(q.out.length, 4));
+      p.add(from, q.out); bad = ALL;
+    } else if (way === 8) { const r = pick(USE), q = pick(USE); p.add(push(r), push(pick(USE)), pop(q)); if (upTo(2)) p.add(enc([0x83], 0, 4, { s: 8, imm: [8] })), bad = ALL; else p.add(pop(pick(USE))); } // up and down again
+    else { // a call
+      const to = pick(family.filter((f) => f.n > self.n && may(self, f, family))); if (!to) continue;
+      fill(); bad = ALL;
+      if (to.kind === 'neat' && upTo(3) === 0) { // through a pointer: afterwards only the answer counts
+        const r = pick([0, 0, 10, 11]);
+        if (upTo(2)) { p.add(enc([0xc7], 0, r, { s: 4, imm: le(to.a, 4) }), r > 7 ? [0x41, 0xff, 0xd0 | (r & 7)] : [0xff, 0xd0 | r]); } else if (upTo(2)) p.far([0xff, 0x15], to.pointer); else p.add(enc([0xc7], 0, r, { s: 4, imm: le(to.pointer - 8, 4) }), enc([0xff], 2, at(r, 8), {}));
+      } else { p.far([0xe8], to.a); if (!to.vague) continue; }
+      for (const r of [1, 2, 8, 9, 10, 11, 17, 18, 19, 20, 21]) has.delete(r);
+    }
+  }
+  fill(); return bad;
+}
+function member(self, family) {
+  const p = new Part(self.a), neat = self.kind === 'neat', has = new Set(), home = [];
+  self.rules = self.kind !== 'wild'; self.wide = [0, 1, 2, 3, 4, 5, 6, 7]; self.every = self.rules && !upTo(3); // every: it puts all of them aside and sets them itself
+  if (self.kind !== 'neat') for (const r of [...FREE, ...self.wide.map((x) => x + 16)]) has.add(r); else for (const r of [1, 2, 8, 9, 16, 17, 18, 19]) has.add(r);
+  if (self.rules && !upTo(3)) for (const [k, r] of some([3, 6, 7], 1 + upTo(2)).entries()) { home.push([r, 8 + k * 8]); p.add(put(at(4, 8 + k * 8), r)); }
+  const free = [3, 5, 6, 7, 12, 13].filter((r) => !home.some(([h]) => h === r)), pushed = !self.rules ? some(free, upTo(2)) : some([...free, 14, 15], self.every ? 8 : 1 + upTo(8));
+  if (neat) for (const r of [14, 15]) if (!pushed.includes(r)) pushed.push(r);
+  for (const r of pushed) p.add(push(r));
+  const framed = self.rules && pushed.at(-1) === 5 && family.every((f) => f.n <= self.n || f.kind === 'neat'); // the others would see an address on the stack, which is not the same on both sides
+  self.frame = framed ? 5 : undefined; if (framed) p.add(enc([0x8b], 5, 4, { s: 8 }));
+  const places = 1 + upTo(4), saves = self.rules, room = 0x28 + places * 8 + (saves ? 40 : 0), size = room + ((8 + pushed.length * 8 + room) % 16), x6 = (0x28 + places * 8 + 15) & ~15;
+  p.add(size < 128 && upTo(2) ? enc([0x83], 5, 4, { s: 8, imm: [size] }) : upTo(4) ? enc([0x81], 5, 4, { s: 8, imm: le(size, 4) }) : enc([0x8d], 4, at(4, -size), { s: 8 }));
+  if (saves) for (const x of [6, 7]) p.add(enc([0x0f, 0x29], x, at(4, x6 + (x - 6) * 16)));
+  const slots = Array.from({ length: places }, (_, k) => 0x28 + k * 8); p.add(enc([0xc7], 0, at(4, 0x20), { s: 8, imm: imms(4) }));
+  if (neat) { p.add(enc([0xc7], 0, 15, { s: 4, imm: le(family.data, 4) }), enc([0xc7], 0, 14, { s: 4, imm: [upTo(16), 0, 0, 0] })); }
+  if (self.every && !neat) p.add(enc([0xc7], 0, 15, { s: 4, imm: le(family.data, 4) }), enc([0xc7], 0, 14, { s: 4, imm: [upTo(16), 0, 0, 0] }));
+  if (self.every) { for (const r of [3, 5, 6, 7, 12, 13]) if (r !== self.frame) { p.add(known(r)); has.add(r); } for (const x of [6, 7]) { p.add(enc([0x0f, 0x10], x, at(15, upTo(26) * 8))); has.add(x + 16); } }
+  if (!self.rules) p.add(known(pick([3, 5, 6, 7, 12, 13].filter((r) => !pushed.includes(r))))); // so it never hands back all of them
+  const mine = new Set([...pushed, ...home.map(([r]) => r)]), usable = FREE; if (self.rules) FREE = FREE.filter((r) => mine.has(r) || ![3, 5, 6, 7, 12, 13].includes(r));
+  if (upTo(2)) { p.add(mov(pick([0, 10, 11]), at(4, size + pushed.length * 8 + 0x28))); if (neat) for (const r of [0, 10, 11]) p.add(known(r)); } // the fifth thing it was given
+  middle(p, has, slots, family, self, 2 + upTo(9)); FREE = usable;
+  // The end. `back`: a register that was free anyway
+  const last = family.filter((f) => f.n > self.n && (f.kind === 'neat' || !neat)), way = upTo(8), to = last.length ? pick(last) : null;
+  if (saves) for (const x of [6, 7]) p.add(enc([0x0f, 0x28], x, at(4, x6 + (x - 6) * 16)));
+  const off = size + pushed.length * 8;
+  if (framed && upTo(2)) p.add(upTo(2) && pushed.length === 1 ? [0xc9] : [...enc([0x8b], 4, 5, { s: 8 }), ...pop(5)]), pushed.pop();
+  else if (upTo(4)) p.add(enc([0x81], 0, 4, { s: 8, imm: le(size, 4) }));
+  else p.add(enc([0x8d], 11, at(4, size), { s: 8 }), enc([0x8b], 4, 11, { s: 8 }), known(11));
+  for (const r of pushed.reverse()) p.add(pop(r));
+  for (const [r, d] of home) p.add(mov(r, at(4, d)));
+  if (way === 0 && to) p.far([0xe9], to.a), self.vague = to.vague, self.odd = to.odd || to.kind === 'wild';
+  else if (way === 1 && to?.kind === 'neat') p.far([0xff, 0x25], to.pointer), self.vague = true;
+  else if (way === 2 && to?.kind === 'neat' && family.known) p.add(enc([0xc7], 0, 11, { s: 4, imm: le(to.a, 4) }), [0x41, 0xff, 0xe3]), self.vague = to.vague, self.odd = true;
+  else if (way === 3 && !neat) p.add([0x41, 0x5b], [0x41, 0xff, 0xe3]), self.odd = true; // takes the address off the stack and jumps there
+  else if (way === 4 && !neat) p.add([0x41, 0x5a], [0x41, 0x52], [0xc3]);
+  else p.add([0xc3]);
+  if (off < 0 || p.out.length > PART) throw new Error('part too long: ' + p.out.length); return p.out;
+}
+// One test: a function as in the tests above, whose code calls the others. `known`: whether the layer sees all of them before it translates one.
+function family_(base, data, known) {
+  const count = 2 + upTo(6), list = Array.from({ length: count }, (_, n) => ({ n, a: base + 0x800 + n * PART, kind: pick(['neat', 'neat', 'near', 'wild']), pointer: base + WHOLE_ROOM - 128 + n * 8, vague: false })), image = new Uint8Array(WHOLE_ROOM);
+  list.known = known; list.data = data;
+  for (const f of [...list].reverse()) { image.set(member(f, list), f.a - base); image.set(le(f.a, 8), f.pointer - base); }
+  const top = { n: -1, kind: 'top', wide: Array.from({ length: 16 }, (_, x) => x), every: true, rules: false }, p = new Part(base + wrap([]).length - TAIL), has = new Set([...FREE, ...top.wide.map((x) => x + 16)]);
+  const bad = middle(p, has, [0x28, 0x30, 0x38], list, top, 3 + upTo(8)), code = wrap([{ bytes: p.out }]); USE = FREE; WIDE = top.wide;
+  if (code.length > 0x800) return family_(base, data, known); image.set(code); return { image, bad, kinds: list.map((f) => f.kind).join(' ') };
+}
+function families(count, usual) {
+  const image = new Uint8Array(SIZE), view = new DataView(image.buffer), drivers = [], bad = [], kinds = [], from = CODE + 0x100000, each = 7; let at_ = CODE; const known = !!upTo(3);
+  for (let n = 0; n < count; n++) {
+    const state = STATE + n * EACH, s = new Uint8Array(EACH); start(new DataView(s.buffer), 0); new DataView(s.buffer).setBigInt64(120, BigInt(BASE + state + MEMORY), true); image.set(s, state);
+    const f = family_(BASE + from + n * WHOLE_ROOM, BASE + state + MEMORY, known); image.set(f.image, from + n * WHOLE_ROOM); bad.push(f.bad); kinds.push(f.kinds);
+  }
+  for (let n = 0; n < count; n += each) {
+    const p = new Part(BASE + at_).add([0x48, 0x83, 0xec, 0x28]); drivers.push(p.a);
+    for (let k = n; k < Math.min(n + each, count); k++) p.add([0xb9, ...le(BASE + STATE + k * EACH, 4)]).far([0xe8], BASE + from + k * WHOLE_ROOM);
+    p.add([0x48, 0x83, 0xc4, 0x28, 0xc3]); image.set(p.out, at_); at_ += (p.out.length + 31) & ~15;
+  }
+  view.setUint32(0, drivers.length, true); drivers.forEach((d, k) => view.setUint32(4 + k * 4, d, true));
+  const [real_, layer] = both(image, drivers, known ? 64 : 1, usual); let wrong_ = 0;
+  for (let n = 0; n < count; n++) { const d = differences(real_, layer, n, bad[n]); if (d.length) { wrong_++; if (wrong_ < 4) console.log(`calls, test ${n} (${kinds[n]}; ${known ? 'all known' : 'one by one'}, ${usual ? 'rules' : 'nothing'} taken for granted) at ${(BASE + from + n * WHOLE_ROOM).toString(16)}: ${d.slice(0, 5).join('; ')}`); } }
+  return wrong_;
+}
+
+{ const n = Math.max(200, Math.min(900, count >> 1)); let wrong_ = 0; for (const usual of [true, true, false]) wrong_ += families(n, usual); failed += wrong_; console.log(`${n * 3} families of functions that call one another, ${wrong_} different`); }
 
 // Whole programs, built twice: optimised and not. The same function must give the same answer.
 const programs = ['choices', 'sparse', 'deep', 'arguments', 'pointers', 'numbers', 'floats', 'wide', 'text', 'tails'];

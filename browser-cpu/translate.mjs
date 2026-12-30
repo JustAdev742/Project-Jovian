@@ -16,7 +16,7 @@ export const REGS = BASE + 0x100, ODD = BASE + 0x180, SPARE = BASE + 0x188, XMMS
 export const IMPORTS = { resolve: 0, stop: 1, divide: 2, ask: 3, spin: 4 }, HELPERS = { find: 5, odd: 6, back: 7, slot: 8 }, FIRST = 9;
 // Type 0 is every translated function: (stack pointer, rcx, rdx, r8, r9) -> (address it returns to, rax).
 export const TYPES = [[[I64, I64, I64, I64, I64], [I64, I64]], [[I64], [I32]], [[I64, I32], []], [[I64, I32, I32], []], [[I64, I64, I64, I64], []], [[], []], [[I64, I64, I64, I64], [I64, I64]]];
-const HANDED = [4, 1, 2, 8, 9];
+const HANDED = [4, 1, 2, 8, 9], PRESERVED = [3, 5, 6, 7, 12, 13, 14, 15, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31]; // PRESERVED: what a function hands back as it was, xmm6 to xmm15 as 22 to 31
 
 const RAX = 0, RCX = 1, RDX = 2, RBX = 3, RSP = 4, RBP = 5, RSI = 6, RDI = 7;
 const low32 = (d) => Number(BigInt.asIntN(32, BigInt(d)));
@@ -59,14 +59,16 @@ export function helpers(map) {
   c.get(0).op('i32.wrap_i64').i32(4).op('i32.shr_u').i32(1023).op('i32.and').i32(3).op('i32.shl').tee(at).mem('i32.load', CACHE);
   c.get(0).op('i32.wrap_i64', 'i32.eq').if(I32).get(at).mem('i32.load', CACHE + 4).op('else'); wanted(c, () => c.get(0), at); c.end();
   // odd(next, back, rax, sp): a function came back somewhere else than `next`, or with -1 to say that everything,
-  // the address to go on at too, is in memory. Runs the program from there until it does arrive at `next`.
+  // the address to go on at too, is in memory. Runs the program from there until it does arrive at `next`. A function on the way that
+  // ends as usual has left rubbish in memory for the registers it hands back as they were (see analyse() in flow.mjs): those are put back.
   const o = new Body(4), keep = (place, l) => o.i32(0).get(l).mem('i64.store', place), SP = REGS + RSP * 8;
   o.get(1).i64(-1).op('i64.ne').if(); keep(ODD, 1); keep(REGS, 2); keep(SP, 3); o.end();
   o.loop(); const top = o.depth;
   o.i32(0).mem('i64.load', ODD).tee(1).get(0).op('i64.ne').if();
   o.i32(0).mem('i64.load', SP).tee(3); for (const r of HANDED.slice(1)) o.i32(0).mem('i64.load', REGS + r * 8);
+  const kept = PRESERVED.map((r) => { const t = r > 15 ? 'v128' : 'i64', at = r > 15 ? XMMS + (r - 16) * 16 : REGS + r * 8, l = o.local(r > 15 ? V128 : I64); o.i32(0).mem(t + '.load', at).set(l); return () => o.i32(0).get(l).mem(t + '.store', at); });
   o.get(1).call(HELPERS.find).callIndirect(0).set(2).set(1);
-  o.get(1).i64(-1).op('i64.ne').if(); keep(ODD, 1); keep(REGS, 2); o.i32(0).get(3).i64(8).op('i64.add').mem('i64.store', SP).end();
+  o.get(1).i64(-1).op('i64.ne').if(); for (const back of kept) back(); keep(ODD, 1); keep(REGS, 2); o.i32(0).get(3).i64(8).op('i64.add').mem('i64.store', SP).end();
   o.br(top).end().end();
   // back(came back to, rax, next, below) -> (rax, below): after a call that may have ended in an unusual way. `below`: the stack pointer
   // during the call. Every call needs this, so it is written once; a browser that optimizes puts it into its callers by itself.
@@ -301,8 +303,8 @@ class Function_ {
     c.get(sp).i64(-8).op('i64.add').tee(below).op('i32.wrap_i64').i64(i.next).tee(next).mem('i64.store');
     this.save(i.saves); this.give(i, g, below); how();
     if (g.open) {
-      const kept = (g.ruled ? 0 : i.live & ~SCRATCH & ~(1 << RSP)) >>> 0, on = () => c.get(next).get(below).call(HELPERS.back).i64(8).op('i64.add').set(sp).set(rax);
-      if (!kept) on(); else { const back = this.temp(I64); c.set(rax).tee(back).get(next).op('i64.ne').if().get(back).get(rax); on(); this.load(kept); c.end(); } // it may have changed these on its way
+      const kept = (g.ruled ? 0 : i.live & ~SCRATCH & ~(1 << RSP) & ~(i.d & ~i.saves)) >>> 0, on = () => c.get(next).get(below).call(HELPERS.back).i64(8).op('i64.add').set(sp).set(rax);
+      if (!kept) on(); else { const back = this.temp(I64); c.set(rax).tee(back).get(next).op('i64.ne').if().get(back).get(rax); on(); this.load(kept); c.end(); } // it may have changed these on its way, unless it was not even told what they held
     } else { if (g.writes & i.live & (1 << RAX)) c.set(rax); else c.op('drop'); c.op('drop'); }
     this.pending = null; this.top64 = null;
     for (let x = 0; x < 16; x++) if ((g.writes >>> 16) & (1 << x)) this.low[x] = null;

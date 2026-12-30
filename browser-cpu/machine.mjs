@@ -411,6 +411,10 @@ export class Machine {
     };
   }
 
+  // A function that ends as usual leaves rubbish in memory for the registers it hands back as they were, see analyse() in flow.mjs.
+  // Whoever goes on from there with the registers in memory needs them: all of them now, or back as they were then.
+  preserved(all) { if (!all) return this.bytes.slice(REGS, XMMS + 256); const r = new BigInt64Array(all.buffer, 0, 16); for (const n of [3, 5, 6, 7, 12, 13, 14, 15]) this.regs[n] = r[n]; this.bytes.set(all.subarray(XMMS - REGS + 96), XMMS + 96); }
+
   // Calls a function of the program the way Windows does. Whole numbers only; more than four go on the stack.
   call(address, ...values) {
     // The stack grows down inside the first megabyte. A host function that calls back into the program goes on below it.
@@ -419,13 +423,13 @@ export class Machine {
     values.forEach((x, n) => { const w = BigInt.asIntN(64, BigInt(x)); if (n < 4) this.regs[GIVEN[n]] = w; else this.view.setBigInt64(sp + n * 8, w, true); });
     sp -= 8; this.view.setBigInt64(sp, BigInt(this.exit), true);
     this.regs[RSP] = BigInt(sp);
-    this.running = true;
+    this.running = true; let all = null; // all: the registers after a function that ended in an unusual way
     try {
       for (let to = address; to !== this.exit;) {
         const slot = this.resolve(BigInt(to)), at = this.regs[RSP];
         const [back, rax] = this.table.get(slot)(at, ...GIVEN.map((r) => this.regs[r]));
-        if (back === -1n) { to = Number(this.view.getBigUint64(ODD, true)); continue; } // it left everything in memory
-        this.regs[RAX] = rax; this.regs[RSP] = at + 8n; to = Number(BigInt.asUintN(64, back));
+        if (back === -1n) { to = Number(this.view.getBigUint64(ODD, true)); all = this.preserved(); continue; } // it left everything in memory
+        if (all) this.preserved(all); this.regs[RAX] = rax; this.regs[RSP] = at + 8n; to = Number(BigInt.asUintN(64, back));
       }
       return this.regs[RAX];
     } finally { this.running = outer; if (kept) this.bytes.set(kept, REGS); }
@@ -438,13 +442,13 @@ export class Machine {
     values.forEach((x, n) => { const w = BigInt.asIntN(64, BigInt(x)); if (n < 4) this.regs[GIVEN[n]] = w; else this.view.setBigInt64(sp + n * 8, w, true); });
     sp -= 8; this.view.setBigInt64(sp, BigInt(this.exit), true);
     this.regs[RSP] = BigInt(sp);
-    for (let to = address; to !== this.exit;) {
+    for (let to = address, all = null; to !== this.exit;) {
       const slot = this.resolve(BigInt(to)), at = this.regs[RSP];
       let f = this.pausable.get(slot);
       if (!f) this.pausable.set(slot, f = WebAssembly.promising(this.table.get(slot)));
       const [back, rax] = await f(at, ...GIVEN.map((r) => this.regs[r]));
-      if (back === -1n) { to = Number(this.view.getBigUint64(ODD, true)); continue; }
-      this.regs[RAX] = rax; this.regs[RSP] = at + 8n; to = Number(BigInt.asUintN(64, back));
+      if (back === -1n) { to = Number(this.view.getBigUint64(ODD, true)); all = this.preserved(); continue; }
+      if (all) this.preserved(all); this.regs[RAX] = rax; this.regs[RSP] = at + 8n; to = Number(BigInt.asUintN(64, back));
     }
     const value = this.regs[RAX];
     if (kept) this.bytes.set(kept, REGS);
