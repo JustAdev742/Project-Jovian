@@ -91,16 +91,18 @@ let hatch = null; const LINES = 30000; // LINES: a saved copy answers at once. I
 const take = (port, few, patience) => { const h = hatch = new Hatch(port, few ? 24 : 64, { patience, noted: (bytes) => { reads.times++; reads.mb += bytes / 2 ** 20; } }); nears.push(h); return h; };
 const unpack = (few) => new Promise((yes, no) => {
   const w = new Worker('./unpack.mjs', { type: 'module' }), h = take(w, few, LINES);
-  w.onerror = (e) => { const wrong = `what unpacks the game has stopped: ${e.message}`; h.lost(wrong); no(new Error(wrong)); }; w.onmessage = ({ data: m }) => { if (m.gaps) missed(m.gaps); else if (m.ready === undefined) h.heard(m); else if (m.ready) yes(); else no(new Error(m.busy ? 'the saved game is open in another tab' : m.wrong)); };
+  w.onerror = (e) => { const wrong = `what unpacks the game has stopped: ${e.message}`; h.lost(wrong); no(new Error(wrong)); }; w.onmessage = ({ data: m }) => { if (m.gaps) missed(m.gaps); else if (m.empty) h.empty = m.empty; else if (m.ready === undefined) h.heard(m); else if (m.ready) yes(); else no(new Error(m.busy ? 'the saved game is open in another tab' : m.wrong)); };
 });
 const flowing = ({ port }, few) => { const h = take(port, few, Infinity); port.onmessage = ({ data: m }) => { if (m.gaps) missed(m.gaps); else h.heard(m); }; };
 // A small copy leaves out what no match needs (see pack.mjs). If the game asks for some of it anyway, it gets empty pictures
 // instead of an end, and the report says which pieces, so that the list can be put right.
 let absent = 0; const missed = (all) => { if ((absent += all.length) - all.length < 200) postMessage({ note: `the small copy lacks ${all.length} piece${all.length === 1 ? '' : 's'} the game asked for: ${all.slice(0, 20).join(' ')}` }); };
+const CHUNK = 1 << 16, bare = new Set(); // the parts of a piece that were emptied because no match needs them (empties() in pack.mjs), and that this game asked for after all
+const look = (f, from, to) => { const { empty } = hatch; if (empty) for (let c = Math.floor(from / CHUNK); c * CHUNK < to; c++) if (empty[f.first + (c >> 2)] >> (c & 3) & 1 && bare.size < 200 && !bare.has(f.first * 4 + c)) { bare.add(f.first * 4 + c); postMessage({ note: `the small copy is empty where the game reads: ${f.path.split('/').pop()} at ${c} times 64 KB` }); } };
 function packed(f) { // the same two questions as from reader()
   let last = -1; return {
-    read(from, out) { if (trace) used(f, from, Math.min(f.size, from + out.length)); return hatch.read(f, from, out); },
-    soon(from, size) { const first = Math.floor(from / PIECE), next = first === last || first === last + 1; last = Math.floor((from + size - 1) / PIECE); return hatch.soon(f, from, size, next); },
+    read(from, out) { if (trace) used(f, from, Math.min(f.size, from + out.length)); look(f, from, Math.min(f.size, from + out.length)); return hatch.read(f, from, out); },
+    soon(from, size) { look(f, from, Math.min(f.size, from + size)); const first = Math.floor(from / PIECE), next = first === last || first === last + 1; last = Math.floor((from + size - 1) / PIECE); return hatch.soon(f, from, size, next); },
   };
 }
 

@@ -4,7 +4,7 @@
 // in their own Google Drive (vault.mjs), never from Nova.
 //
 // The program's side is worker.mjs, and what lies between the two is hatch.mjs.
-import { PIECE, RAW, Pack, kept, place, reading, sound, whole } from '../pack.mjs';
+import { PIECE, RAW, Pack, kept, place, reading, settle, sound, whole, wipe } from '../pack.mjs';
 import { serve, unpack } from './hatch.mjs';
 
 const MANY = 40, CALM = 5, SAFE = 8 << 20, LIST = 0xffffffff, HEAD = 12; // MANY, CALM: how many pieces are asked for ahead, and during a match. SAFE: after so many bytes they are safely on the disk
@@ -18,15 +18,15 @@ const send = (what) => { if (linked) postMessage({ send: what }); }, has = (n) =
 async function open(text) {
   const l = sound(text, program); if (!l) throw new Error('that isn’t a copy of the game that Nova made'); if (list) { if (JSON.stringify(list) !== JSON.stringify(l)) throw new Error('your computer has another copy of the game now. Reload this page'); return; }
   const dir = await place(true), old = await slurp(dir, 'list').catch(() => ''), mixed = await dir.getFileHandle('order').then(() => true, () => false);
-  if (old !== text) for (const n of ['order', 'sizes', 'list', 'data']) await dir.removeEntry(n).catch(() => {});
+  if (old !== text) await wipe(dir); const move = await settle(dir);
   const get = async (n) => (await dir.getFileHandle(n, { create: true })).createSyncAccessHandle(), f = { data: await get('data'), sizes: await get('sizes'), order: await get('order') };
   if (old === text && !mixed) { const n = Math.floor(f.sizes.getSize() / 4); f.order.write(new Uint8Array(Uint32Array.from({ length: n }, (_, k) => k).buffer), { at: 0 }); } // a part that came in order, from before
   if (old !== text) { const w = await get('list'); w.write(new TextEncoder().encode(text), { at: 0 }); w.flush(); w.close(); }
   // What is here, up to the last piece that is there as a whole.
   let n = Math.min(Math.floor(f.sizes.getSize() / 4), Math.floor(f.order.getSize() / 4)); const s = new Uint32Array(n), roomy = f.data.getSize(); f.sizes.read(new Uint8Array(s.buffer), { at: 0 });
-  for (let k = 0; k < n; k++) { if (end + s[k] % RAW > roomy) { n = k; break; } end += s[k] % RAW; }
+  for (let k = 0; k < n; k++) { if (k === move?.at) end = move.from; if (end + s[k] % RAW > roomy) { n = k; break; } end += s[k] % RAW; }
   f.sizes.truncate(n * 4); f.order.truncate(n * 4); f.data.truncate(end); safe = end; f.written = n;
-  pack = new Pack(f.data, f.sizes, f.order); const sizes = new Uint32Array(l.pieces), starts = new Float64Array(l.pieces + 1); sizes.set(pack.sizes.subarray(0, l.pieces)); starts.set(pack.starts.subarray(0, l.pieces)); pack.sizes = sizes; pack.starts = starts;
+  pack = new Pack(f.data, f.sizes, f.order, move); const sizes = new Uint32Array(l.pieces), starts = new Float64Array(l.pieces + 1); sizes.set(pack.sizes.subarray(0, l.pieces)); starts.set(pack.starts.subarray(0, l.pieces)); pack.sizes = sizes; pack.starts = starts;
   keeps = kept(l);
   total = whole(l); for (let k = 0; k < l.pieces; k++) if (keeps[k] && sizes[k]) here++; files = f; list = l;
   likely = reading(l, await fetch('./order-1.10.json').then((r) => (r.ok ? r.json() : null), () => null));
