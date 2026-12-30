@@ -6,7 +6,7 @@ import { decode } from './decode.mjs';
 import { analyse, frame, UNKNOWN } from './flow.mjs';
 import { Rare } from './rare.mjs';
 import { shared } from './saved.mjs';
-import { plan, translate, helpers, CACHE, FIRST, ODD, REGS, SPARE, XMMS, TYPES, FAULT, RAISE } from './translate.mjs';
+import { plan, translate, helpers, unmet, CACHE, FIRST, ODD, REGS, SPARE, XMMS, TYPES, FAULT, RAISE } from './translate.mjs';
 
 const RAX = 0, RCX = 1, RDX = 2, RSP = 4, GIVEN = [RCX, RDX, 8, 9];
 const HOST = RAISE; // addresses from here up stand for functions of the host. Their low half is never 0: that means an empty place in the cache
@@ -57,8 +57,8 @@ function seek() {
 }
 
 // A module with translated functions, which go into the table one after another.
-export const pack = (bodies) => module({
-  types: TYPES, functions: [...helpers(), ...bodies], block: [FIRST, bodies.length],
+export const pack = (bodies, map) => module({
+  types: TYPES, functions: [...helpers(map), ...bodies], block: [FIRST, bodies.length],
   imports: [{ module: 'nova', name: 'resolve', func: 1 }, { module: 'nova', name: 'stop', func: 2 }, { module: 'nova', name: 'divide', func: 3 }, { module: 'nova', name: 'ask', func: 2 }, { module: 'nova', name: 'spin', func: 5 }, { module: 'nova', name: 'first', number: true }, MEMORY, TABLE],
 });
 
@@ -78,7 +78,7 @@ export class Machine {
     this.memory = memory ?? new WebAssembly.Memory({ initial: megabytes * 16, maximum: 65536, shared: MANY });
     this.table = new WebAssembly.Table({ initial: 1024, element: 'anyfunc' });
     this.litter = null; this.fresh = false; this.got = new Map(); this.wants = undefined; // fresh: translate on a call stack of its own. Only for programs that can be paused
-    this.used = 1; this.together = together; // slot 0 stays empty: it means "not translated yet"
+    this.used = 1; this.together = together; // slot 0 means "not translated yet", see unmet() in translate.mjs
     this.slots = new Map(); // address -> table slot
     this.facts = new Map(); // address -> what a caller must know about that function
     this.known = new Map(); // address -> how many instructions, for functions small enough to put inside their callers
@@ -112,6 +112,7 @@ export class Machine {
     this.host(() => { if (!this.raise) throw new Error('the program stopped itself at 0x' + this.view.getBigUint64(FAULT, true).toString(16)); return this.raise(); }, true, true, null, 0); // is at RAISE
     this.exit = this.host(() => {}, false, false, null, 1); // where a call from outside comes back to
     { const s = this.slot(), code = module({ types: TYPES, imports: [{ module: 'nova', name: 'ask', func: 2 }, MEMORY, TABLE], functions: [{ type: 2, body: seek() }], elements: [[s, 1]] }); new WebAssembly.Instance(new WebAssembly.Module(code), { nova: this.nova }); this.nova.ask = this.table.get(s); }
+    this.instantiate(pack([{ type: 0, body: unmet() }]), 0, []);
     this.pausable = new Map(); // table slot -> the same function, called in a way that lets it be paused
   }
   refresh() { const b = this.memory.buffer; this.view = new DataView(b); this.bytes = new Uint8Array(b); this.regs = new BigInt64Array(b, REGS, 16); this.words = new Uint32Array(b); this.cells = new Int32Array(b); }
@@ -266,7 +267,7 @@ export class Machine {
       facts.set(f.address, { ...old, reads }); return true;
     });
 
-    const bodies = plans.map((f) => ({ type: 0, ...packed(translate(f, link)) })), slots = plans.map(() => this.slot()), code = pack(bodies);
+    const bodies = plans.map((f) => ({ type: 0, ...packed(translate(f, link)) })), slots = plans.map(() => this.slot()), code = pack(bodies, this.map);
     this.last = code;
     this.instantiate(code, slots[0], plans);
     const kept = this.saved && plans.map((f) => this.saved.about(f, shared(facts.get(f.address))));
@@ -288,7 +289,7 @@ export class Machine {
     const groups = this.loose; this.loose = []; this.many = 0; if (!groups.length) return;
     const list = groups.flatMap((g, n) => { if (this.saved) for (const f of g) f.kept.group = n; return g; }); let at = 0;
     for (const g of groups) { for (const f of g) move(f, at); at += g.length; }
-    const code = pack(list), first = this.slot(); for (let k = 1; k < list.length; k++) this.slot();
+    const code = pack(list, this.map), first = this.slot(); for (let k = 1; k < list.length; k++) this.slot();
     try { this.instantiate(code, first, list); } catch (e) { if (!this.missed) throw e; this.short?.(); return; } // no room for a large one now: the small ones do the same
     list.forEach((f, k) => {
       const old = this.slots.get(f.address); if (old === undefined || old !== f.slot) return; // changed meanwhile: what is there now stays

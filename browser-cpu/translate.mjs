@@ -13,9 +13,9 @@ import { arrange, discover, prefer, shape, small, C, P, Z, S, O, ALL, ANSWER, GU
 // Windows never maps the first 64 KB, so the layer keeps its own things there.
 export const REGS = BASE + 0x100, ODD = BASE + 0x180, SPARE = BASE + 0x188, XMMS = BASE + 0x200, LOOK = BASE + 0x300, FAULT = BASE + 0x3a0, RAISE = 0x7ff000010000, CACHE = BASE + 0x1000; // LOOK: only for finding faults, the last instruction and what the registers held. // CACHE: 1024 x { low half of an address, its table slot }
 // Every module begins with the same functions: five from outside, then helpers() below.
-export const IMPORTS = { resolve: 0, stop: 1, divide: 2, ask: 3, spin: 4 }, HELPERS = { find: 5, odd: 6 }, FIRST = 7;
+export const IMPORTS = { resolve: 0, stop: 1, divide: 2, ask: 3, spin: 4 }, HELPERS = { find: 5, odd: 6, back: 7, slot: 8 }, FIRST = 9;
 // Type 0 is every translated function: (stack pointer, rcx, rdx, r8, r9) -> (address it returns to, rax).
-export const TYPES = [[[I64, I64, I64, I64, I64], [I64, I64]], [[I64], [I32]], [[I64, I32], []], [[I64, I32, I32], []], [[I64, I64, I64, I64], []], [[], []]];
+export const TYPES = [[[I64, I64, I64, I64, I64], [I64, I64]], [[I64], [I32]], [[I64, I32], []], [[I64, I32, I32], []], [[I64, I64, I64, I64], []], [[], []], [[I64, I64, I64, I64], [I64, I64]]];
 const HANDED = [4, 1, 2, 8, 9];
 
 const RAX = 0, RCX = 1, RDX = 2, RBX = 3, RSP = 4, RBP = 5, RSI = 6, RDI = 7;
@@ -51,7 +51,8 @@ function wanted(c, address, slot) {
   c.tee(slot).op('i32.eqz').if(); c.call(IMPORTS.spin); address(); c.call(IMPORTS.resolve).set(slot).end().get(slot);
 }
 
-export function helpers() {
+// map: where the program's own functions have their table slots, see slot(address) below.
+export function helpers(map) {
   // find(address) -> table slot: a small cache in memory first, then ask.
   const c = new Body(1), at = c.local(I32);
   c.get(0).op('i32.wrap_i64').i32(4).op('i32.shr_u').i32(1023).op('i32.and').i32(3).op('i32.shl').tee(at).mem('i32.load', CACHE);
@@ -66,7 +67,27 @@ export function helpers() {
   o.get(1).call(HELPERS.find).callIndirect(0).set(2).set(1);
   o.get(1).i64(-1).op('i64.ne').if(); keep(ODD, 1); keep(REGS, 2); o.i32(0).get(3).i64(8).op('i64.add').mem('i64.store', SP).end();
   o.br(top).end().end();
-  return [{ type: 1, body: c }, { type: 4, body: o }];
+  // back(came back to, rax, next, below) -> (rax, below): after a call that may have ended in an unusual way. `below`: the stack pointer
+  // during the call. Every call needs this, so it is written once; a browser that optimizes puts it into its callers by itself.
+  const b = new Body(4);
+  b.get(0).get(2).op('i64.ne').if().get(2).get(0).get(1).get(3).i64(8).op('i64.add').call(HELPERS.odd);
+  b.i32(0).mem('i64.load', REGS).set(1).i32(0).mem('i64.load', SP).i64(-8).op('i64.add').set(3).end().get(1).get(3);
+  // slot(address): the program's own functions have theirs in a list with a place for every 16th byte of code, where compilers
+  // start functions; the rotation makes any other address too large.
+  const s = new Body(1), k = s.local(I32);
+  if (map) {
+    s.get(0).op('i32.wrap_i64').i32(map.low).op('i32.sub').i32(4).op('i32.rotr').tee(k).i32(map.count).op('i32.lt_u').if();
+    s.get(k).i32(2).op('i32.shl').mem('i32.load', map.at).tee(k).if().get(k).op('return').end().end();
+  }
+  s.get(0).call(HELPERS.find);
+  return [{ type: 1, body: c }, { type: 4, body: o }, { type: 6, body: b }, { type: 1, body: s }];
+}
+// What is in table slot 0, where a call goes whose function has no slot yet: (as every function). Which one it is says the call
+// itself, in front of the address to come back to. So a call costs no question whether its function is there already.
+export function unmet() {
+  const c = new Body(5), to = c.local(I64), slot = c.local(I32), address = () => c.get(to);
+  c.get(0).op('i32.wrap_i64').mem('i64.load').tee(to).get(to).op('i32.wrap_i64').i32(-4).op('i32.add').mem('i32.load').op('i64.extend_i32_s', 'i64.add').set(to);
+  for (let k = 0; k < 5; k++) c.get(k); wanted(c, address, slot); return c.tailIndirect(0);
 }
 
 // Writes the same code with less of it: a value that is put away and wanted again at once stays where it is, and one that nobody
@@ -220,7 +241,7 @@ class Function_ {
       case 'jmpr': {
         this.push(i.a, 8); const t = this.keep(I64);
         this.save(i.saves);
-        if (i.good) { this.give(i, this.f.about(i), this.R[RSP]); this.slotOf(t); c.tailIndirect(0); } else this.away(t);
+        if (i.good) { this.give(i, this.f.about(i), this.R[RSP]); c.get(t).call(HELPERS.slot).tailIndirect(0); } else this.away(t);
         return true;
       }
       case 'switch': {
@@ -263,33 +284,24 @@ class Function_ {
   }
   // Going on at the address in t, with a stack or registers the caller does not expect: it finds them in memory.
   away(t) { this.c.i32(0).get(this.R[RSP]).mem('i64.store', REGS + RSP * 8).i32(0).get(t).mem('i64.store', ODD).i64(-1).i64(0).op('return'); }
-  // The table slot of the function at the address in t. The program's own functions have theirs in a list with a place
-  // for every 16th byte of code, where compilers start functions; the rotation makes any other address too large.
-  slotOf(t) {
-    const c = this.c, m = this.link.map;
-    if (!m) { c.get(t).call(HELPERS.find); return; }
-    const k = this.temp(I32), slot = this.temp(I32);
-    c.get(t).op('i32.wrap_i64').i32(m.low).op('i32.sub').i32(4).op('i32.rotr').tee(k).i32(m.count).op('i32.lt_u').if(I32);
-    c.get(k).i32(2).op('i32.shl').mem('i32.load', m.at).op('else').i32(0).end();
-    c.tee(slot).op('i32.eqz').if().get(t).call(HELPERS.find).set(slot).end().get(slot);
-  }
-  slotFor(to) { // the same for an address known now
+  slotFor(to) { // the table slot of a function to jump to
     const c = this.c, cell = this.link.cell(to);
     if (!cell) { c.i64(to).call(HELPERS.find); return; }
     const slot = this.temp(I32);
     c.i32(0).mem('i32.load', cell).tee(slot).op('i32.eqz').if(); wanted(c, () => c.i64(to), slot); c.set(slot).end().get(slot);
   }
-  call_(i) { const n = this.link.index(i.to); this.invoke(i, () => { if (n >= 0) this.c.near(n); else { this.slotFor(i.to); this.c.callIndirect(0); } }); }
-  callr_(i) { this.push(i.a, 8); const t = this.keep(I64); this.invoke(i, () => { this.slotOf(t); this.c.callIndirect(0); }); }
+  call_(i) {
+    const c = this.c, n = this.link.index(i.to);
+    this.invoke(i, () => { if (n >= 0) { c.near(n); return; } const cell = this.link.cell(i.to); if (cell) c.i32(0).mem('i32.load', cell); else c.i64(i.to).call(HELPERS.find); c.callIndirect(0); }); // slot 0, for "not yet": see unmet()
+  }
+  callr_(i) { this.push(i.a, 8); const t = this.keep(I64); this.invoke(i, () => { this.c.get(t).call(HELPERS.slot).callIndirect(0); }); }
   invoke(i, how) {
-    const c = this.c, g = this.f.about(i), sp = this.R[RSP], rax = this.R[RAX], below = this.temp(I64);
-    c.get(sp).i64(8).op('i64.sub').tee(below).op('i32.wrap_i64').i64(i.next).mem('i64.store');
+    const c = this.c, g = this.f.about(i), sp = this.R[RSP], rax = this.R[RAX], below = this.temp(I64), next = this.temp(I64);
+    c.get(sp).i64(-8).op('i64.add').tee(below).op('i32.wrap_i64').i64(i.next).tee(next).mem('i64.store');
     this.save(i.saves); this.give(i, g, below); how();
     if (g.open) {
-      const back = this.temp(I64);
-      c.set(rax).tee(back).i64(i.next).op('i64.ne').if();
-      c.i64(i.next).get(back).get(rax).get(sp).call(HELPERS.odd).i32(0).mem('i64.load', REGS + RSP * 8).set(sp);
-      this.load(((g.ruled ? 0 : i.live & ~SCRATCH & ~(1 << RSP)) | (1 << RAX)) >>> 0); c.end();
+      const kept = (g.ruled ? 0 : i.live & ~SCRATCH & ~(1 << RSP)) >>> 0, on = () => c.get(next).get(below).call(HELPERS.back).i64(8).op('i64.add').set(sp).set(rax);
+      if (!kept) on(); else { const back = this.temp(I64); c.set(rax).tee(back).get(next).op('i64.ne').if().get(back).get(rax); on(); this.load(kept); c.end(); } // it may have changed these on its way
     } else { if (g.writes & i.live & (1 << RAX)) c.set(rax); else c.op('drop'); c.op('drop'); }
     this.pending = null; this.top64 = null;
     for (let x = 0; x < 16; x++) if ((g.writes >>> 16) & (1 << x)) this.low[x] = null;
