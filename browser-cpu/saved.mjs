@@ -54,7 +54,7 @@ class Bundle { // a module of groups that come from several others
 const number = (b, p) => { let v = 0, s = 0, x; do { x = b[p++]; v |= (x & 127) << s; s += 7; } while (x & 128); return [v, p]; }; // -> a number as WebAssembly writes it, and where the next thing begins
 const kin = (o, n) => { const g = o.group(n); let from = n, to = n; while (from && o.group(from - 1) === g) from--; while (to + 1 < o.count && o.group(to + 1) === g) to++; return [from, to]; }; // the first and the last of its group
 
-const LONG = 600000, EACH = 65536, MOST = 3, MERGE = 128, WHOLE = 12, LOT = 512; // milliseconds; the most functions one module can have; milliseconds that round() may take modules apart; how many functions that came back by themselves are put together; see find(); see bundle()
+const LONG = 600000, EACH = 65536, MOST = 3, MERGE = 128, WHOLE = 12, LOT = 512, COMES = 8; // milliseconds; the most functions one module can have; milliseconds that round() may take modules apart; how many functions that came back by themselves are put together; see find(); see bundle(); see bring()
 export class Saved {
   constructor(machine, box = null) {
     this.m = machine; this.box = box; this.end = 0; this.cells = 0; this.pieces = 0; this.used = 0; machine.saved = this;
@@ -109,7 +109,7 @@ export class Saved {
   bring(o) { // the whole module comes from the file
     const { m } = this, code = this.code(o); if (!code) return false;
     if (o.first === undefined) { o.first = m.slot(); for (let k = 1; k < o.count; k++) m.slot(); } else this.stats.again++; o.asked = 0;
-    m.instantiate(code, o.first, { length: o.count, map: (f) => Array.from({ length: o.count }, (_, n) => f({ address: o.address(n) }, n)) }); free(code); m.stats.modules++; o.here = true; this.start(o, o.first); return true;
+    m.instantiate(code, o.first, { length: o.count, map: (f) => Array.from({ length: o.count }, (_, n) => f({ address: o.address(n) }, n)) }); free(code); m.stats.modules++; o.here = true; this.start(o, o.first); m.litter?.(o.code[1] * COMES); return true; // a start from the file translates nothing, so nothing else would ask Safari to clean up while it loads
   }
 
   // ---- code that has not run for a while. A program needs most of its functions only while it starts: of the 98,000 that 1.10 has used
