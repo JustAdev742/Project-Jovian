@@ -2,10 +2,10 @@
 // go-between has, and nowhere else. Datagrams go the same way, to the matches it knows. What a program sends to itself
 // never leaves its memory.
 import { redirect } from './redirect.mjs';
-import { CLOSE, DATA, END, FAILED, OPEN, PIECE, Ring, UDP, datagram, place } from './wire.mjs';
+import { CLOSE, DATA, END, FAILED, OPEN, PIECE, PLACE, Ring, UDP, datagram, place } from './wire.mjs';
 
 const ERROR = 0xffffffff, NONE = -1, INET = 2, STREAM = 1, DGRAM = 2, HOME = 0x0100007f; // HOME: 127.0.0.1
-const E = { BAD: 10022, WAIT: 10035, BUSY: 10036, NOT: 10038, LONG: 10040, OPTION: 10042, FAMILY: 10047, USED: 10048, NOWHERE: 10051, RESET: 10054, ALREADY: 10056, OPEN: 10057, SHUT: 10058, LATE: 10060, REFUSED: 10061, HOST: 11001 };
+const E = { STOPPED: 10004, BAD: 10022, WAIT: 10035, BUSY: 10036, NOT: 10038, LONG: 10040, OPTION: 10042, FAMILY: 10047, USED: 10048, NOWHERE: 10051, RESET: 10054, ALREADY: 10056, OPEN: 10057, SHUT: 10058, LATE: 10060, REFUSED: 10061, HOST: 11001 };
 const READ = 1, WRITE = 2, ACCEPT = 8, CONNECT = 16, OVER = 32; // what a program can ask to be told of
 const ROOM = 1 << 20; // so many bytes of datagrams wait for a program that is busy, and no more
 const NOTHING = new Uint8Array(0), text = new TextEncoder(), swap = (n) => ((n & 255) << 8) | ((n >> 8) & 255);
@@ -33,11 +33,11 @@ export class Net {
     this.heard = Atomics.load(this.bell.cells, this.bell.at); let any = false, r;
     while ((r = this.back.take())) {
       any = true; const s = this.open.get(r.id); if (!s) continue;
-      if (s.kind === DGRAM) { if (r.kind === DATA) { const { ip, port, data } = place(r.data); if (s.size + data.length <= ROOM) this.came(s, data, [ip, port]); } else if (r.kind !== OPEN) { this.open.delete(r.id); s.id = 0; } continue; }
+      if (s.kind === DGRAM) { if (r.kind === DATA) { if (r.data.length < PLACE) continue; const { ip, port, data } = place(r.data); if (s.size + data.length <= ROOM) this.came(s, data, [ip, port]); } else if (r.kind !== OPEN) { this.open.delete(r.id); s.id = 0; } continue; }
       if (r.kind === OPEN) { s.state = 'open'; this.tell(s, CONNECT); this.tell(s, WRITE); }
       else if (r.kind === DATA) this.came(s, r.data);
       else if (r.kind === END || r.kind === CLOSE) { this.end(s); if (r.kind === CLOSE) this.open.delete(r.id); }
-      else if (r.kind === FAILED) { const code = new DataView(r.data.buffer).getUint32(0, true); this.open.delete(r.id); if (s.state === 'going') { s.state = 'failed'; s.error = code; this.tell(s, CONNECT, code); } else { s.parts = []; s.size = 0; this.end(s, code); } }
+      else if (r.kind === FAILED) { const code = r.data.length < 4 ? E.RESET : new DataView(r.data.buffer).getUint32(0, true); this.open.delete(r.id); if (s.state === 'going') { s.state = 'failed'; s.error = code; this.tell(s, CONNECT, code); } else { s.parts = []; s.size = 0; this.end(s, code); } }
     }
     return any;
   }
@@ -55,7 +55,7 @@ export class Net {
   }
   send(s, data) {
     if (s.other) { if (!s.other.gone) this.came(s.other, data.slice()); return; }
-    for (let k = 0; k < data.length; k += PIECE) this.out.push(s.id, DATA, data.subarray(k, k + PIECE));
+    for (let k = 0; k < data.length; k += PIECE) if (!this.out.push(s.id, DATA, data.subarray(k, k + PIECE))) { this.open.delete(s.id); this.end(s, E.RESET); return; } // nobody takes it any more
   }
   // A port the program chose itself: there others may speak first. The carrier hears of it when this tab can run a match.
   waits(s) { if (!s.id && this.w.host.match) { s.id = this.next++; this.open.set(s.id, s); this.out.push(s.id, OPEN, text.encode(`${UDP} ${s.port}`)); } }
@@ -95,14 +95,14 @@ function socket(family, kind) {
   const n = net(this); if (!n) return this.fail(10050, NONE); if (!n.started) return this.fail(10093, NONE); if (this.exe.size > 1 << 24) n.lead(); if (family !== INET && family) return this.fail(E.FAMILY, NONE);
   if (kind !== STREAM && kind !== DGRAM) return this.fail(10044, NONE); return this.handle(n.make(kind));
 }
-const canRead = (s) => (s.queue ? s.queue.length > 0 : s.parts.length > 0 || s.over), canWrite = (s) => (s.kind === DGRAM ? true : s.state === 'open' && !s.shut);
+const canRead = (s) => (s.queue ? s.queue.length > 0 : s.parts.length > 0 || s.over), canWrite = (s) => (s.kind === DGRAM ? true : s.state === 'open' && !s.shut), failed = (s) => s.state === 'failed', LOOKS = [canRead, canWrite, failed];
 function receive(n, s, p, room, flags, from, length) {
   if (s.kind === STREAM && s.state !== 'open') return this.fail(E.OPEN, ERROR);
   if (s.kind === DGRAM && !s.bound) return this.fail(E.BAD, ERROR);
-  const ready = () => (canRead(s) ? true : undefined); let value = ready();
+  const ready = () => (canRead(s) || s.gone ? true : undefined); let value = ready();
   if (!value) { if (!s.block) return this.fail(E.WAIT, ERROR); value = until(this, ready, patience(s, LATE), 'data from the network'); }
   return then(value, (some) => {
-    if (!some) return this.fail(E.LATE, ERROR);
+    if (s.gone) return this.fail(E.STOPPED, ERROR); if (!some) return this.fail(E.LATE, ERROR);
     if (s.kind === DGRAM) { const d = s.parts[0]; if (!(flags & 2)) { s.parts.shift(); s.size -= d.data.length; if (s.parts.length) n.tell(s, READ); } this.m.bytes.set(d.data.subarray(0, room), p); putAddress(this, from, length, d.from); return d.data.length > room ? this.fail(E.LONG, ERROR) : d.data.length; }
     if (!s.size) return s.error ? this.fail(s.error, ERROR) : 0;
     const d = n.read(s, room, flags & 2); this.m.bytes.set(d, p); return d.length;
@@ -127,18 +127,18 @@ export const NETWORK = {
   }),
   listen: about(function (n, s) { if (s.kind !== STREAM) return this.fail(10045, ERROR); if (!s.bound) return this.fail(E.BAD, ERROR); if (!s.queue) { s.queue = []; n.ports.set(s.port, s); } return 0; }),
   accept: about(function (n, s, p, length) {
-    if (!s.queue) return this.fail(E.BAD, NONE); const ready = () => s.queue.shift(); let o = ready();
+    if (!s.queue) return this.fail(E.BAD, NONE); const ready = () => s.queue.shift() ?? (s.gone ? NOTHING : undefined); let o = ready();
     if (!o) { if (!s.block) return this.fail(E.WAIT, NONE); o = until(this, ready, Infinity, 'somebody to connect'); }
-    return then(o, (o) => { if (s.queue.length) n.tell(s, ACCEPT); putAddress(this, p, length, o.peer); return this.handle(o); });
+    return then(o, (o) => { if (o === NOTHING) return this.fail(E.STOPPED, NONE); if (s.queue.length) n.tell(s, ACCEPT); putAddress(this, p, length, o.peer); return this.handle(o); });
   }, NONE),
   connect: about(function (n, s, p, length) {
     const at = address(this, p, length); if (!at) return this.fail(length < 16 ? 10014 : E.FAMILY, ERROR);
     if (s.kind === DGRAM) { s.peer = at; if (!s.bound) { n.take(s); n.ports.set('u' + s.port, s); } return 0; }
     if (s.queue) return this.fail(E.BAD, ERROR); if (s.state === 'open') return this.fail(E.ALREADY, ERROR); if (s.state === 'going') return this.fail(10037, ERROR);
     if (!at[1]) return this.fail(10049, ERROR);
-    n.connect(s, at[0] || HOME, at[1]); const ready = () => (s.state === 'going' ? undefined : s.state);
+    n.connect(s, at[0] || HOME, at[1]); const ready = () => (s.gone ? 'gone' : s.state === 'going' ? undefined : s.state);
     if (!s.block) return this.fail(E.WAIT, ERROR);
-    return then(until(this, ready, Infinity, 'a connection'), (state) => { if (state === 'open') return 0; const code = s.error; s.error = 0; s.state = 'new'; return this.fail(code, ERROR); });
+    return then(until(this, ready, Infinity, 'a connection'), (state) => { if (state === 'open') return 0; if (state === 'gone') return this.fail(E.STOPPED, ERROR); const code = s.error; s.error = 0; s.state = 'new'; return this.fail(code, ERROR); });
   }),
   send: about(function (n, s, p, length) {
     if (s.kind === DGRAM) return sendTo.call(this, n, s, p, length, 0, 0, 0);
@@ -177,8 +177,11 @@ export const NETWORK = {
     const sets = [reads, writes, faults].map((p) => (p ? Array.from({ length: Math.min(this.u32(p), 64) }, (_, k) => this.u64(p + 8 + k * 8)) : []));
     if (!sets.some((l) => l.length)) return this.fail(E.BAD, ERROR);
     const all = sets.map((l) => l.map((h) => [h, this.handles.get(h)])); if (all.some((l) => l.some(([, s]) => !s?.socket))) return this.fail(E.NOT, ERROR);
-    const tests = [canRead, canWrite, (s) => s.state === 'failed'], ready = () => { const found = all.map((l, k) => l.filter(([, s]) => tests[k](s))); return found.some((l) => l.length) ? found : undefined; };
+    const ready = () => { // asked each time the turn passes on, so it makes no lists before there is something
+      for (let k = 0; k < 3; k++) for (let j = 0; j < all[k].length; j++) { const s = all[k][j][1]; if (s.gone) return ERROR; if (LOOKS[k](s)) return all.map((l, k) => l.filter(([, s]) => LOOKS[k](s))); } return undefined;
+    };
     return then(until(this, ready, ms, 'the network (select)'), (found) => {
+      if (found === ERROR) return this.fail(E.NOT, ERROR); // one of them was closed meanwhile
       let total = 0; [reads, writes, faults].forEach((p, k) => { if (!p) return; const l = found?.[k] ?? []; this.set32(p, l.length); l.forEach(([h], j) => this.set64(p + 8 + j * 8, h)); total += l.length; }); return total;
     });
   },
