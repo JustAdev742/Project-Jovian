@@ -3,9 +3,9 @@
 // next time the game starts from here alone. The pieces come from the player's own computer (lend.mjs), or from the copy
 // in their own Google Drive (vault.mjs), never from Nova.
 //
-// The program's side is worker.mjs. It asks in two ways: a thread that can wait gets a message back, and where nothing
-// can go on without the bytes, the worker sleeps until they lie in shared memory.
-import { PIECE, RAW, Pack, inflate, kept, place, reading, sound, whole } from '../pack.mjs';
+// The program's side is worker.mjs, and what lies between the two is hatch.mjs.
+import { PIECE, RAW, Pack, kept, place, reading, sound, whole } from '../pack.mjs';
+import { serve, unpack } from './hatch.mjs';
 
 const MANY = 40, CALM = 5, SAFE = 8 << 20, LIST = 0xffffffff, HEAD = 12; // MANY, CALM: how many pieces are asked for ahead, and during a match. SAFE: after so many bytes they are safely on the disk
 const slurp = async (dir, name) => (await (await dir.getFileHandle(name)).getFile()).text();
@@ -73,31 +73,15 @@ async function heard(b) {
 let done = false; function finished() { if (done) return; done = true; keep(); tell(true); send({ done: true }); postMessage({ complete: true }); }
 
 // ---- the program's side
-const gap = []; // pieces that a match doesn't need, asked for when there was no computer to ask: empty pictures, as in a small copy
-async function read({ file, from, to }) {
-  const first = file.first + Math.floor(from / PIECE), last = file.first + Math.floor((to - 1) / PIECE), held = new Map();
-  await Promise.all(Array.from({ length: Math.max(0, last - first + 1) }, async (_, k) => { const n = first + k; if (has(n)) return; if (!near.has(n) && (keeps[n] || linked)) await want(n); if (near.has(n)) held.set(n, near.get(n)); else if (!has(n)) gap.push(n); }));
-  if (!held.size) { const b = pack.read(file, from, to); pack.gaps.length = 0; return b; }
-  const out = new Uint8Array(to - from), one = new Uint8Array(PIECE);
-  for (let n = first; n <= last; n++) { // some of it is only in memory
-    const at = (n - file.first) * PIECE, size = Math.min(PIECE, file.size - at), h = held.get(n), low = Math.max(from, at), high = Math.min(to, at + size);
-    if (h) unpacked(h, one.subarray(0, size)); else pack.piece(n, size, one); out.set(one.subarray(low - at, high - at), low - from);
-  }
-  pack.gaps.length = 0; return out;
+async function bring(n, size, room, at) {
+  if (!has(n) && !near.has(n) && (keeps[n] || linked)) await want(n); const p = near.get(n) ?? (has(n) ? pack.part(n, size) : null); if (p) { unpack(room, p, at, size); return; }
+  room.bytes.fill(0, at, at + size); gaps(n); // a piece that a match doesn't need, asked for when there was no computer to ask: an empty picture, as in a small copy
 }
-function unpacked({ bytes, raw }, out) { if (raw) out.set(bytes); else if (inflate(bytes, out) !== out.length) throw new Error('a piece of the game arrived damaged'); }
-function serve(port, tray) {
-  const cells = new Int32Array(tray, 0, 4), room = new Uint8Array(tray, 16);
-  port.onmessage = async ({ data: q }) => {
-    let bytes = null, wrong = ''; try { bytes = await read(q); } catch (e) { wrong = e.message; } const gaps = gap.splice(0);
-    if (!q.sync) { port.postMessage({ id: q.id, bytes, wrong, gaps }, bytes ? [bytes.buffer] : []); return; }
-    if (bytes) room.set(bytes); if (gaps.length) port.postMessage({ gaps }); Atomics.store(cells, 0, bytes ? 1 : 2); Atomics.notify(cells, 0);
-  };
-}
+let gaps = null;
 
 let row = Promise.resolve(); const failed = (e) => { linked = false; postMessage({ failed: e.name === 'QuotaExceededError' ? 'room' : /access|lock|modif/i.test(`${e.name} ${e.message}`) ? 'the saved game is open in another tab' : e.message }); };
 self.onmessage = ({ data: m }) => {
-  if (m.port) { serve(m.port, m.tray); return; } if (m.playing !== undefined) { playing = m.playing; return; } if (m.program) { program = m.program; many = m.ahead ?? MANY; group = m.group ?? 1; return; }
+  if (m.port) { gaps = (n) => m.port.postMessage({ gaps: [n] }); serve(m.port, bring); return; } if (m.playing !== undefined) { playing = m.playing; return; } if (m.program) { program = m.program; many = m.ahead ?? MANY; group = m.group ?? 1; return; }
   if (m instanceof ArrayBuffer) { row = row.then(() => heard(m)).catch(failed); return; }
   if (m.none) { for (const n of m.none) { asked.delete(n); const l = waits.get(n); waits.delete(n); for (const w of l ?? []) w.yes(); } fill(); return; } // the other side doesn't have these either: they stay empty
   if (m.lost) { linked = false; asked.clear(); coming = null; next = rest = 0; try { keep(); } catch { full = true; } if (waits.size) postMessage({ needs: true }); return; }

@@ -2,6 +2,8 @@
 // page/vault.mjs and their workers are the real ones; Google's server is a stand-in here (fake-drive.mjs). All files are made up here.
 //   new Worker('../test/drive.mjs', { type: 'module' }).onmessage = (m) => console.log(m.data)
 import { PIECE, Pack, count, kept, remove, saved, wanted } from '../pack.mjs';
+import { part } from '../inflate.mjs';
+import { Hatch } from '../page/hatch.mjs';
 import { drive } from '../page/drive.mjs'; import { draw, store } from '../page/vault.mjs'; import { FakeDrive } from './fake-drive.mjs';
 
 const wrong = []; let seen = 0; const is = (what, a, b = true) => { seen++; const [x, y] = [JSON.stringify(a), JSON.stringify(b)]; if (x !== y) wrong.push(`${what}: ${x?.slice(0, 200)} instead of ${y?.slice(0, 200)}`); };
@@ -16,11 +18,11 @@ const place = (batch = 4) => Object.assign(drive(google.token), { most: batch })
 const save = (to, replace, more) => new Promise((yes) => { const all = [], s = store(to, what(), (m) => { all.push(m); more?.(m, s); if (m.done || m.wrong || m.closed || m.other) yes({ ...m, all }); }, replace); setTimeout(() => yes({ late: true, all }), 25000); });
 function play(from) { // the other device
   const p = { said: [], game: null, complete: false }, s = draw(from, PROGRAM, (m) => { if (m.game) p.game = m.game; else if (m.complete) p.complete = true; else if (m.away) p.away = true; else if (m.back) p.back = true; else if (m.wrong) p.said.push(m.wrong); else if (m.closed) p.closed = true; });
-  const port = new MessageChannel(), asked = new Map(); let id = 0; port.port1.onmessage = ({ data: m }) => { const q = asked.get(m.id); asked.delete(m.id); if (m.bytes) q?.yes(m.bytes); else q?.no(new Error(m.wrong)); }; s.worker.postMessage({ port: port.port2, tray: new SharedArrayBuffer(16 + (1 << 22)) }, [port.port2]);
-  p.read = (f, a, z) => new Promise((yes, no) => { asked.set(++id, { yes, no }); port.port1.postMessage({ id, file: { first: f.first, size: f.size }, from: a, to: z }); }); p.stop = async () => { s.stop(); await sleep(700); }; return p;
+  const port = new MessageChannel(), hatch = new Hatch(port.port1, 24, { patience: 10000 }); port.port1.onmessage = ({ data: m }) => { if (!m.gaps) hatch.heard(m); }; s.worker.postMessage({ port: port.port2 }, [port.port2]);
+  p.read = async (f, a, z) => { const b = await hatch.soon(f, a, z - a); if (b) return b; const out = new Uint8Array(z - a); hatch.read(f, a, out); return out; }; p.stop = async () => { s.stop(); await sleep(700); }; return p;
 }
 const same = (f, from, to, got) => { const b = files.find(([p]) => p === f.path)[1]; return !!got && got.length === to - from && got.every((v, k) => v === b[from + k]); };
-async function whole(name) { const s = await saved(); is(`${name}: whole`, !!s?.complete); if (!s?.complete) return; const pack = await Pack.open(); let bad = 0; for (const f of s.list.files) { const w = wanted(f, 1); for (let n = 0; n < count(f.size); n++) if (!w || w[n]) { const a = n * PIECE, z = Math.min(f.size, a + PIECE); if (!same(f, a, z, pack.read(f, a, z))) bad++; } } pack.data.close(); is(`${name}: every byte`, bad, 0); }
+async function whole(name) { const s = await saved(); is(`${name}: whole`, !!s?.complete); if (!s?.complete) return; const pack = await Pack.open(); let bad = 0; for (const f of s.list.files) { const w = wanted(f, 1); for (let n = 0; n < count(f.size); n++) if (!w || w[n]) { const a = n * PIECE, z = Math.min(f.size, a + PIECE); if (!same(f, a, z, part(pack, f, a, z))) bad++; } } pack.data.close(); is(`${name}: every byte`, bad, 0); }
 const names = () => [...google.all.values()].map((f) => f.name.split(' ')[0]).sort().join(' ').replace(/(pack )+pack/, 'packs');
 
 async function test() {
