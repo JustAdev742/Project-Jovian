@@ -31,6 +31,8 @@ device nobody signs in to anything: it opens the page and presses Play, and the 
    Keep the link to yourself, and use it again if the browser forgets.
 3. Set `NOVA_GOOGLE_SECRET` to the client secret from Google. It is needed here, because the server fetches the logins.
 4. On that computer: choose the Fortnite folder, **Save a copy to my Google Drive**, connect Google once, and save.
+   Keep the window open until it says “It’s saved”. If it was closed too early, choose the same folder again and press **Save it**: what is
+   there already stays, and only the rest is sent.
 5. **Your devices** shows a code to scan or type on another device. It works once, for ten minutes. There is room for five devices, and
    **Remove** shuts one out again.
 
@@ -49,6 +51,10 @@ While the Google project is in testing, Google ends the connection after seven d
   right it asks for is `drive.file`: the files that it made itself. It can't see anything else in the Drive.
 - `browser-cpu/page/vault.mjs`: saves (what the game reads first goes first, and it goes on where it stopped) and plays (what the
   game waits for comes first, the rest while it runs).
+- A half copy of the same game is always continued, also when the folder has a file more or less than before: `index` names the list that
+  its numbers belong to, and the pieces get new numbers. Only a copy of another game asks before it is replaced.
+- A refusal by Google (400, 404, 410) is tried four times and then shown with its reason. No answer, or "too many requests", is tried until it works.
+- `/play/game/` tells the page which version the server has. A browser that shows an old page from its memory loads the new one, once.
 - The sign-in lasts about an hour. It is only needed while something is loaded or saved; a device that has the whole game doesn't need it.
 - On a page that isn't private it uses Google's sign-in that returns the login in the address (`response_type=token`), because it works without a secret and without
   a script of Google's on the page. Google now recommends the way with a code instead. The page checks that the answer
