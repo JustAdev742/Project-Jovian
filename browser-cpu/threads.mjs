@@ -4,15 +4,19 @@
 //
 // Only one thread of a core runs at any moment, so what a core has to itself needs no lock. What a thread has to itself, its
 // registers and the block that gs points at, lies at a fixed place in memory and is exchanged when the turn passes on.
-import { BASE, now as time } from './core.mjs';
+import { BASE, CELL, now as time } from './core.mjs';
 import { THREAD, OWN, OWNS } from './decode.mjs';
 import { FPU, FPU_SIZE } from './rare.mjs';
 import { REGS, XMMS } from './translate.mjs';
 
 export const BEGAN = BASE + 0x3c0; // when the running thread got its turn, in milliseconds: for functions in WebAssembly that look at the clock
-const SAVED = [[REGS, XMMS + 256 - REGS], [THREAD, 0x100], [OWN, OWNS * 8], [FPU, FPU_SIZE]]; // [where, how many bytes]
+// Where each of these is in the block that a thread has for them while another one runs, and how large that block is.
+export const KEPT = { REGS: 0, THREAD: 0x200, FPU: 0x300, OWN: 0x400 }, BLOCK = KEPT.OWN + OWNS * 8;
+const SHIFT = Math.round(time() - performance.now()); // how far the clock of all cores is ahead of this one's
 const AIR = 2; // milliseconds after which the browser gets a moment, when it has something to finish for a thread
 export const TURN = 8; // milliseconds after which a thread that only looks at the clock or spins must let others go first
+
+const ITS_TURN = () => 0;
 
 export class Ended extends Error { constructor(code) { super('the thread ended with ' + code); this.code = code; } }
 
@@ -20,16 +24,17 @@ export class Threads {
   // idle(milliseconds): called when every thread waits; returns when that time has passed or when something happened.
   // due(): when the program expects something by itself (a timer), as a time of performance.now(), or Infinity.
   // away(milliseconds): the same as a promise, for when the browser itself has something to finish. breathe(): lets it do so.
-  constructor(machine, { idle, due = () => Infinity, away = (ms) => new Promise((r) => { setTimeout(r, ms); }), breathe = () => new Promise((r) => { setTimeout(r); }) }) {
-    this.m = machine; this.idle = idle; this.due = due; this.away = away; this.breathe = breathe; this.out = 0; this.aired = 0; this.heard = null; this.waited = new Map(); // waited: milliseconds, by reason, that threads waited for the browser
+  // room(bytes) -> address of memory that is all zero, for what a thread keeps while another one runs; drop(address): it is not needed any more.
+  constructor(machine, { idle, due = () => Infinity, away = (ms) => new Promise((r) => { setTimeout(r, ms); }), breathe = () => new Promise((r) => { setTimeout(r); }), room = (n) => machine.reserve(n), drop = () => {} }) {
+    this.m = machine; this.idle = idle; this.due = due; this.away = away; this.breathe = breathe; this.room = room; this.drop = drop; this.out = 0; this.aired = 0; this.heard = null; this.waited = new Map(); // waited: milliseconds, by reason, that threads waited for the browser
     this.quiet = null; this.busy = () => {}; // with other cores: says that this one is about to sleep, and that it no longer does
     this.guest = () => false; // whether the browser does something beside the program that needs it to breathe
-    this.all = []; this.now = null; this.last = -1; this.began = 0; this.turns = 0; this.idled = 0; // idled: milliseconds in which no thread could go on
+    this.all = []; this.now = null; this.last = -1; this.began = this.seen = 0; this.turns = 0; this.idled = 0; // seen: the clock when a thread was last looked for; idled: milliseconds in which none could go on
   }
 
   // A new thread. body() -> promise of the number it ends with; it is called on the thread itself.
   add(id, body, held = () => 0) {
-    const t = { id, body, held, code: 259, over: false, resume: null, ready: null, until: Infinity, value: undefined, saved: SAVED.map(([, n]) => new Uint8Array(n)), why: '' };
+    const t = { id, body, held, code: 259, over: false, resume: null, ready: null, until: Infinity, value: undefined, fail: null, error: null, at: this.room(BLOCK), why: '' };
     this.all.push(t); return t;
   }
 
@@ -41,9 +46,9 @@ export class Threads {
       this.serve?.();
       const t = this.pick() ?? await this.rest();
       if (!t) continue; this.m.look(); // rest() may have found it just now, after another core made the memory larger
-      this.enter(t); this.turn?.(); this.began = performance.now(); this.m.view.setFloat64(BEGAN, time(), true); this.turns++;
+      this.enter(t); this.turn?.(); this.began = this.seen; this.m.view.setFloat64(BEGAN, this.seen + SHIFT, true); this.turns++;
       const paused = new Promise((go) => { this.paused = go; });
-      if (t.body) this.begin(t); else { const go = t.resume, value = t.value; t.resume = t.ready = null; t.value = undefined; go(value); }
+      if (t.body) this.begin(t); else { const { resume, fail, value, error } = t; t.resume = t.fail = t.ready = t.error = null; t.value = undefined; if (error) fail(error.what); else resume(value); }
       await paused;
       if (this.error) throw this.error;
     }
@@ -52,23 +57,24 @@ export class Threads {
   begin(t) {
     const body = t.body; t.body = null;
     body().then((code) => { t.code = Number(code); }, (e) => { if (e instanceof Ended) t.code = e.code; else { this.error = e; e.thread = t; } })
-      .finally(() => { t.over = true; if (!this.error) this.all = this.all.filter((o) => o !== t || o === this.all[0]); this.paused(); });
+      .finally(() => { t.over = true; this.drop(t.at); if (!this.error) this.all = this.all.filter((o) => o !== t || o === this.all[0]); this.paused(); });
   }
   enter(t) {
-    if (this.now === t) return;
-    SAVED.forEach(([at, n], k) => { if (this.now) this.now.saved[k].set(this.m.bytes.subarray(at, at + n)); this.m.bytes.set(t.saved[k], at); });
-    this.now = t;
+    const was = this.now; if (was === t) return; this.now = t;
+    const { bytes, cells } = this.m, own = Math.min(OWNS, cells[CELL.SLOTS]) * 8; let p = was?.at; // no more of its own values than there are numbers for them
+    if (was && !was.over) { bytes.copyWithin(p, REGS, XMMS + 256); bytes.copyWithin(p + KEPT.THREAD, THREAD, THREAD + 0x100); bytes.copyWithin(p + KEPT.FPU, FPU, FPU + FPU_SIZE); bytes.copyWithin(p + KEPT.OWN, OWN, OWN + own); }
+    p = t.at; bytes.copyWithin(REGS, p, p + KEPT.THREAD); bytes.copyWithin(THREAD, p + KEPT.THREAD, p + KEPT.FPU); bytes.copyWithin(FPU, p + KEPT.FPU, p + KEPT.FPU + FPU_SIZE); bytes.copyWithin(OWN, p + KEPT.OWN, p + KEPT.OWN + own);
   }
 
   // The next thread that can go on, in turn.
   pick() {
-    const n = this.all.length, now = performance.now();
+    const n = this.all.length, now = this.seen = performance.now();
     for (let k = 1; k <= n; k++) {
       const at = (this.last + k) % n, t = this.all[at];
       if (t.over || t.held() > 0) continue;
       if (t.body) { this.last = at; return t; }
       if (!t.ready) continue;
-      const value = t.ready();
+      let value; try { value = t.ready(); } catch (what) { t.error = { what }; this.last = at; return t; } // that is for the one who waits, and not the end of all the others
       if (value !== undefined) t.value = value; else if (now < t.until) continue; else t.value = undefined;
       this.last = at; return t;
     }
@@ -97,7 +103,7 @@ export class Threads {
   }
   leave(ready, ms, why) {
     const t = this.now; t.ready = ready; t.until = ms === Infinity ? Infinity : performance.now() + ms; t.why = why;
-    return new Promise((go) => { t.resume = go; this.paused(); });
+    return new Promise((go, fail) => { t.resume = go; t.fail = fail; this.paused(); });
   }
   // For what the browser does by itself, such as the end of a picture: only the thread that asked waits, the others go on.
   outside(promise, why = '') {
@@ -106,8 +112,13 @@ export class Threads {
     promise.then((value) => done({ value }), (error) => done({ error }));
     return this.leave(() => got, Infinity, why).then((r) => { if (r.error) throw r.error; return r.value; });
   }
-  // Lets the others go first, if there are any and this one has had its turn.
-  yield(always = false) { return this.all.length > 1 && (always || performance.now() - this.began > TURN) ? this.leave(() => 0, 0, 'its turn') : 0; }
+  // Lets the others go first, if there are any and this one has had its turn. One that is alone begins a new turn: until then
+  // whoever looks at the clock comes here each time, instead of reading it in WebAssembly.
+  yield(always = false) {
+    if (this.all.length > 1 ? always : false) return this.leave(ITS_TURN, 0, 'its turn');
+    const now = performance.now(); if (now - this.began <= TURN) return 0; if (this.all.length > 1) return this.leave(ITS_TURN, 0, 'its turn');
+    this.began = now; this.m.view.setFloat64(BEGAN, now + SHIFT, true); return 0;
+  }
 }
 
 // Calls `then` with the value now, or once it is there.

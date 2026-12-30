@@ -204,4 +204,4 @@ export class Common {
   window(id, width, height) { const c = this.c, at = CELL.VIEWS; let k = 0; while (k < 8 && c[at + k * 3] !== id) k++; if (k === 8) { k = 0; while (k < 7 && c[at + k * 3]) k++; } c[at + k * 3 + 1] = width; c[at + k * 3 + 2] = height; Atomics.store(c, at + k * 3, width ? id : 0); }
   view(id) { const c = this.c, at = CELL.VIEWS; for (let k = 0; k < 8; k++) if (id && Atomics.load(c, at + k * 3) === id) return { id, width: c[at + k * 3 + 1], height: c[at + k * 3 + 2] }; return undefined; }
 }
-export { MOST };
+export { FIRST, MOST, THINGS };

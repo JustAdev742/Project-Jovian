@@ -4,12 +4,12 @@ import { JUMPS } from './jumps.mjs';
 import { free, litter } from './tidy.mjs';
 import { turns } from './turns.mjs';
 import { CELL, CORE, COUNT, LEFT, MANY, PROCESS, Stop, now } from './core.mjs';
-import { CALL, Common, doze, KIND, LATER, LIFE, THING, USE } from './common.mjs';
+import { CALL, Common, doze, FIRST, KIND, LATER, LIFE, THING, THINGS, USE } from './common.mjs';
 import { THREAD, OWN, OWNS } from './decode.mjs';
 import { Modules } from './modules.mjs';
 import { PAUSES } from './machine.mjs';
 import { FAULT, ODD, REGS, XMMS } from './translate.mjs';
-import { BEGAN, Ended, TURN, Threads, after } from './threads.mjs';
+import { BEGAN, Ended, KEPT, TURN, Threads, after } from './threads.mjs';
 import { F64, I32 } from './wasm.mjs';
 import { MORE, ORDINALS, SCREEN, SYSTEM_WAITS, frame } from './system.mjs';
 import { NETWORK, NETWORK_WAITS } from './network.mjs';
@@ -77,7 +77,7 @@ export class Windows {
     this.kin = (o, id) => bridge(this, o, id); this.libraries = new Map(); this.unstarted = []; // DLLs from the program's own folder
     if (CORE) this.windows = { get: (id) => this.common.view(id), values: () => [], size: 0 };
     this.began = performance.now(); this.sound = host.sound ? new Desk(host.sound) : null; // where its voices are, see mixer.mjs
-    this.threads = new Threads(machine, { idle: (ms, bell) => this.idle(ms, bell), away: (ms, bell) => this.away(ms, bell), breathe: host.breathe, due: () => { let soon = Infinity; for (const t of this.timers.values()) soon = Math.min(soon, t.next); return soon; } });
+    this.threads = new Threads(machine, { idle: (ms, bell) => this.idle(ms, bell), away: (ms, bell) => this.away(ms, bell), breathe: host.breathe, room: (n) => this.allocate(n, true), drop: (p) => this.release(p), due: () => { let soon = Infinity; for (const t of this.timers.values()) soon = Math.min(soon, t.next); return soon; } });
     machine.fresh = PAUSES && !JUMPS; machine.litter = litter; // Safari: little call stack, and it hardly ever cleans up (tidy.mjs)
     this.threads.guest = () => (this.gpu?.compiling ?? 0) > 0;
     if (MANY) { const { common: c, threads: t } = this; t.quiet = () => c.quiet(); t.busy = () => c.busy(); t.waiting = () => c.waiting() || machine.cells[CELL.NEWS] !== c.heard; t.serve = () => this.tend(); machine.lacks = (index) => this.adopt(index); }
@@ -210,7 +210,7 @@ export class Windows {
     const done = (value) => { m.view.setBigInt64(p + CALL.REGS, BigInt.asIntN(64, BigInt(value ?? 0)), true); m.cells[w + CALL.ERROR] = this.i32(THREAD + 0x68); Atomics.store(m.cells, w, 2); if ((Atomics.load(m.cells, CELL.IDLE) >> from) & 1) common.ring(from); };
     if (m.waits.has(run)) {
       const t = this.threads.add(id, async () => { const value = await given(); m.bytes.copyWithin(p + CALL.OWN, OWN, OWN + OWNS * 8); done(value); return 0; });
-      this.dress(t, k); t.saved[0].set(m.bytes.subarray(p + CALL.REGS, p + CALL.REGS + 0x200)); t.saved[2].set(m.bytes.subarray(p + CALL.OWN, p + CALL.OWN + OWNS * 8)); new DataView(t.saved[1].buffer).setInt32(0x68, c[w + CALL.ERROR], true); return;
+      this.dress(t, k); m.bytes.copyWithin(t.at + KEPT.REGS, p + CALL.REGS, p + CALL.REGS + 0x200); m.bytes.copyWithin(t.at + KEPT.OWN, p + CALL.OWN, p + CALL.OWN + OWNS * 8); this.set32(t.at + KEPT.THREAD + 0x68, m.cells[w + CALL.ERROR]); return;
     }
     const kept = m.bytes.slice(REGS, REGS + 0x200), error = this.i32(THREAD + 0x68), was = this.acting;
     m.bytes.copyWithin(REGS, p + CALL.REGS, p + CALL.REGS + 0x200); this.set32(THREAD + 0x68, c[w + CALL.ERROR]); this.acting = { id, k };
@@ -270,7 +270,7 @@ export class Windows {
     return this.dress(t, k);
   }
   dress(t, k) { // gives a thread what gs points at
-    const p = this.common.life(k), c = this.m.cells, gs = new DataView(t.saved[1].buffer), put = (at, v) => gs.setBigInt64(at, BigInt(v), true); t.k = k; t.low = c[p + LIFE.LOW] >>> 0; t.stack = c[p + LIFE.STACK] >>> 0;
+    const p = this.common.life(k), c = this.m.cells, put = (at, v) => this.set64(t.at + KEPT.THREAD + at, v); t.k = k; t.low = c[p + LIFE.LOW] >>> 0; t.stack = c[p + LIFE.STACK] >>> 0;
     put(8, t.stack + 4096); put(0x10, t.low); put(0x30, THREAD); put(0x40, 4); put(0x48, t.id); put(0x58, c[p + LIFE.LIST] >>> 0); put(0x60, PROCESS); return t;
   }
   // Which core a new thread lives on: drawing has one, together with the graphics card, and everything that helps shares the
@@ -482,7 +482,7 @@ const SORTS = ['', 'an event', 'an event', 'a semaphore', 'a mutex', 'a thread']
 function wait(h, ms) {
   const { common } = this, id = this.me.id, p = common.at(h);
   if (!p) { if (h === -1) return after(this.threads.wait(() => undefined, forever(ms), 'waiting for the program itself'), () => 258); if (CORE) return this.far(); return this.handles.has(h) ? 0 : this.fail(BAD_HANDLE, 0xffffffff); }
-  if (common.take(p, id)) return 0; if (!ms) return 258;
+  if (common.take(p, id)) return 0; if (!ms) return after(this.threads.yield(), () => (common.take(p, id) ? 0 : 258)); // one that only looks, over and over, lets others go first when its turn is over
   return after(this.threads.wait(() => (common.take(p, id) ? 0 : undefined), forever(ms), `waiting for ${SORTS[this.m.cells[p]]} (${h})`), (v) => v ?? 258);
 }
 function waitMany(n, list, all, ms) {
@@ -509,6 +509,22 @@ const taken = MANY ? (answer) => (c) => { // a lock that is free, or that this t
   at(c, 1).mem('i64.load', 16).op('i64.eqz'); at(c, 1).mem('i64.load', 16).i32(0).mem('i64.load', THREAD + 0x48).op('i64.eq', 'i32.or').if();
   at(c, 1).i32(0).mem('i64.load', THREAD + 0x48).mem('i64.store', 16); at(c, 1); at(c, 1).mem('i32.load', 12).i32(1).op('i32.add').mem('i32.store', 12); at(c, 1).i32(0).mem('i32.store', 8); back(c, () => c.i64(answer)).end();
 };
+// In Safari a call during which a thread may be paused takes a microsecond even when it is not, and any other a twentieth of
+// that. So whatever can be answered at once is answered here, before such a call is made.
+const early = (c) => c.call(1).i32(0).mem('f64.load', BEGAN).op('f64.sub').f64(TURN).op('f64.lt'); // is the thread's turn not over yet?
+const thing = (c, then) => { // then(where it is, its kind) for the thing with handle rcx
+  const p = c.local(I32), kind = c.local(I32); c.get(1).i64(FIRST).op('i64.sub').i64(THINGS * 4).op('i64.lt_u').if();
+  at(c, 1).i32(FIRST).op('i32.sub').i32(-4).op('i32.and').i32(3).op('i32.shl').i32(0).mem('i32.load', CELL.HANDLES * 4).i32(2).op('i32.shl', 'i32.add').tee(p).mem('i32.load').set(kind); then(p, kind); c.end();
+};
+const fetched = (c, offset) => (MANY ? c.atomic('i32.atomic.load', offset) : c.mem('i32.load', offset)), stored = (c, offset) => (MANY ? c.atomic('i32.atomic.store', offset) : c.mem('i32.store', offset));
+const waits = (c) => thing(c, (p, kind) => {
+  const V = THING.VALUE * 4, there = () => back(c, () => c.i64(0));
+  c.get(kind).i32(KIND.AUTO).op('i32.eq').if(); // lets one through
+  if (MANY) c.get(p).i32(1).i32(0).atomic('i32.atomic.rmw.cmpxchg', V).i32(1).op('i32.eq').if(); else c.get(p).mem('i32.load', V).if().get(p).i32(0).mem('i32.store', V);
+  there(); c.end().end(); c.get(kind).i32(KIND.EVENT).op('i32.eq').get(kind).i32(KIND.THREAD).op('i32.eq', 'i32.or').if(); fetched(c.get(p), V).if(); there(); c.end().end();
+  if (!MANY) { c.get(kind).i32(KIND.EVENT).op('i32.eq').get(kind).i32(KIND.AUTO).op('i32.eq', 'i32.or').get(2).op('i32.wrap_i64', 'i32.eqz', 'i32.and').if(); early(c).if(); back(c, () => c.i64(258)); c.end().end(); } // only looks. With other cores it also has to see what they want
+});
+const sets = (on) => (c) => thing(c, (p, kind) => { c.get(kind).i32(KIND.EVENT).op('i32.eq').get(kind).i32(KIND.AUTO).op('i32.eq', 'i32.or').if(); stored(c.get(p).i32(on), THING.VALUE * 4); back(c, () => c.i64(1)).end(); });
 const kept = (c) => { at(c, 1).i32(OWNS).op('i32.lt_u').if(); at(c, 1).i32(3).op('i32.shl').get(2).mem('i64.store', OWN); back(c, () => c.i64(1)).end(); }; // puts rdx there
 const QUICK = {
   TlsSetValue: kept, FlsSetValue: kept,
@@ -524,6 +540,14 @@ const QUICK = {
   } : (c) => {
     at(c, 1).mem('i32.load', 12).i32(1).op('i32.gt_s').if(); at(c, 1); at(c, 1).mem('i32.load', 12).i32(1).op('i32.sub').mem('i32.store', 12); c.op('else'); // had it more than once
     at(c, 1).i32(0).mem('i32.store', 12); at(c, 1).i64(0).mem('i64.store', 16); at(c, 1).i32(-1).mem('i32.store', 8); c.end(); back(c, () => c.i64(0));
+  },
+  WaitForSingleObject: waits, WaitForSingleObjectEx: waits, ResetEvent: sets(0), ...(MANY ? {} : { SetEvent: sets(1) }), // with other cores, those that sleep have to be told
+  AcquireSRWLockExclusive(c) {
+    if (MANY) at(c, 1).i32(0).i32(1).atomic('i32.atomic.rmw.cmpxchg').op('i32.eqz').if(); else { at(c, 1).mem('i32.load').op('i32.eqz').if(); at(c, 1).i32(1).mem('i32.store'); } back(c, () => c.i64(0)).end();
+  },
+  AcquireSRWLockShared(c) {
+    const n = c.local(I32); fetched(at(c, 1)).tee(n).i32(1).op('i32.and', 'i32.eqz').if();
+    if (MANY) at(c, 1).get(n).get(n).i32(2).op('i32.add').atomic('i32.atomic.rmw.cmpxchg').get(n).op('i32.eq').if(); else at(c, 1).get(n).i32(2).op('i32.add').mem('i32.store'); back(c, () => c.i64(0)); if (MANY) c.end(); c.end();
   },
   GetCurrentThreadId: (c) => back(c, () => c.i32(0).mem('i64.load', THREAD + 0x48)), GetLastError: (c) => back(c, () => c.i32(0).mem('i32.load', THREAD + 0x68).op('i64.extend_i32_u')),
   SetLastError(c) { c.i32(0); at(c, 1).mem('i32.store', THREAD + 0x68); back(c, () => c.i64(0)); },
