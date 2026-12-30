@@ -8,7 +8,7 @@ import { Rare } from './rare.mjs';
 import { Column, Ledger, answer, shared } from './ledger.mjs';
 import { free } from './tidy.mjs';
 import { JUMPS } from './jumps.mjs';
-import { plan, translate, helpers, CACHE, FIRST, ODD, REGS, SPARE, XMMS, TYPES, FAULT, RAISE } from './translate.mjs';
+import { plan, translate, helpers, keepers, odd, unmet, CACHE, FIRST, ODD, REGS, SPARE, XMMS, TYPES, FAULT, RAISE } from './translate.mjs';
 
 const RAX = 0, RCX = 1, RDX = 2, RSP = 4, GIVEN = [RCX, RDX, 8, 9];
 const HOST = RAISE; // addresses from here up stand for functions of the host. Their low half is never 0: that means an empty place in the cache
@@ -66,9 +66,9 @@ function seek() {
 }
 
 // A module with translated functions, which go into the table one after another.
-export const pack = (bodies) => module({
-  types: TYPES, functions: [...helpers(), ...bodies], block: [FIRST, bodies.length],
-  imports: [{ module: 'nova', name: 'resolve', func: 1 }, { module: 'nova', name: 'stop', func: 2 }, { module: 'nova', name: 'divide', func: 3 }, { module: 'nova', name: 'ask', func: 2 }, { module: 'nova', name: 'spin', func: 5 }, { module: 'nova', name: 'first', number: true }, MEMORY, TABLE],
+export const pack = (bodies, map) => module({
+  types: TYPES, functions: [...helpers(map), ...bodies], block: [FIRST, bodies.length],
+  imports: [{ module: 'nova', name: 'resolve', func: 1 }, { module: 'nova', name: 'stop', func: 2 }, { module: 'nova', name: 'divide', func: 3 }, { module: 'nova', name: 'ask', func: 2 }, { module: 'nova', name: 'spin', func: 5 }, { module: 'nova', name: 'odd', func: 4 }, { module: 'nova', name: 'first', number: true }, MEMORY, TABLE],
 });
 
 // For finding faults: the names of the functions, so that an error says where in the program it happened.
@@ -87,7 +87,7 @@ export class Machine {
     this.memory = memory ?? begin(megabytes * 16);
     this.table = new WebAssembly.Table({ initial: 1024, element: 'anyfunc' });
     this.litter = null; this.fresh = false; this.got = new Map(); this.wants = undefined; // fresh: translate on a call stack of its own. Only for programs that can be paused
-    this.used = 1; this.together = together; // slot 0 stays empty: it means "not translated yet"
+    this.used = 5; this.together = together; // slot 0 means "not translated yet", see unmet() in translate.mjs, slot 1 is odd(), and then come the keepers()
     const l = this.ledger = new Ledger(); // by address, for every function (see ledger.mjs):
     this.slots = new Column(l, Int32Array); // table slot
     this.facts = new Column(l, Uint32Array, shared, answer); // what a caller must know about that function
@@ -124,6 +124,7 @@ export class Machine {
     this.host(() => { if (!this.raise) throw new Error('the program stopped itself at 0x' + this.view.getBigUint64(FAULT, true).toString(16)); return this.raise(); }, true, true, null, 0); // is at RAISE
     this.exit = this.host(() => {}, false, false, null, 1); // where a call from outside comes back to
     { const s = this.slot(), code = module({ types: TYPES, imports: [{ module: 'nova', name: 'ask', func: 2 }, MEMORY, TABLE], functions: [{ type: 2, body: seek() }], elements: [[s, 1]] }); new WebAssembly.Instance(new WebAssembly.Module(code), { nova: this.nova }); this.nova.ask = this.table.get(s); }
+    this.nova.odd = () => {}; this.instantiate(pack([{ type: 0, body: unmet() }, { type: 4, body: odd() }, ...keepers()]), 0, []); this.nova.odd = this.table.get(1);
     this.pausable = new Map(); // table slot -> the same function, called in a way that lets it be paused
   }
   refresh() { const b = this.memory.buffer; this.view = new DataView(b); this.bytes = new Uint8Array(b); this.regs = new BigInt64Array(b, REGS, 16); this.words = new Uint32Array(b); this.cells = new Int32Array(b); }
@@ -285,7 +286,7 @@ export class Machine {
       facts.set(f.address, { ...old, reads }); return true;
     });
 
-    const bodies = plans.map((f) => ({ type: 0, ...packed(translate(f, link)) })), slots = plans.map(() => this.slot()), code = pack(bodies);
+    const bodies = plans.map((f) => ({ type: 0, ...packed(translate(f, link)) })), slots = plans.map(() => this.slot()), code = pack(bodies, this.map);
     free(this.last); this.last = code;
     this.instantiate(code, slots[0], plans);
     const kept = this.saved && plans.map((f, n) => this.saved.about(f, facts.get(f.address), bodies[n].moves));
@@ -313,7 +314,7 @@ export class Machine {
   // places in it. slot: where the function is now, or 0.
   join(groups) {
     const list = groups.flat(); let at = 0; for (const g of groups) { for (const f of g) move(f, at); at += g.length; }
-    const code = pack(list), first = this.slot(); for (let k = 1; k < list.length; k++) this.slot();
+    const code = pack(list, this.map), first = this.slot(); for (let k = 1; k < list.length; k++) this.slot();
     try { this.instantiate(code, first, list); } catch (e) { if (!this.missed) throw e; this.short?.(); return null; } this.stats.modules++;
     list.forEach((f, k) => {
       if ((this.slots.get(f.address) ?? 0) !== f.slot) return; // changed meanwhile: what is there now stays
@@ -439,6 +440,10 @@ export class Machine {
     };
   }
 
+  // A function that ends as usual leaves rubbish in memory for the registers it hands back as they were, see analyse() in flow.mjs.
+  // Whoever goes on from there with the registers in memory needs them: all of them now, or back as they were then.
+  preserved(all) { if (!all) return this.bytes.slice(REGS, XMMS + 256); const r = new BigInt64Array(all.buffer, 0, 16); for (const n of [3, 5, 6, 7, 12, 13, 14, 15]) this.regs[n] = r[n]; this.bytes.set(all.subarray(XMMS - REGS + 96), XMMS + 96); }
+
   // Calls a function of the program the way Windows does. Whole numbers only; more than four go on the stack.
   call(address, ...values) {
     // The stack grows down inside the first megabyte. A host function that calls back into the program goes on below it.
@@ -447,13 +452,13 @@ export class Machine {
     values.forEach((x, n) => { const w = BigInt.asIntN(64, BigInt(x)); if (n < 4) this.regs[GIVEN[n]] = w; else this.view.setBigInt64(sp + n * 8, w, true); });
     sp -= 8; this.view.setBigInt64(sp, BigInt(this.exit), true);
     this.regs[RSP] = BigInt(sp);
-    this.running = true;
+    this.running = true; let all = null; // all: the registers after a function that ended in an unusual way
     try {
       for (let to = address; to !== this.exit;) {
         const slot = this.resolve(BigInt(to)), at = this.regs[RSP];
         const [back, rax] = this.table.get(slot)(at, ...GIVEN.map((r) => this.regs[r]));
-        if (back === -1n) { to = Number(this.view.getBigUint64(ODD, true)); continue; } // it left everything in memory
-        this.regs[RAX] = rax; this.regs[RSP] = at + 8n; to = Number(BigInt.asUintN(64, back));
+        if (back === -1n) { to = Number(this.view.getBigUint64(ODD, true)); all = this.preserved(); continue; } // it left everything in memory
+        if (all) this.preserved(all); this.regs[RAX] = rax; this.regs[RSP] = at + 8n; to = Number(BigInt.asUintN(64, back));
       }
       return this.regs[RAX];
     } finally { this.running = outer; if (kept) this.bytes.set(kept, REGS); }
@@ -466,13 +471,13 @@ export class Machine {
     values.forEach((x, n) => { const w = BigInt.asIntN(64, BigInt(x)); if (n < 4) this.regs[GIVEN[n]] = w; else this.view.setBigInt64(sp + n * 8, w, true); });
     sp -= 8; this.view.setBigInt64(sp, BigInt(this.exit), true);
     this.regs[RSP] = BigInt(sp);
-    for (let to = address; to !== this.exit;) {
+    for (let to = address, all = null; to !== this.exit;) {
       const slot = this.resolve(BigInt(to)), at = this.regs[RSP];
       let f = this.pausable.get(slot);
       if (!f) this.pausable.set(slot, f = WebAssembly.promising(this.table.get(slot)));
       const [back, rax] = await f(at, ...GIVEN.map((r) => this.regs[r]));
-      if (back === -1n) { to = Number(this.view.getBigUint64(ODD, true)); continue; }
-      this.regs[RAX] = rax; this.regs[RSP] = at + 8n; to = Number(BigInt.asUintN(64, back));
+      if (back === -1n) { to = Number(this.view.getBigUint64(ODD, true)); all = this.preserved(); continue; }
+      if (all) this.preserved(all); this.regs[RAX] = rax; this.regs[RSP] = at + 8n; to = Number(BigInt.asUintN(64, back));
     }
     const value = this.regs[RAX];
     if (kept) this.bytes.set(kept, REGS);

@@ -453,6 +453,10 @@ export function analyse(f, about, mine) {
   // dirty: the copy in memory may be out of date. spoilt: this function stored something else over the caller's value.
   // early: a given register the caller may not have stored. fresh: may still be what the caller had. When a function called
   // from here reads such a register, it reads it from our caller: f.through.
+  // A function hands the registers of SAVED back as they were, but after any call their copies in memory are rubbish: hardly anybody
+  // reads those, and putting them right again was 6 % of all code. A function nobody has looked at yet is not told what such
+  // a register held for our caller; one that ends in an unusual way (which `held` is not) must leave all of memory right.
+  const held = f.trusts ? SAVED : 0;
   f.through = 0;
   for (let again = true; again;) {
     again = false;
@@ -465,21 +469,21 @@ export function analyse(f, about, mine) {
         const i = list[k], role = i.role;
         i.d = d;
         if (role & CALLS) {
-          const g = about(i), saves = g.ruled ? d & g.reads & ~GIVEN : g.open ? d : d & (g.reads | g.writes) & ~GIVEN;
-          i.saves = saves; if (!g.open || g.ruled) f.through |= g.reads & o & ~d & ~GIVEN; else f.through |= g.reads & o & ~d & ~GIVEN & ~SAVED; o &= ~g.writes;
-          m = ((m | saves) & ~(saves & i.own)) | (g.writes & ~i.after); e &= ~saves;
-          d = (d & ~saves & ~g.writes) | (g.writes & RAXBIT);
+          const g = about(i), saves = g.ruled ? d & g.reads & ~GIVEN : g.open ? d & ~(i.own & held) : d & (g.reads | g.writes) & ~GIVEN;
+          i.saves = saves >>> 0; if (!g.open || g.ruled) f.through |= g.reads & o & ~d & ~GIVEN; else f.through |= g.reads & o & ~d & ~GIVEN & ~SAVED; o &= ~g.writes;
+          m = ((m | saves) & ~(saves & i.own)) | (g.writes & ~i.after) | SAVED; e &= ~saves;
+          d = (d & ~saves & ~g.writes) | (g.writes & RAXBIT) | SAVED;
         } else if (role & OUT || i.leaves) {
           const g = i.leaves || i.op === 'jmpr' ? about(i) : UNKNOWN;
-          if (i.op === 'ret' && i.good) i.saves = d & ~RAXBIT & (back | m);
-          else if (i.good && g.ruled) i.saves = (d & g.reads & ~GIVEN) | (d & ~g.writes & (back | m));
-          else if (i.good && !g.open) i.saves = (d & (g.reads | g.writes) & ~GIVEN) | (d & ~g.writes & (back | m));
-          else i.saves = d;
+          if (i.op === 'ret' && i.good) i.saves = (d & ~SAVED & ~RAXBIT & (back | m)) >>> 0;
+          else if (i.good && g.ruled) i.saves = ((d & g.reads & ~GIVEN) | (d & ~SAVED & ~g.writes & (back | m))) >>> 0;
+          else if (i.good && !g.open) i.saves = ((d & (g.reads | g.writes) & ~GIVEN) | (d & ~SAVED & ~g.writes & (back | m))) >>> 0;
+          else i.saves = (d & ~(i.own & held)) >>> 0;
           if (i.good && (!g.open || g.ruled) && i.op !== 'ret') f.through |= g.reads & o & ~d & ~GIVEN;
           i.held = !(i.own & RAXBIT) || !!(m & RAXBIT); // rax is here; otherwise its copy in memory is still the right one
         } else {
           const w = i.fx.d & ~RSP;
-          d = (d | w) & ~(w & i.after & ~(m | e)); o &= ~w;
+          d = (d | w) & ~(w & i.after & ~(m | e)); o = (o & ~w) | (w & i.after); // one that was put aside and brought back is the caller's again
         }
       }
       if (d !== b.dirty || m !== b.spoilt || e !== b.early || o !== b.fresh) { b.dirty = d; b.spoilt = m; b.early = e; b.fresh = o; again = true; }
