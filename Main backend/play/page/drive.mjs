@@ -4,7 +4,7 @@
 //
 // In Drive it is a folder with: list (as in pack.mjs), index (which pieces lie in which pack), and packs of about 16 MB, in the
 // order in which the game reads them, so that what is needed next mostly lies side by side and comes with one question.
-import { PIECE, RAW } from '../pack.mjs';
+import { PIECE, RAW, count } from '../pack.mjs';
 
 const SCOPE = 'https://www.googleapis.com/auth/drive.file', FILES = 'https://www.googleapis.com/drive/v3/files', UPLOAD = 'https://www.googleapis.com/upload/drive/v3/files', FOLDER = 'application/vnd.google-apps.folder';
 const NAME = 'Project Nova', LOGIN = 'nova-drive', STATE = 'nova-drive-state', GAP = PIECE, RUN = 4 << 20; // GAP: so many bytes between two pieces are read along rather than asked about twice
@@ -39,13 +39,20 @@ async function fetchLogin(old) {
   lent = r.ok ? { token: r.token, until: r.until } : null; if (!r.ok && !r.connect && !r.private) throw new Error('no login'); return lent?.token ?? null;
 }
 
+// The same game, but listed differently (a file more or less in the folder shifts all numbers after it): old number -> new one, for every
+// file that is in both. null: that is another game
+function renumber(before, now) {
+  const a = JSON.parse(before), b = JSON.parse(now); if (['version', 'piece', 'name', 'program'].some((k) => a[k] !== b[k]) || !Array.isArray(a.files)) return null;
+  const old = new Map(a.files.map((f) => [f.path, f])), to = new Map(); if (old.get(b.program)?.size !== b.files.find((f) => f.path === b.program)?.size) return null;
+  for (const f of b.files) { const o = old.get(f.path); if (o?.size === f.size && Number.isSafeInteger(o.first)) for (let k = count(f.size) - 1; k >= 0; k--) to.set(o.first + k, f.first + k); } return to;
+}
 // ---- the place where a copy lies, as vault.mjs wants it. token: the login, or what gives one
 export function drive(token, { files = FILES, upload = UPLOAD } = {}) {
-  let folder = null, list = null, index = null, at = new Map(), looked = 0, writing = null, again = false; // list, index: { id, text } and { id, packs: [{ id, n: [...], size: [...] }] }
+  let folder = null, list = null, index = null, at = new Map(), looked = 0, writing = null, again = false; // list, index: { id, text } and { id, list, packs: [{ id, n: [...], size: [...] }] }. index.list: the list that its numbers are from; -1 there is a piece that isn't used
   async function call(url, { late = 30000, headers, ...more } = {}) {
     const asks = typeof token === 'function', go = async (t) => { if (!t) throw Object.assign(new Error('not connected'), { status: 401, over: true }); return fetch(url, { ...more, headers: { authorization: `Bearer ${t}`, ...headers }, signal: AbortSignal.timeout(late) }); };
     const first = asks ? await token() : token; let r = await go(first); if (r.status === 401 && asks) r = await go(await token(first)); if (r.ok) return r;
-    const reason = r.status === 403 ? (await r.json().catch(() => null))?.error?.errors?.[0]?.reason ?? '' : ''; throw Object.assign(new Error(`${r.status} ${reason}`), { status: r.status, reason, over: r.status === 401, full: /storageQuota/i.test(reason) });
+    const reason = r.status > 401 || r.status === 400 ? (await r.json().catch(() => null))?.error?.errors?.[0]?.reason ?? '' : ''; throw Object.assign(new Error(`${r.status} ${reason}`), { status: r.status, reason, over: r.status === 401, full: /storageQuota/i.test(reason) });
   }
   const find = async (q) => (await (await call(`${files}?${new URLSearchParams({ q: `${q} and trashed = false`, fields: 'files(id,name)', orderBy: 'createdTime', pageSize: '10' })}`)).json()).files ?? [], text = async (id) => (await call(`${files}/${id}?alt=media`)).text();
   const json = (body, method = 'POST') => ({ method, headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
@@ -54,15 +61,15 @@ export function drive(token, { files = FILES, upload = UPLOAD } = {}) {
     if (to) return (await (await call(to, { method: 'PUT', body: bytes, late: 300000 })).json()).id;
     const { id } = await (await call(`${files}?fields=id`, json({ name, parents: [folder] }))).json(); await call(`${upload}/${id}?uploadType=media`, { method: 'PATCH', headers: { 'content-type': 'application/octet-stream' }, body: bytes, late: 300000 }); return id; // a browser that doesn't get to see the address: an empty file first, then what is in it
   }
-  function chart() { at = new Map(); for (const p of index.packs) { let from = 0; for (let k = 0; k < p.n.length; k++) { at.set(p.n[k], { id: p.id, from, size: p.size[k] }); from += p.size[k] % RAW; } } }
+  function chart() { at = new Map(); for (const p of index.packs) { let from = 0; for (let k = 0; k < p.n.length; k++) { if (p.n[k] >= 0) at.set(p.n[k], { id: p.id, from, size: p.size[k] }); from += p.size[k] % RAW; } } }
   function sound(x) { return Array.isArray(x?.packs) && x.packs.every((p) => typeof p.id === 'string' && Array.isArray(p.n) && Array.isArray(p.size) && p.n.length === p.size.length && p.size.every((s) => Number.isSafeInteger(s) && s > 0 && s % RAW <= PIECE)); }
   async function survey() { // what is there now
-    folder ??= (await find(`mimeType = '${FOLDER}' and name = '${NAME}'`))[0]?.id ?? null; if (!folder) return false; let all; try { all = await find(`'${folder}' in parents and (name = 'list' or name = 'index')`); } catch (e) { if (e.status !== 404) throw e; folder = null; return false; } const l = all.find((f) => f.name === 'list'), i = all.find((f) => f.name === 'index'); if (!l || !i) return false;
-    if (list?.id !== l.id) list = { id: l.id, text: await text(l.id) }; const x = JSON.parse(await text(i.id)); if (!sound(x)) return false; index = { id: i.id, packs: x.packs }; chart(); looked = performance.now(); return true;
+    folder ??= (await find(`mimeType = '${FOLDER}' and name = '${NAME}'`))[0]?.id ?? null; if (!folder) return false; let all; try { all = await find(`'${folder}' in parents and (name = 'list' or name = 'index')`); } catch (e) { if (e.status !== 404) throw e; folder = null; return false; } const i = all.find((f) => f.name === 'index'), x = i && JSON.parse(await text(i.id)), l = typeof x?.list === 'string' ? { id: x.list } : all.find((f) => f.name === 'list'); if (!l || !i) return false;
+    if (list?.id !== l.id) list = { id: l.id, text: await text(l.id) }; if (!sound(x)) return false; index = { id: i.id, list: x.list, packs: x.packs }; chart(); looked = performance.now(); return true;
   }
   async function note() { // writes the index down. Who comes while that is going on shares the next one
     if (writing) { again = true; await writing; if (!again) return writing ?? undefined; } again = false;
-    writing = call(`${upload}/${index.id}?uploadType=media`, json({ packs: index.packs }, 'PATCH')).finally(() => { writing = null; }); await writing;
+    writing = call(`${upload}/${index.id}?uploadType=media`, json({ list: index.list, packs: index.packs }, 'PATCH')).finally(() => { writing = null; }); await writing;
   }
   return {
     lines: 5, some: 16, batch: 16 << 20, most: 128,
@@ -73,7 +80,11 @@ export function drive(token, { files = FILES, upload = UPLOAD } = {}) {
       await Promise.all(runs.map(async (r) => { const b = new Uint8Array(await (await call(`${files}/${r.id}?alt=media`, { headers: { range: `bytes=${r.from}-${r.to - 1}` } })).arrayBuffer()); if (b.length !== r.to - r.from) throw new Error('not that part'); for (const p of r.all) out.push({ n: p.n, long: p.size, bytes: b.subarray(p.from - r.from, p.from - r.from + p.size % RAW) }); })); return out;
     },
     async begin(what, replace) {
-      if (await survey()) { if (list.text === what) return { ok: true, has: (n) => at.has(n) }; if (!replace) return { other: true }; await this.forget(); }
+      if (await survey()) { if (list.text === what) return { ok: true, has: (n) => at.has(n) }; const to = replace ? null : renumber(list.text, what); if (to) { // what is there stays. The index names the new list, so both change with one answer
+          const id = await make('list', what), packs = index.packs.map((p) => ({ ...p, n: p.n.map((n) => to.get(n) ?? -1) })), was = list.id; await call(`${upload}/${index.id}?uploadType=media`, json({ list: id, packs }, 'PATCH'));
+          list = { id, text: what }; index = { id: index.id, list: id, packs }; chart(); await call(`${files}/${was}`, { method: 'DELETE' }).catch(() => {}); return { ok: true, has: (n) => at.has(n) };
+        }
+        if (!replace) return { other: true }; await this.forget(); }
       if (folder) await this.forget(); // a beginning without an index is of no use
       folder = (await (await call(`${files}?fields=id`, json({ name: NAME, mimeType: FOLDER }))).json()).id; const i = await make('index', JSON.stringify({ packs: [] })); list = { id: await make('list', what), text: what }; index = { id: i, packs: [] }; chart(); return { ok: true, has: () => false };
     },

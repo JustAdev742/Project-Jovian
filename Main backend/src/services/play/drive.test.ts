@@ -7,7 +7,7 @@ async function page(client?: string) {
   if (client === undefined) delete process.env.NOVA_GOOGLE_CLIENT; else process.env.NOVA_GOOGLE_CLIENT = client;
   const path = require.resolve('./play.routes'); delete require.cache[path];
   const { playRoutes } = require('./play.routes'), app = Fastify(); await app.register(playRoutes);
-  const game = (await app.inject('/play/game/')).json(), rules = String((await app.inject('/play/page/')).headers['content-security-policy']); await app.close();
+  const { made: _made, ...game } = (await app.inject('/play/game/')).json(), rules = String((await app.inject('/play/page/')).headers['content-security-policy']); await app.close();
   return { game, connect: /connect-src ([^;]*)/.exec(rules)?.[1] };
 }
 test('with a client id the page may use Google Drive, and nothing else', async () => {

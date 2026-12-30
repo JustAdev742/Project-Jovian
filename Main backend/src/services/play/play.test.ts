@@ -35,7 +35,8 @@ test('small to send, and not sent twice', async () => {
   const again = await app.inject({ url: '/play/translate.mjs', headers: { 'if-none-match': `W/${plain.headers.etag}` } }); assert.equal(again.statusCode, 304); assert.equal(again.rawPayload.length, 0);
 });
 test('no game, and nothing but the list', async () => {
-  assert.deepEqual((await app.inject('/play/game/')).json(), { direct: true });
+  const { made, ...offer } = (await app.inject('/play/game/')).json(); assert.deepEqual(offer, { direct: true }); assert.match(made, /^[\w-]{22}$/);
+  assert.ok((await app.inject('/play/page/')).body.includes(`<meta name="nova-made" content="${made}">`), 'the page says which one it is');
   for (const url of ['/play/../package.json', '/play/%2e%2e/package.json', '/play/serve.mjs', '/play/game/FortniteGame/x.pak', '/play/page/nothing']) assert.equal((await app.inject(url)).statusCode, 404, url);
 });
 test('it starts whether or not the server ignores a slash at the end', async () => {

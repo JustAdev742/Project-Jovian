@@ -194,7 +194,7 @@ pre { margin-top: .5rem; max-height: 14rem; overflow: auto; padding: .75rem 1rem
 
 <dialog id="vault" aria-labelledby="vault-title">
   <h2 id="vault-title">A copy in your Google Drive</h2>
-  <p id="vault-what">It takes about 2.4&nbsp;GB, stays private in your Google account and doesn’t go through Nova. Your other devices can then play without this computer.</p>
+  <p id="vault-what">It takes about 2.4&nbsp;GB, stays private in your Google account and doesn’t go through Nova. Your other devices can then play without this computer. Keep this window open until it’s saved.</p>
   <p id="vault-first">Google asks you to sign in first. After that, choose your Fortnite folder once more.</p>
   <progress id="vault-bar" max="1" value="0" aria-labelledby="vault-say" hidden></progress>
   <p id="vault-say" class="numbers" role="status"></p>
@@ -678,8 +678,8 @@ async function cameBack() { // from Google's page, or on another day while that 
 }
 for (const b of document.querySelectorAll('.todrive')) b.onclick = async () => { trouble(''); wanting = ''; if (flowing?.quiet && !source) { const f = flowing; flowing = null; f.stop(); } if (!(await mine())) await home(); };
 function put(replace) {
-  const p = place('save'); if (!p) return; const tell = far('Saving to Google Drive'), over = (text) => { storing = null; void awake?.release(); awake = null; $('vault-bar').hidden = true; $('vault-go').hidden = false; $('vault-say').textContent = text; };
-  $('vault-go').hidden = true; $('vault-say').textContent = 'Getting ready…'; const g = source ?? brought, what = g.saved ? { level: SMALL } : { files: g.files.map(({ path, size, file }) => ({ path, size, file })), about: { name: g.name, program: GAME.program }, pieces, level: SMALL };
+  const p = place('save'); if (!p) return; const tell = far('Saving to Google Drive'), over = (text) => { storing = null; void awake?.release(); awake = null; $('vault-bar').hidden = true; $('vault-go').hidden = false; $('vault-close').textContent = 'Close'; $('vault-say').textContent = text; };
+  $('vault-go').hidden = true; $('vault-close').textContent = 'Stop saving'; $('vault-say').textContent = 'Getting ready…'; const g = source ?? brought, what = g.saved ? { level: SMALL } : { files: g.files.map(({ path, size, file }) => ({ path, size, file })), about: { name: g.name, program: GAME.program }, pieces, level: SMALL };
   const own = storing = store(p, what, (m) => {
     if (storing !== own) return; if (m.part >= 0) { $('vault-bar').hidden = false; $('vault-bar').value = m.part; $('vault-say').textContent = tell(m.part); } else if (m.away) $('vault-say').textContent = 'Google Drive doesn’t answer. Saving goes on by itself when it’s back.';
     else if (m.other) { over('Another copy is saved there. Saving this one deletes it.'); $('vault-go').textContent = 'Replace it'; $('vault-go').dataset.replace = '1'; }
@@ -687,10 +687,10 @@ function put(replace) {
   }, replace);
   void navigator.wakeLock?.request('screen').then((l) => { if (storing) awake = l; else void l.release(); }).catch(() => {});
 }
-async function keep() { await known(); $('vault-say').textContent = ''; $('vault-go').textContent = driveLogin() ? 'Save it' : 'Connect Google Drive'; $('vault-first').hidden = !!driveLogin(); delete $('vault-go').dataset.replace; $('vault-go').hidden = false; $('vault-bar').hidden = true; $('vault-out').hidden = !driveLogin(); $('vault-drop').hidden = true; $('vault').showModal();
+async function keep() { await known(); $('vault-close').textContent = 'Close'; $('vault-say').textContent = ''; $('vault-go').textContent = driveLogin() ? 'Save it' : 'Connect Google Drive'; $('vault-first').hidden = !!driveLogin(); delete $('vault-go').dataset.replace; $('vault-go').hidden = false; $('vault-bar').hidden = true; $('vault-out').hidden = !driveLogin(); $('vault-drop').hidden = true; $('vault').showModal();
   const t = driveLogin(), v = t && (await drive(t).look()); if (!storing && v?.list) { $('vault-drop').hidden = false; $('vault-say').textContent = 'There’s a copy in your Google Drive already. Saving goes on from there.'; } else if (v && !v.offered) { if (locked) { locked.linked = false; offers(); } else signOut(); $('vault-out').hidden = true; $('vault-first').hidden = false; $('vault-go').textContent = 'Connect Google Drive'; } }
 for (const b of document.querySelectorAll('.keep')) b.onclick = () => { if (lendable()) void keep(); else unfinished(); }; $('vault-out').onclick = () => { void driveOut(); $('vault').close(); };
-$('vault-go').onclick = () => { if (!storing) put(!!$('vault-go').dataset.replace); }; $('vault-close').onclick = () => $('vault').close(); $('vault').onclose = () => { const x = storing; storing = null; void awake?.release(); awake = null; x?.stop(); };
+$('vault-go').onclick = () => { if (!storing) put(!!$('vault-go').dataset.replace); }; $('vault-close').onclick = () => $('vault').close(); $('vault').oncancel = (e) => { if (storing) e.preventDefault(); }; $('vault').onclose = () => { const x = storing; storing = null; void awake?.release(); awake = null; x?.stop(); };
 $('vault-drop').onclick = async () => { const x = storing; storing = null; x?.stop(); const gone = await place('')?.forget().catch(() => false); $('vault-drop').hidden = gone; $('vault-go').hidden = false; $('vault-bar').hidden = true; $('vault-say').textContent = gone ? 'The copy in Google Drive is deleted.' : 'Google Drive didn’t answer. Try again.'; };
 function bring(from) { // from a file that the player carried over. from: (say) => what share.mjs starts
   const tell = far('Getting your game'); let shown = false; const over = () => { bringing = null; void awake?.release(); awake = null; };
@@ -757,9 +757,14 @@ $('account').onsubmit = async (e) => {
 $('go').onclick = () => play(account);
 $('leave').onclick = () => { account = null; remember(null); ready(); $('nick').focus(); };
 
+// A browser that opens again what was open before may show the page as it was then, without asking for a newer one.
+async function newest(there) {
+  const here = document.querySelector('meta[name="nova-made"]')?.content; if (!there || !here || there === here) return;
+  try { if (sessionStorage.getItem('nova-made') === there) return; sessionStorage.setItem('nova-made', there); } catch { return; } location.reload(); await new Promise(() => {});
+}
 if (!globalThis.crossOriginIsolated) { view(''); $('say').textContent = 'This page needs a newer browser, or an address that starts with https.'; }
 else try {
-  const l = await (await fetch('../game/')).json(); direct = !!l.direct; client = l.drive || null; locked = l.private || null; if (locked) await invited(); offers(); server = direct || l.nova ? location.origin : '';
+  const l = await (await fetch('../game/')).json(); await newest(l.made); direct = !!l.direct; client = l.drive || null; locked = l.private || null; if (locked) await invited(); offers(); server = direct || l.nova ? location.origin : '';
   if (l.files?.length) { const g = await look(l.files.map(({ url, size }) => ({ url, size, path: decodeURIComponent(url.slice('/game/'.length)) }))); if (g) { source = g; ready(); } else view(''); }
   else if (direct) { kept = await folder.last(); await home(); await scanned(); if (client) await cameBack(); if (hand && !source && !flowing && bonded()) stream(null, true); } else throw new Error('no game here');
 } catch { // a server that only has the small programs

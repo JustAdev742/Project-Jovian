@@ -11,10 +11,10 @@ function folder(files) {
   const from = new Map(files.map((f) => [f.path, f.file])), first = Uint32Array.from(list.files, (f) => f.first), asked = new Map(), idle = [], jobs = [];
   const crew = Array.from({ length: Math.max(1, Math.min(4, (navigator.hardwareConcurrency ?? 4) - 2)) }, () => new Worker('./keeper.mjs', { type: 'module', name: 'press' }));
   const go = () => { while (jobs.length && idle.length) { const w = idle.pop(), j = jobs.shift(); w.postMessage(j); } };
-  for (const w of crew) { idle.push(w); w.onerror = (e) => wrong(new Error(e.message)); w.onmessage = ({ data: m }) => { idle.push(w); const q = asked.get(m.n); asked.delete(m.n); if (m.wrong) q.no(new Error(m.wrong)); else q.yes(m); go(); }; }
+  for (const w of crew) { idle.push(w); w.onerror = (e) => wrong(new Error(e.message)); w.onmessage = ({ data: m }) => { idle.push(w); const q = asked.get(m.n); asked.delete(m.n); if (m.wrong && ++q.tries < 5) { asked.set(m.n, q); setTimeout(() => { jobs.push(q.job); go(); }, 1000 * q.tries); } else if (m.wrong) q.no(new Error(m.wrong)); else q.yes(m); go(); }; } // another program may have a file open for a moment
   return (n) => new Promise((yes, no) => {
     let a = 0, z = first.length - 1; while (a < z) { const c = (a + z + 1) >> 1; if (first[c] <= n) a = c; else z = c - 1; } // the last file that begins at n or before; an empty one has no pieces
-    const f = list.files[a], at = (n - f.first) * PIECE; asked.set(n, { yes, no }); jobs.push({ n, file: from.get(f.path), from: at, to: Math.min(f.size, at + PIECE) }); go();
+    const f = list.files[a], at = (n - f.first) * PIECE; const job = { n, file: from.get(f.path), from: at, to: Math.min(f.size, at + PIECE) }; asked.set(n, { yes, no, job, tries: 0 }); jobs.push(job); go();
   });
 }
 async function saved(level) {

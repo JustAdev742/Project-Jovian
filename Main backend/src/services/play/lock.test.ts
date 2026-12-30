@@ -50,7 +50,7 @@ test('the owner’s key opens it, and only the right one', async () => {
   for (const key of ['', 'x'.repeat(43), process.env.NOVA_PLAY_OWNER!, KEY.slice(1), 5, null]) assert.equal((await call('/nova/api/play/unlock', { key })).status, 403);
   const r = await call('/nova/api/play/unlock', { key: KEY }); assert.equal(r.status, 200); assert.match(r.set, /^__Host-nova-device=[0-9a-f]{8}\.[\w-]{43}; Path=\/; Max-Age=\d+; Secure; HttpOnly; SameSite=Lax$/);
   assert.match((await call('/play/page/', undefined, r.cookie)).text, /Your devices/); assert.equal((await call('/play/machine.mjs', undefined, `a=b; ${r.cookie}; c=d`)).status, 200);
-  assert.deepEqual((await call('/play/game/', undefined, r.cookie)).json(), { direct: true, drive: CLIENT, private: { owner: true, linked: false } });
+  assert.deepEqual({ ...(await call('/play/game/', undefined, r.cookie)).json(), made: 0 }, { direct: true, made: 0, drive: CLIENT, private: { owner: true, linked: false } });
   assert.equal((await call('/nova/api/play/guest', {}, r.cookie)).status, 200);
   assert.ok(!db.getGlobalConfig('play.devices')!.includes(r.cookie.split('.')[1])); // only a hash of it is kept
 });
@@ -100,6 +100,6 @@ test('disconnecting forgets the login and tells Google', async () => {
 test('a mistake in the setting closes the page, and without it the page is open as before', async () => {
   const was = process.env.NOVA_PLAY_OWNER; try {
     process.env.NOVA_PLAY_OWNER = 'something'; assert.equal((await call('/play/machine.mjs')).status, 401); assert.equal((await call('/nova/api/play/unlock', { key: 'something'.repeat(5) })).status, 403);
-    process.env.NOVA_PLAY_OWNER = ''; assert.equal((await call('/play/machine.mjs')).status, 200); assert.deepEqual((await call('/play/game/')).json(), { direct: true, drive: CLIENT }); assert.equal((await call('/nova/api/play/hosts')).status, 200); assert.equal((await call('/nova/api/play/drive/token', {})).status, 404); assert.equal((await call('/nova/api/play/devices')).status, 404);
+    process.env.NOVA_PLAY_OWNER = ''; assert.equal((await call('/play/machine.mjs')).status, 200); assert.deepEqual({ ...(await call('/play/game/')).json(), made: 0 }, { direct: true, made: 0, drive: CLIENT }); assert.equal((await call('/nova/api/play/hosts')).status, 200); assert.equal((await call('/nova/api/play/drive/token', {})).status, 404); assert.equal((await call('/nova/api/play/devices')).status, 404);
   } finally { process.env.NOVA_PLAY_OWNER = was; }
 });

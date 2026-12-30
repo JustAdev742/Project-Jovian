@@ -52,7 +52,7 @@ export function store(place, what, say, replace = false) {
     say({ part: there / all }); if (!todo.length) { end({ done: true }); return; } worker.postMessage({ fresh: place.most * 3 }); more();
   }
   async function patient(what) { // until it works, or there is no point in trying again
-    for (let wait = 1000; ; wait = Math.min(wait * 2, 15000)) { try { return await what(); } catch (e) { if (over) return null; if (e.over) { wrong(OUT); return null; } if (e.full) { wrong(FULL); return null; } if (e.status === 400 || e.status === 404) { wrong('Google Drive refused the copy. Try again, or delete the copy there first.'); return null; } } say({ away: true }); await pause(wait); if (over) return null; }
+    let refused = 0; for (let wait = 1000; ; wait = Math.min(wait * 2, 15000)) { try { return await what(); } catch (e) { if (over) return null; if (e.over) { wrong(OUT); return null; } if (e.full) { wrong(FULL); return null; } if ([400, 404, 410].includes(e.status) && ++refused > 3) { wrong(`Google Drive refused the copy (${e.message.trim()}). Press Go on. If that doesn’t help, delete the copy there first.`); return null; } } say({ away: true }); await pause(wait); if (over) return null; }
   }
   async function ship() { const now = batch, n = now.length; batch = []; weight = 0; await patient(() => place.add(now)); if (over) return; there += n; say({ part: there / all }); worker.postMessage({ room: n }); if (there >= all) end({ done: true }); }
   worker.onmessage = ({ data: m }) => {

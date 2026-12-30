@@ -24,6 +24,10 @@ const ONLY_US = `default-src 'none'; script-src 'self' 'unsafe-inline' 'wasm-uns
 
 interface Part { body: Buffer; packed: Buffer; tag: string; type: string }
 
+const markOf = (what: Buffer | string): string => createHash('sha256').update(what).digest('base64url').slice(0, 22);
+const part = (body: Buffer, type: string): Part => ({ body, packed: type.startsWith('font') ? body : zlib.gzipSync(body, { level: 9 }), tag: `"${markOf(body)}"`, type });
+const madeOf = (parts: Map<string, Part>): string => markOf([...parts].map(([name, p]) => name + p.tag).sort().join());
+
 /** Read once, when the server starts: nothing outside this list can be asked for. */
 function load(folder: string): Map<string, Part> {
   const parts = new Map<string, Part>();
@@ -32,18 +36,19 @@ function load(folder: string): Map<string, Part> {
       const type = TYPES[path.extname(e.name)];
       if (e.isDirectory()) walk(path.join(dir, e.name), `${at}${e.name}/`);
       else if (type) {
-        const body = fs.readFileSync(path.join(dir, e.name));
-        const packed = type.startsWith('font') ? body : zlib.gzipSync(body, { level: 9 });
-        parts.set(at + e.name, { body, packed, tag: `"${createHash('sha256').update(body).digest('base64url').slice(0, 22)}"`, type });
+        parts.set(at + e.name, part(fs.readFileSync(path.join(dir, e.name)), type));
       }
     }
   };
   if (fs.existsSync(folder)) walk(folder, '');
+  // The page carries the mark of all files together, so it notices when a browser shows an old one from its memory.
+  const page = parts.get('page/index.html');
+  if (page) { const body = Buffer.from(page.body.toString('utf8').replace('<head>', `<head>\n<meta name="nova-made" content="${madeOf(parts)}">`)); parts.set('page/index.html', part(body, page.type)); }
   return parts;
 }
 
 export async function playRoutes(fastify: FastifyInstance): Promise<void> {
-  const parts = load(FOLDER);
+  const parts = load(FOLDER), made = /name="nova-made" content="([\w-]+)"/.exec(parts.get('page/index.html')?.body.toString('utf8') ?? '')?.[1];
   if (!parts.has('page/index.html')) return; // a host's agent, which ships without it
 
   // The address as it was asked for: this server ignores a slash at the end when it picks a route, but a browser does not
@@ -58,17 +63,17 @@ export async function playRoutes(fastify: FastifyInstance): Promise<void> {
     // The page's first question: does its server offer a game? This one never does, and the tab does everything itself.
     if (asked === 'game/') {
       const mine = device && { private: { owner: device.owner, linked: linked() } };
-      return reply.headers({ ...ALONE, 'cache-control': 'no-store' }).send({ direct: true, ...(CLIENT && (!closed || canLink()) && { drive: CLIENT }), ...mine });
+      return reply.headers({ ...ALONE, 'cache-control': 'no-store' }).send({ direct: true, made, ...(CLIENT && (!closed || canLink()) && { drive: CLIENT }), ...mine });
     }
-    const part = parts.get(asked === 'page/' ? 'page/index.html' : asked);
-    if (!part) return reply.status(404).send({ error: 'not found' });
+    const found = parts.get(asked === 'page/' ? 'page/index.html' : asked);
+    if (!found) return reply.status(404).send({ error: 'not found' });
     // Always asked again, and almost always answered "you have it": a new version reaches everyone at once.
     if (device && asked === 'page/') stillHere(request, reply, device);
-    reply.headers({ ...ALONE, 'cache-control': closed ? 'private, no-cache' : 'no-cache', etag: part.tag, 'content-type': part.type, 'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer', vary: 'accept-encoding' });
-    if (part.type.startsWith('text/html')) reply.header('content-security-policy', ONLY_US);
-    if (String(request.headers['if-none-match'] || '').replace(/W\//g, '').includes(part.tag)) return reply.status(304).send();
-    if (part.packed !== part.body && /\bgzip\b/.test(String(request.headers['accept-encoding'] || ''))) return reply.header('content-encoding', 'gzip').send(part.packed);
-    return reply.header('content-encoding', 'identity').send(part.body);
+    reply.headers({ ...ALONE, 'cache-control': closed ? 'private, no-cache' : 'no-cache', etag: found.tag, 'content-type': found.type, 'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer', vary: 'accept-encoding' });
+    if (found.type.startsWith('text/html')) reply.header('content-security-policy', ONLY_US);
+    if (String(request.headers['if-none-match'] || '').replace(/W\//g, '').includes(found.tag)) return reply.status(304).send();
+    if (found.packed !== found.body && /\bgzip\b/.test(String(request.headers['accept-encoding'] || ''))) return reply.header('content-encoding', 'gzip').send(found.packed);
+    return reply.header('content-encoding', 'identity').send(found.body);
   };
   fastify.get('/play', answer);
   fastify.get('/play/*', answer);
