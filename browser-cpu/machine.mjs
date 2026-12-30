@@ -340,13 +340,18 @@ export class Machine {
     const leaps = this.leaps.has(call);
     // Nearly every answer is a small whole number, which goes back as it is. NaN says: the answer is in `regs`.
     const give = (value) => { if (typeof value === 'number' && value > -9e15 && value < 9e15) return value; if (value !== undefined && !leaps) this.regs[RAX] = BigInt.asIntN(64, BigInt(value)); return NaN; };
-    const run = PAUSES && this.waits.has(call) ? new WebAssembly.Suspending((a, b, c, d) => { const value = call(a, b, c, d); return value instanceof Promise ? value.then(give) : give(value); }) : (a, b, c, d) => give(call(a, b, c, d));
+    // In Safari a call during which the program may be paused takes a microsecond even when it is not, and any other a twentieth of
+    // that. So every function is called the ordinary way. Infinity says that it gave a promise: the program is paused for that in a
+    // call of its own, right after it, and what comes out of the promise is the answer.
+    const pauses = PAUSES && this.waits.has(call), run = pauses ? (a, b, c, d) => { const value = call(a, b, c, d); if (!(value instanceof Promise)) return give(value); this.left = value.then(give); return Infinity; } : (a, b, c, d) => give(call(a, b, c, d));
+    const wait = pauses ? new WebAssembly.Suspending(() => { const { left } = this; this.left = null; return left; }) : null;
     const c = new Body(5), s = this.slot(), quick = this.quick.get(call); quick?.(c); // a quick one may call function 1, the time in milliseconds
     [RSP, ...GIVEN].forEach((r, k) => c.i32(0).get(k).mem('i64.store', REGS + r * 8));
     const answer = c.local(F64); GIVEN.forEach((r, k) => c.get(k + 1).op('f64.convert_i64_s')); c.call(0).set(answer);
+    if (pauses) c.get(answer).f64(Infinity).op('f64.eq').if().call(quick ? 2 : 1).set(answer).end();
     if (leaps) c.i64(-1).i64(0); else c.get(0).op('i32.wrap_i64').mem('i64.load').get(answer).get(answer).op('f64.eq').if(I64).get(answer).op('i64.trunc_sat_f64_s').op('else').i32(0).mem('i64.load', REGS + RAX * 8).end();
-    const code = module({ types: [...TYPES, [[F64, F64, F64, F64], [F64]], [[], [F64]]], imports: [{ module: 'nova', name: 'run', func: TYPES.length }, ...(quick ? [{ module: 'nova', name: 'now', func: TYPES.length + 1 }] : []), MEMORY, TABLE], functions: [{ type: 0, body: c }], elements: [[s, quick ? 2 : 1]] });
-    new WebAssembly.Instance(new WebAssembly.Module(code), { nova: { ...this.nova, run, now } });
+    const code = module({ types: [...TYPES, [[F64, F64, F64, F64], [F64]], [[], [F64]]], imports: [{ module: 'nova', name: 'run', func: TYPES.length }, ...(quick ? [{ module: 'nova', name: 'now', func: TYPES.length + 1 }] : []), ...(pauses ? [{ module: 'nova', name: 'wait', func: TYPES.length + 1 }] : []), MEMORY, TABLE], functions: [{ type: 0, body: c }], elements: [[s, 1 + (quick ? 1 : 0) + (pauses ? 1 : 0)]] });
+    new WebAssembly.Instance(new WebAssembly.Module(code), { nova: { ...this.nova, run, now, wait } });
     this.slots.set(a, s);
   }
 
