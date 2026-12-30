@@ -10,8 +10,17 @@
 // 1 always needed, 2 only for pictures larger than 512, 3 only for pictures larger than 1024.
 // seen.json: ["path|piece", "path@where", ...], what real matches read (the tab writes it down when it is told to watch).
 // "path@where" says exactly which asset it was, so what that one names is followed too: a lobby shows another outfit each time.
+//
+// A second list says which parts (64 KB) of the pieces that are kept can be empty, so that these pack smaller (empties() in pack.mjs):
+//
+//   node tools/pick-pieces.mjs <folder of the paks> --read <seen.json or read.json ...> > tools/read-1.10.json
+//   node tools/pick-pieces.mjs <folder of the paks> --parts browser-cpu/page/pieces-1.10.json tools/read-1.10.json > browser-cpu/page/chunks-1.10.json
+//
+// It is stricter than the first. A part can only be empty when all of it is the dots of a picture in a size that the device doesn't
+// show, and when no real match read anything of its piece. All else stays, also what nothing here names: without it a game may not
+// look worse but stop. read-1.10.json: the pieces that real matches read. test/parts.mjs proves the list over all of the paks.
 import fs from 'node:fs'; import path from 'node:path';
-import { PIECE } from '../browser-cpu/pack.mjs';
+import { CHUNK, PIECE } from '../browser-cpu/pack.mjs';
 
 const [dir, ...seen] = process.argv.slice(2), HEAD = 53, MAGIC = Buffer.from([0xe1, 0x12, 0x6f, 0x5a]); // HEAD: in front of each file in a pak that is stored as it is
 const ROOTS = /^fortnitegame\/content\/athena\//, ASSET = /^\.(uasset|umap|uexp|ubulk|ufont)$/, OTHER = /\/l10n\/(?!en\/)[^/]+\//;
@@ -26,8 +35,8 @@ for (const name of fs.readdirSync(dir).filter((x) => x.endsWith('.pak')).sort())
   const pack = { name, size, index, read, need: new Uint8Array(Math.ceil(size / PIECE)) }; packs.push(pack);
   const mount = text(b, at).replace('../../../', ''), count = b.readUInt32LE(at.p); at.p += 4;
   for (let k = 0; k < count; k++) {
-    const s = mount + text(b, at), from = Number(b.readBigUInt64LE(at.p)), long = Number(b.readBigUInt64LE(at.p + 8)), packed = b.readUInt32LE(at.p + 24); at.p += 48; if (packed) at.p += 4 + b.readUInt32LE(at.p) * 16; at.p += 5;
-    const dot = s.lastIndexOf('.'), key = s.slice(0, dot).toLowerCase(), list = files.get(key) ?? []; list.push({ pack, from, long, packed, end: s.slice(dot) }); files.set(key, list);
+    const s = mount + text(b, at), from = Number(b.readBigUInt64LE(at.p)), long = Number(b.readBigUInt64LE(at.p + 8)), packed = b.readUInt32LE(at.p + 24); at.p += 48; if (packed) at.p += 4 + b.readUInt32LE(at.p) * 16; const secret = b[at.p]; at.p += 5;
+    const dot = s.lastIndexOf('.'), key = s.slice(0, dot).toLowerCase(), list = files.get(key) ?? []; list.push({ pack, from, long, packed, secret, end: s.slice(dot) }); files.set(key, list);
   }
 }
 for (const k of files.keys()) { const m = /plugins\/(?:.*\/)?([^/]+)\/content\/(.+)$/.exec(k); if (m) plugins.set(`/${m[1]}/${m[2]}`, k); }
@@ -39,6 +48,28 @@ function names(e) {
   const count = b.readInt32LE(p), all = []; at.p = b.readInt32LE(p + 4); for (let k = 0; k < count && at.p + 4 < b.length; k++) { const s = text(b, at); at.p += 4; if (s[0] === '/' || s.startsWith('TEXTUREGROUP_')) all.push(s); } return all;
 }
 const place = (n) => { n = n.toLowerCase(); const dot = n.indexOf('.', n.lastIndexOf('/')); if (dot > 0) n = n.slice(0, dot); const m = /^\/(game|engine)\/(.+)$/.exec(n); return m ? `${m[1] === 'game' ? 'fortnitegame' : 'engine'}/content/${m[2]}` : plugins.get(n); };
+
+const runs = (all) => { const l = []; for (const v of all) if (l.at(-2) === v) l[l.length - 1]++; else l.push(v, 1); return l; }, spread = (l, n) => { const all = new Uint8Array(n); let at = 0; for (let k = 0; k < l.length; k += 2) all.fill(l[k], at, at += l[k + 1]); if (at !== n) throw new Error('that list is for other paks'); return all; };
+const give = (o) => { const b = Buffer.from(JSON.stringify(o) + '\n'); for (let at = 0; at < b.length;) at += fs.writeSync(1, b, at); process.exit(); }, load = (f) => JSON.parse(fs.readFileSync(f, 'utf8'));
+if (seen[0] === '--read') {
+  for (const l of seen.slice(1).map(load)) for (const q of packs) if (l.paks) spread(l.paks[q.name].runs, q.need.length).forEach((v, n) => { q.need[n] |= v; }); else for (const s of l) { const m = /([^/\\]+)\|(\d+)$/.exec(s); if (m?.[1] === q.name) q.need[+m[2]] = 1; }
+  say(`${packs.reduce((n, q) => n + q.need.reduce((a, b) => a + b, 0), 0)} pieces were read`); give({ piece: PIECE, paks: Object.fromEntries(packs.map((q) => [q.name, { size: q.size, runs: runs(q.need) }])) });
+}
+if (seen[0] === '--parts') {
+  const [kept, was] = seen.slice(1, 3).map(load), of = PIECE / CHUNK, out = {}; let pictures = 0; const sum = [0, 0, 0];
+  for (const q of packs) { q.need = spread(kept.paks[q.name].runs, q.need.length); q.seen = spread(was.paks[q.name].runs, q.need.length); q.parts = new Uint8Array(Math.ceil(q.size / CHUNK)).fill(1); }
+  for (const l of files.values()) for (const u of l) {
+    if (u.end !== '.ubulk' || u.long < CHUNK) continue; const own = (end) => l.find((f) => f.end === end && f.pack === u.pack), x = own('.uexp'), e = own('.uasset'); if ([u, x, e].some((f) => !f || f.packed || f.secret)) continue;
+    const n = names(e); if (!n.some((s) => s[0] === '/') || n.some((s) => s[0] === 'T' && !WORLD.test(s))) continue; // every asset names something, so without a name it wasn't understood
+    const all = sizes(u, x); if (!all || !all.every((s) => s[3])) continue; pictures++;
+    for (const [side, level] of [[512, 2], [1024, 3]]) { const l = all.filter((s) => s[2] > side); if (!l.length || l[0][0] || l.some((s, n) => n && s[0] !== l[n - 1][1])) continue; for (let n = Math.ceil((u.from + HEAD) / CHUNK); (n + 1) * CHUNK <= u.from + HEAD + l.at(-1)[1]; n++) u.pack.parts[n] = level; }
+  }
+  for (const q of packs) {
+    for (let p = 0; p < q.need.length; p++) { const l = q.parts.subarray(p * of, (p + 1) * of), v = q.need[p]; if (!v || q.seen[p] || l.every((x) => x > v)) l.fill(1); else for (let n = 0; n < l.length; n++) if (l[n] <= v) l[n] = 1; for (const x of l) for (const side of [1, 2]) if (v && v <= side && x > side) sum[side]++; } // a piece that would be empty altogether is kept for a reason that isn't known here
+    out[q.name] = { size: q.size, runs: runs(q.parts) };
+  }
+  say(`${pictures} pictures. Parts that can be empty: ${sum[1]} where pictures are shown up to 512, ${sum[2]} up to 1024`); give({ chunk: CHUNK, paks: out });
+}
 
 const want = new Map(), todo = [], add = (k) => { if (k && !want.has(k) && files.has(k)) { want.set(k, []); todo.push(k); } };
 for (const [k, l] of files) if (!OTHER.test(k) && (ROOTS.test(k) || l.some((e) => !ASSET.test(e.end)))) add(k);
@@ -60,10 +91,11 @@ const mark = (pack, from, to, level) => { for (let n = Math.floor(from / PIECE);
 // Where each size of a picture lies in its .ubulk: [from, to, longest side], or null when this isn't such a picture.
 function sizes(u, e) {
   const b = e.pack.read(e.from + HEAD, Math.min(e.long, 1 << 20)), rows = [];
-  for (let p = 0; p + 28 <= b.length; p++) { const flags = b.readUInt32LE(p); if (!(flags & 1) || flags > 0xffff) continue; const n = b.readInt32LE(p + 4); if (n <= 0 || n > u.long || n !== b.readInt32LE(p + 8)) continue; const w = b.readInt32LE(p + 20), h = b.readInt32LE(p + 24); if (w < 1 || h < 1 || w > 8192 || h > 8192) continue; rows.push([Number(b.readBigInt64LE(p + 12)), n, Math.max(w, h)]); p += 27; }
+  for (let p = 0; p + 28 <= b.length; p++) { const flags = b.readUInt32LE(p); if (!(flags & 1) || flags > 0xffff) continue; const n = b.readInt32LE(p + 4); if (n <= 0 || n > u.long || n !== b.readInt32LE(p + 8)) continue; const w = b.readInt32LE(p + 20), h = b.readInt32LE(p + 24); if (w < 1 || h < 1 || w > 8192 || h > 8192) continue; rows.push([Number(b.readBigInt64LE(p + 12)), n, Math.max(w, h), !(flags & 2) && dots(w, h).includes(n)]); p += 27; }
   if (!rows.length || rows.reduce((n, r) => n + r[1], 0) !== u.long) return null; rows.sort((x, y) => x[0] - y[0]); const zero = rows[0][0]; let end = 0;
-  for (const r of rows) { if (r[0] - zero !== end) return null; end += r[1]; } return rows.map(([at, n, side]) => [at - zero, at - zero + n, side]);
+  for (const r of rows) { if (r[0] - zero !== end) return null; end += r[1]; } return rows.map(([at, n, side, plain]) => [at - zero, at - zero + n, side, plain]);
 }
+function dots(w, h) { const blocks = Math.ceil(w / 4) * Math.ceil(h / 4); return [blocks * 8, blocks * 16, w * h, w * h * 2, w * h * 4, w * h * 8]; } // how many bytes such a picture can have: 4x4 blocks, or dots of 1 to 8 bytes
 let whole = 0, cut = 0;
 for (const [k, groups] of want) {
   const l = files.get(k), e = l.find((x) => x.end === '.uexp');
