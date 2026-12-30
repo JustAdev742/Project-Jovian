@@ -54,7 +54,7 @@ class Bundle { // a module of groups that come from several others
 const number = (b, p) => { let v = 0, s = 0, x; do { x = b[p++]; v |= (x & 127) << s; s += 7; } while (x & 128); return [v, p]; }; // -> a number as WebAssembly writes it, and where the next thing begins
 const kin = (o, n) => { const g = o.group(n); let from = n, to = n; while (from && o.group(from - 1) === g) from--; while (to + 1 < o.count && o.group(to + 1) === g) to++; return [from, to]; }; // the first and the last of its group
 
-const LONG = 600000, EACH = 65536, MOST = 8, MERGE = 128, WHOLE = 12; // milliseconds; the most functions one module can have; how many modules round() takes apart at once; see pick()
+const LONG = 600000, EACH = 65536, MOST = 3, MERGE = 128, WHOLE = 12; // milliseconds; the most functions one module can have; milliseconds that round() may take modules apart; how many functions that came back by themselves are put together; see find()
 export class Saved {
   constructor(machine, box = null) {
     this.m = machine; this.box = box; this.end = 0; this.cells = 0; this.pieces = 0; this.used = 0; machine.saved = this;
@@ -67,13 +67,14 @@ export class Saved {
   // ---- while the program runs
   about(f, facts, moves) { const p = parts(f); return { address: f.address, parts: p, sum: sum(this.m.bytes, 0, p, 0, p.length), facts, moves, group: 0 }; }
   keep(list, code, first) { // list: what about() made of each function, in the order they have in the code. Those of one group call each other directly
+    if (this.all.length >= EACH) return; // as many modules as there are numbers for: this one is not remembered
     const cells = this.box ? [...this.m.places].slice(this.cells) : [], [o, about] = About.make(list, cells, this.same); this.cells += cells.length; o.first = first; o.here = true; this.put(o);
     if (!this.box) return;
     const n = 12 + about.length + code.length, head = Uint32Array.of(n, about.length), tail = Uint32Array.of(n);
     try { let p = this.end; for (const b of [head, about, code, tail]) { this.box.write(p, new Uint8Array(b.buffer, b.byteOffset, b.byteLength)); p += b.byteLength; } o.code = [this.end + 8 + about.length, code.length]; this.end = p; this.pieces++; this.start(o, first); } catch { this.box = null; } // no room: it works without
   }
   put(o) {
-    const id = this.all.push(o) - 1; if (id >= EACH) throw new Error('more modules than the layer has numbers for');
+    const id = this.all.push(o) - 1;
     for (let n = 0; n < o.count; n++) { const a = o.address(n), old = this.at.get(a); if (old) (o.older ??= new Uint32Array(o.count))[n] = old; this.at.set(a, id * EACH + n); }
   }
   fitting(a) { // -> [module, first and last of its group], if this function is known and the program's code is there what it was
@@ -120,8 +121,8 @@ export class Saved {
   }
   *of(u) { const { slots } = this.m; for (let n = 0; n < u.o.count; n++) { const a = u.o.address(n); if (slots.get(a) === u.first + n) yield [a, n]; } } // its functions, without those that are somewhere else by now
   round() {
-    const now = performance.now(), { m } = this; if (now < this.next || !this.box) return; this.next = now + Math.min(1000, this.wait / 4); let out = false, left = 0; const hot = [], parted = [];
-    for (let id = 1; id < this.units.length && parted.length < MOST; id++) {
+    const now = performance.now(), { m } = this; if (now < this.next || !this.box) return; let out = false, left = 0; this.went = 0; const hot = [], parted = [];
+    let id = 1; for (; id < this.units.length && !(parted.length && performance.now() - now > MOST); id++) {
       const u = this.units[id]; if (!u || now < u.due) continue;
       if (!u.out) { for (const [a] of this.of(u)) m.aim(a, 0); u.out = out = true; u.used = new Uint8Array(u.o.count); u.due = now + u.wait; this.outs++; continue; }
       let all = 0, some = 0; for (const [, n] of this.of(u)) { all++; some += u.used[n]; }
@@ -129,12 +130,13 @@ export class Saved {
       if (some < all * 0.6) { const groups = this.moving(u); if (groups) { hot.push(...groups); parted.push(id); continue; } }
       this.back(u, u.wait * 2);
     }
+    this.next = now + Math.min(id < this.units.length ? 100 : 1000, this.wait / 4); // the rest a little later: a game shows a picture every 16 milliseconds
     const loose = this.picked.reduce((n, g) => n + g.length, 0); if (loose >= MERGE || (loose && hot.length)) { hot.push(...this.picked); m.stats.modules -= this.picked.length; this.picked = []; }
     if (hot.length) { const wait = Math.max(this.wait, ...parted.map((id) => this.units[id].wait)) * 2; if (this.bundle(hot, wait)) for (const id of parted) this.leave(id); else for (const id of parted) this.back(this.units[id], wait); this.stats.parted += parted.length; }
-    if (out) m.unlink(); this.stats.left += left;
+    if (out) m.unlink(); this.stats.left += left; if (this.went) m.litter?.(this.went * 4); // Safari keeps what has gone until it cleans up
   }
   back(u, wait) { for (const [a, n] of this.of(u)) if (!u.used[n]) this.m.aim(a, u.first + n); u.out = false; u.used = null; u.wait = Math.min(LONG, wait); u.due = performance.now() + u.wait; this.outs--; }
-  leave(id) { const { m } = this, u = this.units[id]; for (const [a] of this.of(u)) { m.slots.delete(a); m.aim(a, 0); } m.empty(u.first, u.o.count); m.stats.modules--; if (u.o.first === u.first) u.o.here = false; if (u.out) this.outs--; this.units[id] = null; }
+  leave(id) { const { m } = this, u = this.units[id]; this.went += u.o.code[1]; for (const [a] of this.of(u)) { m.slots.delete(a); m.aim(a, 0); } m.empty(u.first, u.o.count); m.stats.modules--; if (u.o.first === u.first) u.o.here = false; if (u.out) this.outs--; this.units[id] = null; }
   wake(slot) { // somebody asked for this function
     const u = this.units[this.owner[slot]]; if (!u?.out || u.used[slot - u.first]) return; const [from, to] = kin(u.o, slot - u.first), { m } = this;
     for (let n = from; n <= to; n++) { u.used[n] = 1; const a = u.o.address(n); if (m.slots.get(a) === u.first + n) m.aim(a, u.first + n); }
@@ -162,7 +164,7 @@ export class Saved {
   read() {
     const { box } = this, size = box.size(), number = (at) => new Uint32Array(box.read(at, 4).buffer)[0];
     let p = 0;
-    while (p + 12 <= size) {
+    while (p + 12 <= size && this.all.length < EACH) {
       const [n, h] = new Uint32Array(box.read(p, 8).buffer); if (n < 12 + h || p + n > size || number(p + n - 4) !== n) break;
       const o = new About(box.read(p + 8, h)); for (let k = 0; k < o.cells.length; k += 2) this.m.places.set(o.cells[k], o.cells[k + 1]); // the code knows these places in memory
       o.code = [p + 8 + h, n - 12 - h]; this.put(o); p += n; this.pieces++;
