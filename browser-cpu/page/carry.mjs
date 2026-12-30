@@ -5,7 +5,7 @@
 //   the list, the sizes from that piece on, and the pieces  as in pack.mjs
 //
 // The pieces are already compressed, so nothing is done to them: the ones a phone doesn't need are only left out.
-import { PIECE, RAW, Pack, place, sound, wanted, weight } from '../pack.mjs';
+import { PIECE, RAW, Pack, place, settle, sound, wanted, weight, wipe } from '../pack.mjs';
 
 const MARK = new TextEncoder().encode('NOVAGAME'), FORMAT = 1, HEAD = 20, CHUNK = 1 << 20, SAFE = 8 << 20; // SAFE: after so many bytes they are safely on the disk, and count
 const sum = async (text) => [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text)))].map((n) => n.toString(16).padStart(2, '0')).join('');
@@ -47,11 +47,11 @@ async function start(front, program) { // -> how much of front was used, or 0: t
   const long = v.getUint32(12, true), from = v.getUint32(16, true); if (long > 4e6) throw new Error(FOREIGN); if (front.length < HEAD + long) return 0;
   const text = new TextDecoder().decode(front.slice(HEAD, HEAD + long)); let list = null; try { list = sound(text, program); } catch { /* not a list */ } if (!list || from > list.pieces) throw new Error(FOREIGN);
   const end = HEAD + long + (list.pieces - from) * 4; if (front.length < end) return 0;
-  const dir = await place(true), mixed = await dir.getFileHandle('order').then(() => true, () => false), old = mixed ? '' : await slurp(dir, 'list').catch(() => ''); if (old !== text) for (const n of ['order', 'sizes', 'list', 'data']) await dir.removeEntry(n).catch(() => {});
+  const dir = await place(true), mixed = await dir.getFileHandle('order').then(() => true, () => false), old = mixed ? '' : await slurp(dir, 'list').catch(() => ''); if (old !== text) await wipe(dir); const move = await settle(dir);
   const file = async (n) => (await dir.getFileHandle(n, { create: true })).createSyncAccessHandle(), data = await file('data'), sizes = await file('sizes'); take = { list, data, sizes };
   const had = Math.min(list.pieces, Math.floor(sizes.getSize() / 4)), all = new Uint32Array(list.pieces); sizes.read(new Uint8Array(all.buffer, 0, had * 4), { at: 0 }); all.set(new Uint32Array(front.slice(HEAD + long, end).buffer), from);
   if (from > had) throw new Error('the copy here has changed. Try again');
-  let done = 0, at = 0; const starts = new Float64Array(list.pieces + 1), room = data.getSize(); for (let n = 0; n < list.pieces; n++) { if (all[n] % RAW > PIECE) throw new Error(FOREIGN); starts[n + 1] = starts[n] + all[n] % RAW; }
+  let done = 0, at = 0; const starts = new Float64Array(list.pieces + 1), room = data.getSize(); for (let n = 0; n < list.pieces; n++) { if (all[n] % RAW > PIECE) throw new Error(FOREIGN); if (n === move?.at) starts[n] = move.from; starts[n + 1] = starts[n] + all[n] % RAW; }
   while (done < had && starts[done + 1] <= room) done++; at = starts[done]; data.truncate(at); sizes.truncate(done * 4);
   if (old !== text) { const l = await file('list'); l.write(new TextEncoder().encode(text), { at: 0 }); l.flush(); l.close(); }
   Object.assign(take, { all, starts, done, at, kept: done, safe: at, skip: at - starts[from], total: starts[list.pieces] }); return end;
