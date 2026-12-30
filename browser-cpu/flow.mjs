@@ -362,7 +362,7 @@ export function analyse(f, about, mine) {
   // early: a given register the caller may not have stored. fresh: may still be what the caller had. When a function called
   // from here reads such a register, it reads it from our caller: f.through.
   // A function hands the registers of SAVED back as they were, but after any call their copies in memory are rubbish: hardly anybody
-  // reads those, and putting them right again was a tenth of all code. A function nobody has looked at yet is not told what such
+  // reads those, and putting them right again was 6 % of all code. A function nobody has looked at yet is not told what such
   // a register held for our caller; one that ends in an unusual way (which `held` is not) must leave all of memory right.
   const held = f.trusts ? SAVED : 0;
   f.through = 0;
