@@ -209,9 +209,9 @@ export class Machine {
   }
   loosen() { for (const a of this.far.keys()) { this.aim(a, 0); const at = CACHE + (((a % GB4) >>> 4) & 1023) * 8; if (this.view.getUint32(at, true) === a % GB4) this.view.setUint32(at, 0, true); } if (this.turned.size) this.bytes.fill(0, CACHE, CACHE + 8192); }
 
-  // For code that nobody has called for a while (see round() in saved.mjs): what callers remember, and what holds on to a module.
-  unlink() { this.bytes.fill(0, CACHE, CACHE + 8192); }
-  empty(first, count) { for (let s = first; s < first + count; s++) { this.table.set(s, null); this.pausable.delete(s); } }
+  // For code that nobody has called for a while (see round() in saved.mjs): what callers remember, those of redirected functions too, and what holds on to a module.
+  unlink() { this.loosen(); this.bytes.fill(0, CACHE, CACHE + 8192); }
+  empty(first, count = 1) { for (let s = first; s < first + count; s++) { this.table.set(s, null); this.pausable.delete(s); } }
 
   slot() { if (this.used === this.table.length) this.table.grow(this.table.length); return this.used++; }
 
@@ -227,7 +227,7 @@ export class Machine {
     if (!(++this.asks & 255)) this.saved?.round();
     const to = this.meant(a);
     if (!this.slots.has(to)) { if (to >= HOST) this.wrap(to); else if (!this.saved?.find(to)) { this.compile(to); if (this.lostAt === to) { this.lostAt = 0; return this.resolve(BigInt(RAISE)); } } }
-    const s = this.slots.get(to), at = CACHE + (((a % GB4) >>> 4) & 1023) * 8; if (this.saved?.outs) this.saved.wake(to, s);
+    const s = this.slots.get(to), at = CACHE + (((a % GB4) >>> 4) & 1023) * 8; if (this.saved?.outs) this.saved.wake(s);
     this.view.setUint32(at, a % GB4, true); this.view.setUint32(at + 4, s, true);
     const cell = this.places.get(a) ?? (this.far.has(a) ? this.cell(a) : 0);
     if (cell) this.view.setUint32(cell, s, true);
@@ -280,7 +280,7 @@ export class Machine {
     const bodies = plans.map((f) => ({ type: 0, ...packed(translate(f, link)) })), slots = plans.map(() => this.slot()), code = pack(bodies);
     free(this.last); this.last = code;
     this.instantiate(code, slots[0], plans);
-    const kept = this.saved && plans.map((f) => this.saved.about(f, facts.get(f.address)));
+    const kept = this.saved && plans.map((f, n) => this.saved.about(f, facts.get(f.address), bodies[n].moves));
     if (plans.length >= LARGE) this.saved?.keep(kept, code, slots[0]); else { this.loose.push(bodies.map((b, n) => ({ ...b, address: plans[n].address, slot: slots[n], kept: kept?.[n] }))); this.many += plans.length; }
     plans.forEach((f, n) => {
       this.slots.set(f.address, slots[n]); this.facts.set(f.address, facts.get(f.address));
@@ -288,8 +288,8 @@ export class Machine {
       this.aim(f.address, slots[n]);
       this.stats.instructions += f.blocks.reduce((sum, b) => sum + b.list.length, 0);
     });
-    if (this.many >= MERGE) this.gather();
-    this.stats.modules++; this.stats.functions += plans.length; this.stats.bytes += code.length; this.stats.ms += performance.now() - t; this.litter?.(plans.reduce((n, f) => n + f.blocks.reduce((sum, b) => sum + b.list.length, 0), 0) * LEFT);
+    this.stats.modules++; if (this.many >= MERGE) this.gather();
+    this.stats.functions += plans.length; this.stats.bytes += code.length; this.stats.ms += performance.now() - t; this.litter?.(plans.reduce((n, f) => n + f.blocks.reduce((sum, b) => sum + b.list.length, 0), 0) * LEFT);
   }
 
   // A function is translated when it is first called, together with those it calls that are new. That is often only one, and
@@ -297,16 +297,21 @@ export class Machine {
   // put into a large one from time to time. Nothing leads to the small ones any more then, and the browser clears them away.
   gather() {
     const groups = this.loose; this.loose = []; this.many = 0; if (!groups.length) return;
-    const list = groups.flatMap((g, n) => { if (this.saved) for (const f of g) f.kept.group = n; return g; }); let at = 0;
-    for (const g of groups) { for (const f of g) move(f, at); at += g.length; }
+    if (this.saved) groups.forEach((g, n) => { for (const f of g) f.kept.group = n; });
+    const made = this.join(groups); if (!made) return; const { list, code, first } = made; // no room for a large one now: the small ones do the same
+    this.stats.modules -= groups.length; this.saved?.keep(list.map((f) => f.kept), code, first); free(code);
+  }
+  // One module of groups of functions, each { address, slot, bytes, moves }. Those of a group call each other directly, by their
+  // places in it. slot: where the function is now, or 0.
+  join(groups) {
+    const list = groups.flat(); let at = 0; for (const g of groups) { for (const f of g) move(f, at); at += g.length; }
     const code = pack(list), first = this.slot(); for (let k = 1; k < list.length; k++) this.slot();
-    try { this.instantiate(code, first, list); } catch (e) { if (!this.missed) throw e; this.short?.(); return; } // no room for a large one now: the small ones do the same
+    try { this.instantiate(code, first, list); } catch (e) { if (!this.missed) throw e; this.short?.(); return null; } this.stats.modules++;
     list.forEach((f, k) => {
-      const old = this.slots.get(f.address); if (old === undefined || old !== f.slot) return; // changed meanwhile: what is there now stays
-      this.slots.set(f.address, first + k); this.table.set(old, null); this.pausable.delete(old);
-      this.aim(f.address, first + k);
+      if ((this.slots.get(f.address) ?? 0) !== f.slot) return; // changed meanwhile: what is there now stays
+      this.slots.set(f.address, first + k); if (f.slot) this.empty(f.slot); this.aim(f.address, f.slot = first + k);
     });
-    this.loosen(); this.bytes.fill(0, CACHE, CACHE + 8192); this.stats.modules -= groups.length - 1; this.saved?.keep(list.map((f) => f.kept), code, first); free(code);
+    this.unlink(); return { list, code, first };
   }
 
   instantiate(code, first, list) { new WebAssembly.Instance(new WebAssembly.Module(this.naming ? called(code, list.map((f, n) => [FIRST + n, this.naming(f.address)])) : code), { nova: { ...this.nova, first } }); }

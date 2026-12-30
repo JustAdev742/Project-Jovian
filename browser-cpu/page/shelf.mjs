@@ -3,7 +3,7 @@
 // (see saved.mjs).
 import { CORE, COUNT, MANY } from '../core.mjs';
 
-export async function shelf(program, size, kind = 'code', files = ['core', 'decode', 'rare', 'flow', 'translate', 'wasm', 'machine', 'windows', 'saved']) {
+export async function shelf(program, size, kind = 'code', files = ['core', 'decode', 'rare', 'flow', 'translate', 'wasm', 'machine', 'windows', 'saved', 'ledger']) {
   try {
     const parts = await Promise.all(files.map(async (n) => (await fetch(`../${n}.mjs`)).text()));
     const sum = [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(parts.join('\n'))))].slice(0, 8).map((n) => n.toString(16).padStart(2, '0')).join('');

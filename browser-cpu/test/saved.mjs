@@ -9,6 +9,7 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { Machine } from '../machine.mjs';
 import { Saved } from '../saved.mjs';
+import { CACHE } from '../translate.mjs';
 import { Disk, Windows } from '../windows.mjs';
 
 if (typeof WebAssembly.Suspending !== 'function') process.exit(spawnSync(process.execPath, ['--experimental-wasm-jspi', ...process.argv.slice(1)], { stdio: 'inherit' }).status);
@@ -20,24 +21,35 @@ class Box { // a file in memory
   write(at, b) { const all = new Uint8Array(Math.max(this.bytes.length, at + b.length)); all.set(this.bytes); all.set(b, at); this.bytes = all; }
 }
 v8.setFlagsFromString('--expose-gc'); const clear = vm.runInNewContext('gc');
+const offered = (exe) => Object.entries(exe.names).filter(([n, a]) => n[0] !== '#' && typeof a === 'number').map(([, a]) => a); // the functions that turns.exe redirects
+function astray(m, s) { // how many of the places that callers look in lead to a function that has gone, or past one that is about to
+  let n = 0; const see = (at) => { const slot = m.view.getUint32(at, true), u = s.units[s.owner[slot]]; if (slot && (m.table.get(slot) === null || (u?.out && !u.used[slot - u.first]))) n++; };
+  for (const a of m.far.keys()) see(m.cell(a)); for (const at of m.places.values()) see(at); for (let k = 0; k < 1024; k++) if (m.view.getUint32(CACHE + k * 8, true)) see(CACHE + k * 8 + 4); return n;
+}
 async function run(name, args, box, alone, leave) {
-  let text = ''; const m = new Machine({ megabytes: 64 }), saved = new Saved(m, box), w = new Windows(m, { disk: new Disk(), print: (s) => { text += s; }, wait: (ms) => { Atomics.wait(sleeper, 0, 0, ms); } });
+  let text = ''; const m = new Machine({ megabytes: 64 }), saved = new Saved(m, box), w = new Windows(m, { disk: new Disk(), print: (s) => { text += s; }, wait: (ms) => { Atomics.wait(sleeper, 0, 0, ms); }, turns: name === 'turns' ? offered : undefined });
   if (alone) m.isWary = () => true;
-  if (leave) { let n = 0, count = 0; const real = m.resolve; saved.wait = 0; m.resolve = function (a) { if (saved.left < 1500 || !(++n % 50)) { saved.next = 0; saved.round(); } if (!(++count % 3000)) clear(); return real.call(this, a); }; }
+  let lost = 0; if (leave) { let n = 0, count = 0; const real = m.resolve; saved.wait = 0; m.resolve = function (a) { if (saved.stats.left < 700 || !(++n % 50)) { saved.next = 0; saved.round(); if (count < 3000) lost += astray(m, saved); } if (!(++count % 3000)) clear(); return real.call(this, a); }; }
   let code, error; try { code = await w.run(new Uint8Array(fs.readFileSync(path.join(out, name + '.exe'))), { name: name + '.exe', args: args.join(' ') }); m.gather(); } catch (e) { error = e; }
-  return { text: text.replace(/\r\n/g, '\n').replace(/[\d.]+ ms|[\d.]+ a second/g, '#'), code, error, made: m.stats.functions, modules: m.stats.modules, used: saved.used, ms: m.stats.ms, left: saved.left, again: saved.again };
+  return { text: text.replace(/\r\n/g, '\n').replace(/[\d.]+ ms|[\d.]+ a second/g, '#'), code, error, made: m.stats.functions, modules: m.stats.modules, used: saved.used, ms: m.stats.ms, lost, ...saved.stats };
 }
 let wrong = 0; const same = (what, a, b) => { const ok = !b.error && a.code === b.code && a.text === b.text; if (!ok) wrong++; console.log(`${what}: ${ok ? 'the same as on Windows' : 'DIFFERENT'} | ${b.made} functions translated, ${b.used} read back, ${b.modules} modules, ${b.ms.toFixed(0)} ms`); if (b.error) console.log(b.error.stack.split('\n').slice(0, 5).join('\n')); };
-for (const [name, args] of [['probe', ['one', 'two']], ['crowd', []], ['faults', []], ['hills', ['--bench', '60']]]) {
+for (const [name, args] of [['probe', ['one', 'two']], ['crowd', []], ['faults', []], ['turns', []], ['hills', ['--bench', '60']]].filter(([n]) => !process.argv[2] || n === process.argv[2])) {
   const r = spawnSync(path.join(out, name + '.exe'), args, { encoding: 'utf8', cwd: out }), real = { code: r.status, text: r.stdout.replace(/\r\n/g, '\n').replace(/[\d.]+ ms|[\d.]+ a second/g, '#') };
   for (const alone of [false, true]) {
     const box = new Box(), how = alone ? 'one by one' : 'together';
     same(`${name}, ${how}, the first time`, real, await run(name, args, box, alone));
     const size = box.size(), again = await run(name, args, box, alone); same(`${name}, ${how}, from the file (${(size / 1024).toFixed(0)} KB)`, real, again);
     if (again.made > 0) { wrong++; console.log(`  WRONG: ${again.made} functions were translated again`); }
-    { const gone = await run(name, args, box, alone, true); same(`${name}, ${how}, while code goes and comes back`, real, gone); console.log(`  ${gone.left} times a module went, ${gone.again} times one came back`); if (!gone.left || !gone.again || gone.made > 8) { wrong++; console.log('  WRONG: that is not what this was about'); } }
+    { const gone = await run(name, args, box, alone, true); same(`${name}, ${how}, while code goes and comes back`, real, gone); console.log(`  ${gone.left} times a module went, ${gone.parted} times what was in use moved to a new one; back came ${gone.again} modules and ${gone.picked} groups`); if (gone.lost || !gone.left || !gone.again || !gone.picked || gone.made > 8) { wrong++; console.log('  WRONG: that is not what this was about'); } }
+    same(`${name}, ${how}, without a file`, real, await run(name, args, null, alone));
     box.cut(size - 5); same(`${name}, ${how}, from a file that ends too early`, real, await run(name, args, box, alone));
     box.bytes.fill(0x7f, 0, 64); same(`${name}, ${how}, from a damaged file`, real, await run(name, args, box, alone));
   }
+}
+for (const box of [null, new Box()]) { // a function that is forgotten because its code may have changed, and is called again
+  const m = new Machine({ megabytes: 16 }), a = (new Saved(m, box), m.reserve(4096)), call = () => { try { return Number(m.call(a)); } catch (e) { return e.message; } }; m.bytes.set([0xb8, 7, 0, 0, 0, 0xc3], a);
+  const all = [call(), (m.gather(), m.forget(a, a + 6), call()), (m.bytes.set([8], a + 1), m.forget(a, a + 6), call()), (m.bytes.set([7], a + 1), m.gather(), m.forget(a, a + 6), call())].join();
+  if (all !== '7,7,8,7') { wrong++; console.log(`WRONG: a function that changed gave ${all} ${box ? 'with' : 'without'} a file`); }
 }
 console.log(wrong ? `${wrong} WRONG` : 'saved code works'); process.exit(wrong ? 1 : 0);
