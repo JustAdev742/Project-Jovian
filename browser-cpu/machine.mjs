@@ -181,7 +181,7 @@ export class Machine {
 
   link(index, facts, wary = false, entry = 0) {
     const image = this.images.find((i) => entry >= i.low && entry < i.high) ?? this.image;
-    const look = !!this.look?.(entry); // for finding faults: remember every instruction. Very slow
+    this.look(); const look = !!this.spy?.(entry); // spy: for finding faults: remember every instruction. Very slow
     const handled = wary || !this.images.some((i) => entry >= i.low && entry < i.high); // code that was made or unpacked while running: there an error may be on purpose
     if (wary) return { image, look, handled, map: this.map, isFunction: (a) => this.called.has(a), index: () => -1, cell: (a) => this.cell(a), about: () => UNKNOWN };
     return {

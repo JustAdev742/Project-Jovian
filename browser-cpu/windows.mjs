@@ -242,7 +242,7 @@ export class Windows {
     const file = new Uint8Array(f.size), lib = { path: f.path, names: {} }; f.read(0, file);
     this.libraries.set(id, lib); // before its own needs are looked up: two may need each other
     this.near.unshift(f.path.replace(/\\[^\\]*$/, '')); // what it needs is often beside it
-    try { Object.assign(lib, this.loaded(file, (dll, n) => this.find(dll, n))); lib.news.file.path = f.path; this.common.tell(lib.news); delete lib.news; } finally { this.near.shift(); }
+    try { Object.assign(lib, this.loaded(file, (dll, n) => this.find(dll, n))); lib.news.file.path = f.path; this.common.tell(lib.news); delete lib.news; } finally { this.near.shift(); } free(file); // it is in the program's memory now
     this.modules.add(lib, f.path);
     this.unstarted.push(lib); return lib;
   }
@@ -346,7 +346,7 @@ export class Windows {
   // ---- running a program: file is its bytes. Returns the number it ends with.
   async run(file, { name = 'program.exe', args = '' } = {}) {
     if (!PAUSES) throw new Error('this browser cannot pause a running program, which threads need');
-    const m = this.m, exe = this.exe = this.loaded(typeof file === 'function' ? file() : file, (dll, f) => this.find(dll, f)); file = null;
+    const m = this.m, bytes = typeof file === 'function' ? file() : null, exe = this.exe = this.loaded(bytes ?? file, (dll, f) => this.find(dll, f)); free(bytes); file = null;
     m.apart(0x4000000); this.cwd = this.home; // a place for DLLs, so that each is at the same address every time and its translated code still fits
     this.file = this.home + '\\' + name; this.line = `"${this.file}"` + (args ? ' ' + args : '');
     this.set64(PROCESS + 0x10, exe.base); this.own(exe); this.modules.begin(exe, this.file); for (const lib of this.libraries.values()) this.modules.add(lib, lib.path);

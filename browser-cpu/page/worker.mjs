@@ -214,7 +214,7 @@ async function run({ files, program, args = '', megabytes = 64, shared, sound, c
   const remember = (all) => { for (const f of changed) postMessage({ settings: { [f.path]: plain(f) } }); changed.clear(); if (file) { if (all || machine.many >= 64) machine.gather(); file.flush(); } drawn?.flush(); };
   try {
     file = await shelf(name, own.size);
-    machine = new Machine({ megabytes }); new Saved(machine, file && box(file)); step(`${megabytes} MB to begin with, ${machine.saved.at.size} functions from before`);
+    machine = new Machine({ megabytes }); new Saved(machine, file && box(file)); step(`${megabytes} MB to begin with, ${file ? machine.saved.at.size : 'no file, 0'} functions from before`);
     if (noted) { const grown = machine.refresh; let last = 0; machine.refresh = function () { grown.call(this); const mb = this.bytes.length / 2 ** 20; if (mb - last >= 64) { last = mb; step(`the program has ${mb} MB`); } }; }
     if (MANY) { const all = together(); postMessage({ team: { memory: machine.memory, shared, sound, name, size: own.size, brush, watch, device: memory, phone, shape }, canvas }, canvas ? [canvas] : []); await all; canvas = null; }
     const g = MANY ? { card: null, drawn: null } : await graphics({ canvas, brush, name, size: own.size, memory, phone }), { card } = g; drawn = g.drawn;
@@ -236,8 +236,8 @@ async function run({ files, program, args = '', megabytes = 64, shared, sound, c
     windows = new Windows(machine, host); windows.home = ['C:', 'nova', ...folder].join('\\'); windows.meter = !!watch && watch !== 'quiet';
     keep(windows, shared, remember);
     if (watch) { trace = new Set(); watchThreads(windows, machine); } if (watch === 'names') named(machine, windows);
-    const whole = () => { let b = early?.(); if (!b) disk.files.get(`${windows.home}\\${name}`.toLowerCase()).read(0, b = new Uint8Array(own.size)); if (trace) used(own, 0, own.size); step('the program is read'); queueMicrotask(() => free(b)); return b; }; // it is copied to its place before anything else happens. After that, the 79 MB of 1.10's go back
-    if (noted) { const before = windows.threads.turn; let last = 0; windows.threads.turn = () => { before?.call(windows.threads); const now = performance.now(); if (now - last > (now < 15000 ? 250 : 2000)) { last = now; step(`runs: ${windows.threads.all.filter((t) => !t.over).length} threads, ${machine.stats.functions} functions translated, ${Math.round(machine.stats.bytes / 2 ** 20)} MB of code, ${reads.times} reads, ${Math.round(reads.mb)} MB read, the game holds ${Math.round(windows.common.space.held / 2 ** 20)} MB, cleaned ${tidied.done} of ${tidied.asked}`); } }; }
+    const whole = () => { let b = early?.(); if (!b) disk.files.get(`${windows.home}\\${name}`.toLowerCase()).read(0, b = new Uint8Array(own.size)); if (trace) used(own, 0, own.size); step('the program is read'); return b; }; // windows.mjs gives the 79 MB of 1.10's back once they are copied to their place
+    if (noted) { const before = windows.threads.turn; let last = 0; windows.threads.turn = () => { before?.call(windows.threads); const now = performance.now(); if (now - last > (now < 15000 ? 250 : 2000)) { last = now; step(`runs: ${windows.threads.all.filter((t) => !t.over).length} threads, ${machine.stats.functions} functions translated, ${Math.round(machine.stats.bytes / 2 ** 20)} MB of code, ${reads.times} reads, ${Math.round(reads.mb)} MB read, the game holds ${Math.round(windows.common.space.held / 2 ** 20)} MB, cleaned ${tidied.done} of ${tidied.asked}, refused ${tidied.refused}`); } }; }
     const code = await windows.run(whole, { name, args });
     remember(true); postMessage({ ended: code, stats: machine.stats });
   } catch (e) { try { remember(true); } catch { /* what stopped it matters more */ } failed(e, machine); }
