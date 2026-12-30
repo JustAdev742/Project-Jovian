@@ -45,8 +45,9 @@ export function plan(files, about, pieces = null, level = 0) { // files: [{ path
 // paks), can be empty, and then the piece packs smaller. chunks: page/chunks-1.10.json, like the list of pieces. -> per piece one bit for
 // each part that is empty. A piece that would be empty altogether is on its list for a reason that isn't known here, and stays whole.
 export const CHUNK = 1 << 16;
-// Not in use yet: at level 1 a real match did read 12 parts that this empties, and no game has run on such a copy. Until that is
-// understood new copies are saved whole, and nothing starts slim.mjs, for what it takes out of a copy can't be put back.
+// Not in use yet. The list is proven to name nothing but the dots of picture sizes that the device doesn't show (test/parts.mjs), but no
+// game has run on such a copy. Until one has played a match, new copies are saved whole, and nothing starts slim.mjs, for what it takes
+// out of a copy can't be put back.
 export const SLIM = false;
 export function empties(list, chunks) {
   const all = new Uint8Array(list.pieces); if (!list.level || chunks?.chunk !== CHUNK) return all;
