@@ -5,8 +5,10 @@
 //
 // The program's side is worker.mjs, and what lies between the two is hatch.mjs.
 import { PIECE, RAW, Pack, kept, place, reading, settle, sound, whole, wipe } from '../pack.mjs';
+import { free } from '../tidy.mjs';
 import { serve, unpack } from './hatch.mjs';
 
+const NEAR = (navigator.deviceMemory ?? 4) > 4 ? 300 : 48; // how many pieces are kept in memory when the disk is full. 48 are at most 12 MB, and Safari doesn't say what the device has
 const MANY = 40, CALM = 5, SAFE = 8 << 20, LIST = 0xffffffff, HEAD = 12; // MANY, CALM: how many pieces are asked for ahead, and during a match. SAFE: after so many bytes they are safely on the disk
 const slurp = async (dir, name) => (await (await dir.getFileHandle(name)).getFile()).text();
 let list = null, pack = null, files = null, keeps = null, total = 0, here = 0, end = 0, safe = 0, fresh = [], full = false; // files: { data, sizes, order }; fresh: what isn't written down yet
@@ -38,8 +40,8 @@ function keep() { // what came is written down: first the pieces, then that they
   files.order.write(new Uint8Array(Uint32Array.from(fresh).buffer), { at }); files.order.flush(); files.sizes.write(new Uint8Array(Uint32Array.from(fresh, (n) => pack.sizes[n]).buffer), { at }); files.sizes.flush(); files.written += fresh.length; fresh = []; safe = end;
 }
 function put(n, bytes, raw) {
-  if (!full) try { if (files.data.write(bytes, { at: end }) !== bytes.length) throw new Error('no room'); pack.starts[n] = end; pack.sizes[n] = raw ? bytes.length + RAW : bytes.length; end += bytes.length; fresh.push(n); if (end - safe >= SAFE) keep(); return; } catch { full = true; pack.sizes[n] = 0; postMessage({ full: true }); }
-  near.set(n, { bytes, raw }); if (near.size > 300) near.delete(near.keys().next().value); // about 40 MB, and what is gone comes again
+  if (!full) try { if (files.data.write(bytes, { at: end }) !== bytes.length) throw new Error('no room'); pack.starts[n] = end; pack.sizes[n] = raw ? bytes.length + RAW : bytes.length; end += bytes.length; fresh.push(n); if (end - safe >= SAFE) keep(); free(bytes); return; } catch { full = true; pack.sizes[n] = 0; postMessage({ full: true }); }
+  near.set(n, { bytes, raw }); if (near.size > NEAR) { const [old, p] = near.entries().next().value; near.delete(old); free(p.bytes); } // what is gone comes again
 }
 setInterval(() => { try { keep(); } catch { full = true; } }, 3000);
 
@@ -65,7 +67,7 @@ async function heard(b) {
   const v = new DataView(b), n = v.getUint32(0, true), at = v.getUint32(4, true), long = v.getUint32(8, true), part = new Uint8Array(b, HEAD), size = n === LIST ? long : long % RAW;
   if (size > (n === LIST ? 4e6 : PIECE) || (n !== LIST && !asked.has(n))) return;
   if (!at) coming = { n, bytes: new Uint8Array(size), got: 0 }; if (coming?.n !== n || coming.got !== at || at + part.length > size) { coming = null; return; }
-  coming.bytes.set(part, at); coming.got += part.length; if (coming.got < size) return; const { bytes } = coming; coming = null;
+  coming.bytes.set(part, at); coming.got += part.length; free(new Uint8Array(b)); if (coming.got < size) return; const { bytes } = coming; coming = null;
   if (n === LIST) { await open(new TextDecoder().decode(bytes)); linked = true; postMessage({ game: { files: list.files, name: list.name, level: list.level } }); for (const w of waits.keys()) asked.set(w, true); if (waits.size) send({ need: [...waits.keys()], first: true }); tell(true); fill(); if (here >= total) finished(); return; }
   asked.delete(n); if (size && !has(n)) { put(n, bytes, long >= RAW); if (keeps[n] && has(n)) here++; }
   const l = waits.get(n); waits.delete(n); for (const w of l ?? []) w.yes(); tell(); fill(); if (here >= total) finished();

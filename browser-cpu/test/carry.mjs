@@ -25,7 +25,7 @@ async function test() {
   await talk('keeper', keeper, (m) => { if (m.failed) throw new Error(m.failed); return m.saved; }); await look(3, 'saved');
   await talk('keeper', keeper, (m) => { if (m.failed) throw new Error(m.failed); return m.saved; }); await look(3, 'saved again'); // nothing to do
   const parts = await give(1), whole = new Blob(parts); is('the small one is smaller', whole.size < (await saved()).room); const half = await give(1, 5);
-  await remove(); is('nothing is left', await saved(), null);
+  { const held = await (await (await place()).getFileHandle('data')).createSyncAccessHandle(); setTimeout(() => held.close(), 200); is('it can be deleted', await remove()); is('nothing is left', await saved(), null); } // although a worker still had it for a moment
   // half of the file, and then all of it: it goes on from where it was
   const into = (file) => talk('carry', { file, program: PROGRAM }, (m) => (m.failed ? { failed: m.failed } : m.saved ? { saved: true } : null));
   is('half a file', (await into(whole.slice(0, whole.size * 0.6))).failed, 'That file isn’t complete. Copy it to this device again.'); const some = await saved(); is('a part of it counts', some.done > 0 && !some.complete);

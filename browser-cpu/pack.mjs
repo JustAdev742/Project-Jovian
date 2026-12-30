@@ -92,7 +92,11 @@ export async function saved() {
     return { list, done, room, complete: done === list.pieces };
   } catch { return null; }
 }
-export async function remove() { try { await (await navigator.storage.getDirectory()).removeEntry(PLACE, { recursive: true }); } catch { /* there was nothing */ } }
+export async function remove() { // -> whether nothing is left. A worker that was ended just now holds its files a moment longer (12 ms in Chrome), and until then nothing can be deleted
+  const root = await navigator.storage?.getDirectory?.().catch(() => null); if (!root) return true;
+  for (let k = 0; k < 40; k++) try { await root.removeEntry(PLACE, { recursive: true }); return true; } catch (e) { if (e.name === 'NotFoundError') return true; await new Promise((r) => setTimeout(r, 50)); }
+  return false;
+}
 
 // ---- a copy that is being made smaller where it lies (page/slim.mjs). Its pieces move forward in `data`, some of them smaller than before,
 // a few MB at a time. The file `move` says how far that is: the entries of `sizes` before `at` are done and end at `to`, the others still
