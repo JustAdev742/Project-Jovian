@@ -131,7 +131,11 @@ shape of its own screen. It is also told how little memory there is, and the lay
 
 **Safari.** Safari 27 has both too, but it can't pause a program behind a jump from one WebAssembly module into another: it stops with
 "JSPI stack scan failed" on a PC, and on an iPhone the tab closes. So `jumps.mjs` knows Safari by its name and writes every jump there as a call. An iPhone counts
-as a device with 3 GB and one core, because Safari doesn't say how much memory there is. No iPhone has run the game yet.
+as a device with 3 GB and one core, because Safari doesn't say how much memory there is. No iPhone has shown the game's picture yet.
+
+Safari also gives a worker little call stack, about 512 KB on an iPhone. So a function only takes room for the registers it uses, branches are
+written from a list instead of one call inside another, and on Safari the program pauses while a new function is translated, which gives that a
+call stack of its own. `test/deep.mjs` checks the branches.
 
 **How long it takes to load.** About two minutes to the first window of the lobby on the first visit, and one minute after that. The first start
 after a change to the layer takes twice as long, because everything is translated again.
@@ -214,6 +218,7 @@ node test/fort.mjs
 node --experimental-wasm-jspi test/rare.mjs
 node --experimental-wasm-jspi test/known.mjs
 node --experimental-wasm-jspi test/lost.mjs
+node --stack-size=200 test/deep.mjs
 node test/pack.mjs
 node test/pace.mjs
 node test/touch.mjs

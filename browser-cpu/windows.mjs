@@ -1,5 +1,6 @@
 // The part of Windows that a program sees: its memory, files, clock, windows and messages. Written from Microsoft's public
 // documentation. A function that is not here stops the program with its name, so it is always clear what is missing.
+import { JUMPS } from './jumps.mjs';
 import { turns } from './turns.mjs';
 import { CELL, CORE, COUNT, LEFT, MANY, PROCESS, Stop, now } from './core.mjs';
 import { CALL, Common, doze, KIND, LATER, LIFE, THING, USE } from './common.mjs';
@@ -76,6 +77,7 @@ export class Windows {
     if (CORE) this.windows = { get: (id) => this.common.view(id), values: () => [], size: 0 };
     this.began = performance.now(); this.sound = host.sound ? new Desk(host.sound) : null; // where its voices are, see mixer.mjs
     this.threads = new Threads(machine, { idle: (ms, bell) => this.idle(ms, bell), away: (ms, bell) => this.away(ms, bell), breathe: host.breathe, due: () => { let soon = Infinity; for (const t of this.timers.values()) soon = Math.min(soon, t.next); return soon; } });
+    machine.fresh = PAUSES && !JUMPS; // Safari: little call stack
     this.threads.guest = () => (this.gpu?.compiling ?? 0) > 0;
     if (MANY) { const { common: c, threads: t } = this; t.quiet = () => c.quiet(); t.busy = () => c.busy(); t.waiting = () => c.waiting() || machine.cells[CELL.NEWS] !== c.heard; t.serve = () => this.tend(); machine.lacks = (index) => this.adopt(index); }
     else if (host.heard) { this.threads.quiet = host.heard; this.threads.waiting = () => false; } // a painter beside the program (brush.mjs) wakes it: so it looks once more before it sleeps

@@ -76,6 +76,7 @@ export class Machine {
   constructor({ megabytes = 64, together = 64, memory } = {}) {
     this.memory = memory ?? new WebAssembly.Memory({ initial: megabytes * 16, maximum: 65536, shared: MANY });
     this.table = new WebAssembly.Table({ initial: 1024, element: 'anyfunc' });
+    this.fresh = false; this.got = new Map(); this.wants = undefined; // fresh: translate on a call stack of its own. Only for programs that can be paused
     this.used = 1; this.together = together; // slot 0 stays empty: it means "not translated yet"
     this.slots = new Map(); // address -> table slot
     this.facts = new Map(); // address -> what a caller must know about that function
@@ -88,7 +89,11 @@ export class Machine {
     this.refresh(); if (!memory) { this.cells[CELL.TOP] = 16; this.cells[CELL.SIZE] = this.bytes.length / PAGE; this.cells[CELL.HOSTS] = 3; } // the first megabyte is the layer's own
     this.nova = {
       memory: this.memory, table: this.table,
-      resolve: (address) => this.resolve(BigInt.asUintN(64, address)),
+      resolve: (address) => { // 0: not translated yet, and it has to be done on a call stack of its own (see wanted() in translate.mjs)
+        const a = BigInt.asUintN(64, address); if (!this.fresh) return this.resolve(a);
+        const s = this.got.get(a); if (s !== undefined) { this.got.delete(a); return s; }
+        if (this.ready(Number(a))) return this.resolve(a); this.wants = a; return 0;
+      },
       stop: (pc, why) => {
         const at = '0x' + BigInt.asUintN(64, pc).toString(16);
         if (why === 1) { // where to go on: there, if it can be read by now. Otherwise the program is told what a real processor would tell it, and may have an answer to that
@@ -101,7 +106,7 @@ export class Machine {
       },
       divide: (by, signed) => this.divide(by, signed),
       ask: (given, what) => this.ask(given, what),
-      spin: PAUSES ? new WebAssembly.Suspending(() => this.spin?.()) : () => {},
+      spin: PAUSES ? new WebAssembly.Suspending(() => { const a = this.wants; if (a === undefined) return this.spin?.(); this.wants = undefined; return Promise.resolve().then(() => { this.got.set(a, this.resolve(a)); }); }) : () => {},
     };
     this.host(() => { if (!this.raise) throw new Error('the program stopped itself at 0x' + this.view.getBigUint64(FAULT, true).toString(16)); return this.raise(); }, true, true, null, 0); // is at RAISE
     this.exit = this.host(() => {}, false, false, null, 1); // where a call from outside comes back to
@@ -199,6 +204,8 @@ export class Machine {
 
   slot() { if (this.used === this.table.length) this.table.grow(this.table.length); return this.used++; }
 
+  meant(a) { return a >= BEHIND && a < BEHIND + this.behind.length * 16 ? this.behind[(a - BEHIND) / 16] : this.turned.size ? this.turned.get(a) ?? a : a; }
+  ready(a) { return a < 65536 || this.slots.has(this.meant(a)); }
   // The table slot of the function at `address`, translated now if nobody has called it before.
   resolve(address) {
     const a = Number(address);
@@ -206,7 +213,7 @@ export class Machine {
       if (!this.raise) throw new Stop('the program called a function that is not there (an empty address)');
       this.view.setBigInt64(FAULT, BigInt(a), true); this.view.setBigInt64(FAULT + 8, BigInt(a), true); this.view.setBigInt64(FAULT + 16, 0xc0000005n, true); return this.resolve(BigInt(RAISE));
     }
-    const to = a >= BEHIND && a < BEHIND + this.behind.length * 16 ? this.behind[(a - BEHIND) / 16] : this.turned.size ? this.turned.get(a) ?? a : a;
+    const to = this.meant(a);
     if (!this.slots.has(to)) { if (to >= HOST) this.wrap(to); else if (!this.saved?.find(to)) { this.compile(to); if (this.lostAt === to) { this.lostAt = 0; return this.resolve(BigInt(RAISE)); } } }
     const s = this.slots.get(to), at = CACHE + (((a % GB4) >>> 4) & 1023) * 8;
     this.view.setUint32(at, a % GB4, true); this.view.setUint32(at + 4, s, true);

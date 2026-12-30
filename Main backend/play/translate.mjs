@@ -4,6 +4,7 @@
 // registers. A call hands over the stack pointer, rcx, rdx, r8 and r9 directly and gets rax back the same way; any other
 // register goes through a fixed place in memory, and only where another function might look. Flags are not computed at
 // all unless something reads them; a compare followed by a jump becomes a single WebAssembly compare.
+import { JUMPS } from './jumps.mjs';
 import { BASE, CELL, MANY } from './core.mjs';
 import { RARE } from './rare.mjs';
 import { Body, EXACT, I32, I64, F32, F64, V128 } from './wasm.mjs';
@@ -42,11 +43,18 @@ export function translate(f, link) { return new Function_(prefer(arrange(f)), li
 // Whether there is a translation for this instruction at all (test/missing.mjs asks).
 export const knows = (i) => ['jmp', 'jcc', 'ret', 'jmpr', 'switch', 'trap', 'raise'].includes(i.op) || (`${i.op}_` in Function_.prototype && !(/^sh[lr]d$/.test(i.op) && i.s < 4));
 
+// Asks for a function that may not be translated yet. Where the call stack is small (Safari) the answer can be 0, for "not yet": then
+// the program pauses, which puts its stack aside, the translating has a whole one to itself, and the second time the answer is there.
+function wanted(c, address, slot) {
+  address(); c.call(IMPORTS.resolve); if (JUMPS) return;
+  c.tee(slot).op('i32.eqz').if(); c.call(IMPORTS.spin); address(); c.call(IMPORTS.resolve).set(slot).end().get(slot);
+}
+
 export function helpers() {
   // find(address) -> table slot: a small cache in memory first, then ask.
   const c = new Body(1), at = c.local(I32);
   c.get(0).op('i32.wrap_i64').i32(4).op('i32.shr_u').i32(1023).op('i32.and').i32(3).op('i32.shl').tee(at).mem('i32.load', CACHE);
-  c.get(0).op('i32.wrap_i64', 'i32.eq').if(I32).get(at).mem('i32.load', CACHE + 4).op('else').get(0).call(IMPORTS.resolve).end();
+  c.get(0).op('i32.wrap_i64', 'i32.eq').if(I32).get(at).mem('i32.load', CACHE + 4).op('else'); wanted(c, () => c.get(0), at); c.end();
   // odd(next, back, rax, sp): a function came back somewhere else than `next`, or with -1 to say that everything,
   // the address to go on at too, is in memory. Runs the program from there until it does arrive at `next`.
   const o = new Body(4), keep = (place, l) => o.i32(0).get(l).mem('i64.store', place), SP = REGS + RSP * 8;
@@ -60,19 +68,26 @@ export function helpers() {
   return [{ type: 1, body: c }, { type: 4, body: o }];
 }
 
+// Registers and flags as places of a function (WebAssembly locals), each made when it is first used. A function uses 19 of the 48 it
+// could have, and Safari keeps all of them on the call stack for every call that is under way: an iPhone has room for 512 KB of those.
+class Places {
+  constructor(body, type) { this.body = body; this.type = type; this.at = []; }
+  static { for (let n = 0; n < 32; n++) Object.defineProperty(this.prototype, n, { get() { return (this.at[n] ??= this.body.local(this.type)); } }); }
+}
+
 class Function_ {
+  get choice() { return (this.chosen ??= this.c.local(I32)); } // which case a switch goes to
   constructor(f, link) {
-    this.f = f; this.link = link;
+    this.f = f; this.link = link; this.todo = [];
     const c = this.c = new Body(HANDED.length);
-    this.R = Array.from({ length: 16 }, (_, r) => (HANDED.includes(r) ? HANDED.indexOf(r) : c.local(I64)));
-    this.X = Array.from({ length: 16 }, () => c.local(V128));
+    this.R = new Places(c, I64); HANDED.forEach((r, n) => { this.R.at[r] = n; });
+    this.X = new Places(c, V128);
     this.N = { f32: [], f64: [] }; // the lowest number of an xmm register, kept as a plain float from one block to the next
-    this.F = Object.fromEntries(FLAG_NAMES.map(([m]) => [m, c.local(I32)]));
+    this.F = new Places(c, I32);
     this.pools = new Map();
-    this.choice = c.local(I32); // which case a switch goes to
     this.load(f.first.loads);
     this.labels = new Map(); this.loops = new Map();
-    if (f.tangled) this.dispatch(); else this.tree(f.first);
+    if (f.tangled) this.dispatch(); else { this.tree(f.first); this.rest(); }
     c.op('unreachable');
     this.body = c;
   }
@@ -101,16 +116,14 @@ class Function_ {
   // ---- the shape of the function
   tree(b) {
     const c = this.c, merges = b.under.filter((y) => y.merges).sort((p, q) => q.n - p.n);
-    if (b.loop) { c.loop(); this.loops.set(b, c.depth); }
-    const within = (k) => {
-      if (k === merges.length) { this.block(b); return; }
-      c.block(); this.labels.set(merges[k], c.depth);
-      within(k + 1);
-      c.end(); this.tree(merges[k]);
-    };
-    within(0);
-    if (b.loop) c.end();
+    if (b.loop) { c.loop(); this.loops.set(b, c.depth); this.later(() => c.end()); }
+    for (const y of merges) { c.block(); this.labels.set(y, c.depth); this.later(() => { c.end(); this.tree(y); }); }
+    this.later(() => this.block(b));
   }
+  // What is still to be written after what is being written now, the last one first. A large function has thousands of blocks inside
+  // one another, and one call inside another for each of them needs more call stack than a phone has.
+  later(what) { this.todo.push(what); }
+  rest() { for (let f; (f = this.todo.pop()); ) f(); }
   label(from, to) { return to.n <= from.n ? this.loops.get(to) : this.labels.get(to); }
   go(from, to) {
     if (this.f.tangled) { this.c.i32(to.n).set(this.next).br(this.top); return; }
@@ -124,7 +137,7 @@ class Function_ {
     const at = [];
     for (let n = bs.length - 1; n >= 0; n--) { c.block(); at[n] = c.depth; }
     c.get(this.next).brTable(at, at[0]);
-    for (const b of bs) { c.end(); this.block(b); }
+    for (const b of bs) { c.end(); this.block(b); this.rest(); }
     c.end();
   }
 
@@ -158,7 +171,7 @@ class Function_ {
         const [yes, no] = b.succ;
         this.cond(i.cc);
         if (!this.f.tangled && (yes.n <= b.n || yes.merges)) { c.brIf(this.label(b, yes)); this.go(b, no); return true; }
-        c.if(); this.go(b, yes); c.op('else'); this.go(b, no); c.end();
+        c.if(); this.later(() => c.end()); this.later(() => this.go(b, no)); this.later(() => c.op('else')); this.go(b, yes);
         return true;
       }
       case 'jmp':
@@ -227,7 +240,7 @@ class Function_ {
     const c = this.c, cell = this.link.cell(to);
     if (!cell) { c.i64(to).call(HELPERS.find); return; }
     const slot = this.temp(I32);
-    c.i32(0).mem('i32.load', cell).tee(slot).op('i32.eqz').if().i64(to).call(IMPORTS.resolve).set(slot).end().get(slot);
+    c.i32(0).mem('i32.load', cell).tee(slot).op('i32.eqz').if(); wanted(c, () => c.i64(to), slot); c.set(slot).end().get(slot);
   }
   call_(i) { const n = this.link.index(i.to); this.invoke(i, () => { if (n >= 0) this.c.near(n); else { this.slotFor(i.to); this.c.callIndirect(0); } }); }
   callr_(i) { this.push(i.a, 8); const t = this.keep(I64); this.invoke(i, () => { this.slotOf(t); this.c.callIndirect(0); }); }
