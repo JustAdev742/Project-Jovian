@@ -129,6 +129,10 @@ On a device with less than 4 GB for the browser, or with four processor threads 
 shape of its own screen. It is also told how little memory there is, and the layer keeps fewer pieces of files at hand. The browser has to support pausing WebAssembly
 (JSPI) and WebGPU. Without them the page can't run the game. Chrome on Android 12 or newer has both on most phones.
 
+**Safari.** Safari 27 has both too, but it can't pause a program behind a jump from one WebAssembly module into another: it stops with
+"JSPI stack scan failed". `jumps.mjs` tries that once at the start, and where it fails, such jumps are written as calls. An iPhone counts
+as a device with 3 GB and one core, because Safari doesn't say how much memory there is. No iPhone has run the game yet.
+
 **How long it takes to load.** About two minutes to the first window of the lobby on the first visit, and one minute after that. The first start
 after a change to the layer takes twice as long, because everything is translated again.
 
@@ -216,6 +220,7 @@ node test/touch.mjs
 node test/sound.mjs
 node --experimental-wasm-jspi test/mouse.mjs
 node --experimental-wasm-jspi test/cores.mjs 3
+node --import "data:text/javascript,globalThis.novaJumps=false" test/prove.mjs
 node bench/run.mjs
 node serve.mjs
 ```

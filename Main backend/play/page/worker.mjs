@@ -3,6 +3,7 @@
 //
 // With several processor cores there is one of these workers for each (core.mjs): the first has the program's main thread,
 // its files and windows, the second draws, and the others do what the program gives to threads of its own.
+import { JUMPS } from '../jumps.mjs';
 import { PROBLEM } from '../report.mjs';
 const CHOICE = /(?:panel activated complete|Adding (pop) for panel): (SubgameSelectScreen|AthenaNewsModal)/g; // 1.10 asks which game it should be, or shows its news; pop: it is over
 import { Brush, HEAD } from '../brush.mjs';
@@ -195,7 +196,7 @@ async function help({ memory: given, shared, sound, canvas, brush, name, size, w
 }
 
 async function run({ files, program, args = '', megabytes = 64, shared, sound, canvas, brush, watch, reports, wire, nova, match, settings, phone = false, shape = 0, memory = navigator.deviceMemory ?? 4, stream, noted }) {
-  const step = noted ? (text) => postMessage({ step: text }) : () => {}; step('the worker runs');
+  const step = noted ? (text) => postMessage({ step: text }) : () => {}; step(`the worker runs, jumps ${JUMPS ? 'as jumps' : 'as calls'}`);
   if (memory < 4) most = 64;
   const ring = new Int32Array(shared), heard = () => windows?.net?.heard ?? Atomics.load(ring, BELL), disk = new Disk();
   if (stream) flowing(stream); else if (files.some((f) => f.first !== undefined)) try { await unpack(); } catch (e) { postMessage({ stopped: /access|lock|modif/i.test(`${e.name} ${e.message}`) ? 'the saved game is open in another tab' : e.message, where: e.stack }); return; }
@@ -240,7 +241,7 @@ async function run({ files, program, args = '', megabytes = 64, shared, sound, c
     keep(windows, shared, remember);
     if (watch) { trace = new Set(); watchThreads(windows, machine); } if (watch === 'names') named(machine, windows);
     const whole = () => { const b = new Uint8Array(own.size); disk.files.get(`${windows.home}\\${name}`.toLowerCase()).read(0, b); step('the program is read'); return b; }; // read when it is loaded, and not held after that: 1.10's program is 79 MB
-    if (noted) { const before = windows.threads.turn; let last = 0; windows.threads.turn = () => { before?.call(windows.threads); const now = performance.now(); if (now - last > 2000) { last = now; step(`runs: ${windows.threads.all.filter((t) => !t.over).length} threads, ${machine.stats.functions} functions translated, ${Math.round(machine.stats.bytes / 2 ** 20)} MB of code, ${reads.times} reads, ${Math.round(reads.mb)} MB read`); } }; }
+    if (noted) { const before = windows.threads.turn; let last = 0; windows.threads.turn = () => { before?.call(windows.threads); const now = performance.now(); if (now - last > (now < 15000 ? 250 : 2000)) { last = now; step(`runs: ${windows.threads.all.filter((t) => !t.over).length} threads, ${machine.stats.functions} functions translated, ${Math.round(machine.stats.bytes / 2 ** 20)} MB of code, ${reads.times} reads, ${Math.round(reads.mb)} MB read`); } }; }
     const code = await windows.run(whole, { name, args });
     remember(true); postMessage({ ended: code, stats: machine.stats });
   } catch (e) { try { remember(true); } catch { /* what stopped it matters more */ } failed(e, machine); }

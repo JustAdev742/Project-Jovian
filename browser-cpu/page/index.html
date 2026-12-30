@@ -280,7 +280,8 @@ for (const [button, from] of [['copy', 'detail'], ['copylog', 'printed']]) $(but
 
 /* How many processor cores a game gets, one worker for each. Not on ARM: there, memory that several cores change does not
    behave as such a program expects. */
-let arm = navigator.userAgentData?.mobile ?? /arm|aarch|android/i.test(navigator.userAgent); void navigator.userAgentData?.getHighEntropyValues?.(['architecture']).then((v) => { arm = /arm/i.test(v.architecture); }).catch(() => {});
+let arm = navigator.userAgentData?.mobile ?? /arm|aarch|android|iphone|ipad|macintosh/i.test(navigator.userAgent); // Safari doesn't say which chip a Mac has, and an iPad calls itself one
+ void navigator.userAgentData?.getHighEntropyValues?.(['architecture']).then((v) => { arm = /arm/i.test(v.architecture); }).catch(() => {});
 const cores = () => { const asked = +(/cores=([1-4])/.exec(location.hash)?.[1] ?? 0), n = navigator.hardwareConcurrency ?? 1; return asked || (!arm && n >= 4 && (pretend ?? navigator.deviceMemory ?? 4) >= 4 ? 3 : 1); };
 // files: [{ path, size, file } or { path, size, url } or { path, size, first }], the last from the saved copy (pack.mjs)
 /* Settings that a program saves stay in this browser: { its own path: what is in it }. */
@@ -337,7 +338,7 @@ function start(what) {
       if (game && first) halt(`${label} stopped. ${why}`, detail); else back('The program stopped', why, '', detail);
     }
   };
-  const beside = !location.hash.includes('together') && (big || location.hash.includes('beside')) && (navigator.hardwareConcurrency ?? 1) > 2, brush = beside ? paper((pretend ?? navigator.deviceMemory ?? 4) < 4) : null; // drawing gets a processor core of its own (brush.mjs)
+  const beside = !location.hash.includes('together') && (big || location.hash.includes('beside')) && (navigator.hardwareConcurrency ?? 1) > 2, brush = beside ? paper(GB < 4) : null; // drawing gets a processor core of its own (brush.mjs)
   if (brush) painter = new Worker('./painter.mjs', { type: 'module' });
   for (const w of [...crew, painter]) if (w) { w.onmessage = heard; w.onerror = failed; }
   const desk = CAN ? new SharedArrayBuffer(room(GB >= 8 ? 48 : 24)) : null; if (desk) speak(desk);
@@ -350,9 +351,9 @@ function start(what) {
   }
   began = Date.now(); if (big && locked) { trail.begin(name, { ...traits, cores: crew.length, painter: !!painter, level }); trail.step(stream ? 'starts while it arrives' : 'starts'); }
   const own = scene.transferControlToOffscreen(), watch = watching && (/names|quiet/.exec(location.hash)?.[0] ?? true);
-  painter?.postMessage({ canvas: own, brush, shared, several: crew.length > 1, watch, name: program.split('/').pop(), size: files.find((f) => f.path === program).size, memory: pretend, phone, noted: big && !!locked }, [own]);
+  painter?.postMessage({ canvas: own, brush, shared, several: crew.length > 1, watch, name: program.split('/').pop(), size: files.find((f) => f.path === program).size, memory: GB, phone, noted: big && !!locked }, [own]);
   const pipe = stream && new MessageChannel(), tray = stream && new SharedArrayBuffer(16 + (1 << 22)); if (stream) { starving = false; stream.worker.postMessage({ port: pipe.port2, tray }, [pipe.port2]); } // a game that is still arriving (stream.mjs)
-  worker.postMessage({ stream: stream && { port: pipe.port1, tray }, files, program, args, megabytes, memory: pretend, phone, shape: fingers && big ? Math.max(screen.width, screen.height) / Math.min(screen.width, screen.height) : 0, shared, sound: desk, canvas: painter ? undefined : own, brush, watch, noted: big && !!locked, reports: !!report, wire, nova, match: what.match, settings: big ? { ...begin, ...settings(), ...lean(GB, level) } : {} }, [...(painter ? [] : [own]), ...(stream ? [pipe.port1] : [])]);
+  worker.postMessage({ stream: stream && { port: pipe.port1, tray }, files, program, args, megabytes, memory: GB, phone, shape: fingers && big ? Math.max(screen.width, screen.height) / Math.min(screen.width, screen.height) : 0, shared, sound: desk, canvas: painter ? undefined : own, brush, watch, noted: big && !!locked, reports: !!report, wire, nova, match: what.match, settings: big ? { ...begin, ...settings(), ...lean(GB, level) } : {} }, [...(painter ? [] : [own]), ...(stream ? [pipe.port1] : [])]);
 }
 /* A game that stands still: no thread of it had a turn for a while, and there was no new picture. That happens when the device
    has no memory left and moves the game out to its disk. It often goes on after a while, so it is only said, not ended. */
@@ -535,7 +536,8 @@ let brought = null; // a folder the player chose, before it is decided what happ
 let kept = null, keeper = null; // the folder of last time; the worker that is saving
 let sharing = null, bringing = null; // the game on its way to the player's phone, or here
 let flowing = null; // the connection to the computer that this game comes from while it is played: { worker, stop, part }
-const GB = pretend ?? navigator.deviceMemory ?? 4, hand = phone || matchMedia('(pointer: coarse)').matches; // hand: a phone or a tablet
+const APPLE = /iphone|ipad/i.test(navigator.userAgent) || (/macintosh/i.test(navigator.userAgent) && navigator.maxTouchPoints > 1); // Safari never says how much memory there is, and closes a tab that takes too much
+const GB = pretend ?? navigator.deviceMemory ?? (APPLE ? 3 : 4), hand = phone || matchMedia('(pointer: coarse)').matches; // hand: a phone or a tablet
 const LEVEL = Math.min(GB >= 8 ? 3 : GB >= 4 ? 2 : 1, hand ? 2 : 3), SMALL = 1; // how much of the game is kept here, and on a phone that gets it from here
 let pieces; const known = async () => (pieces ??= await fetch('./pieces-1.10.json').then((r) => (r.ok ? r.json() : null), () => null)); // what a match can need. Without it the whole game is kept
 const size = (n) => (n >= 1e9 ? `${(n / 1e9).toFixed(1)}\u00a0GB` : `${Math.max(1, Math.round(n / 1e6))}\u00a0MB`), HALF = 0.47; // HALF: what 1.10 becomes, measured on the whole of it

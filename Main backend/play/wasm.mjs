@@ -1,4 +1,5 @@
 // Writes WebAssembly modules byte by byte.
+import { JUMPS } from './jumps.mjs';
 
 export const I32 = 0x7f, I64 = 0x7e, F32 = 0x7d, F64 = 0x7c, V128 = 0x7b, NONE = 0x40;
 
@@ -108,7 +109,7 @@ export class Body {
   callIndirect(type) { this.out.push(0x11); unsigned(this.out, type); this.out.push(0); return this; }
   tail(f) { this.out.push(0x12); unsigned(this.out, f); return this; }
   near(f, tail = false) { this.out.push(tail ? 0x12 : 0x10); this.moves.push(this.out.length); this.out.push((f & 127) | 128, ((f >> 7) & 127) | 128, (f >> 14) & 127); return this; } // always three bytes, so that the number can be changed when the function goes to another module
-  tailIndirect(type) { this.out.push(0x13); unsigned(this.out, type); this.out.push(0); return this; }
+  tailIndirect(type) { if (!JUMPS) return this.callIndirect(type).op('return'); this.out.push(0x13); unsigned(this.out, type); this.out.push(0); return this; }
 }
 
 // One finished function as bytes, its length first. Kept as they are, 80,000 functions take a tenth of what lists of numbers take.
