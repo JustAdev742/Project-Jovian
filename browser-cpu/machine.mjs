@@ -6,7 +6,7 @@ import { decode } from './decode.mjs';
 import { analyse, frame, UNKNOWN } from './flow.mjs';
 import { Rare } from './rare.mjs';
 import { shared } from './saved.mjs';
-import { plan, translate, helpers, odd, unmet, CACHE, FIRST, ODD, REGS, SPARE, XMMS, TYPES, FAULT, RAISE } from './translate.mjs';
+import { plan, translate, helpers, keepers, odd, unmet, CACHE, FIRST, ODD, REGS, SPARE, XMMS, TYPES, FAULT, RAISE } from './translate.mjs';
 
 const RAX = 0, RCX = 1, RDX = 2, RSP = 4, GIVEN = [RCX, RDX, 8, 9];
 const HOST = RAISE; // addresses from here up stand for functions of the host. Their low half is never 0: that means an empty place in the cache
@@ -78,7 +78,7 @@ export class Machine {
     this.memory = memory ?? new WebAssembly.Memory({ initial: megabytes * 16, maximum: 65536, shared: MANY });
     this.table = new WebAssembly.Table({ initial: 1024, element: 'anyfunc' });
     this.litter = null; this.fresh = false; this.got = new Map(); this.wants = undefined; // fresh: translate on a call stack of its own. Only for programs that can be paused
-    this.used = 2; this.together = together; // slot 0 means "not translated yet", see unmet() in translate.mjs, and slot 1 is odd()
+    this.used = 5; this.together = together; // slot 0 means "not translated yet", see unmet() in translate.mjs, slot 1 is odd(), and then come the keepers()
     this.slots = new Map(); // address -> table slot
     this.facts = new Map(); // address -> what a caller must know about that function
     this.known = new Map(); // address -> how many instructions, for functions small enough to put inside their callers
@@ -112,7 +112,7 @@ export class Machine {
     this.host(() => { if (!this.raise) throw new Error('the program stopped itself at 0x' + this.view.getBigUint64(FAULT, true).toString(16)); return this.raise(); }, true, true, null, 0); // is at RAISE
     this.exit = this.host(() => {}, false, false, null, 1); // where a call from outside comes back to
     { const s = this.slot(), code = module({ types: TYPES, imports: [{ module: 'nova', name: 'ask', func: 2 }, MEMORY, TABLE], functions: [{ type: 2, body: seek() }], elements: [[s, 1]] }); new WebAssembly.Instance(new WebAssembly.Module(code), { nova: this.nova }); this.nova.ask = this.table.get(s); }
-    this.nova.odd = () => {}; this.instantiate(pack([{ type: 0, body: unmet() }, { type: 4, body: odd() }]), 0, []); this.nova.odd = this.table.get(1);
+    this.nova.odd = () => {}; this.instantiate(pack([{ type: 0, body: unmet() }, { type: 4, body: odd() }, ...keepers()]), 0, []); this.nova.odd = this.table.get(1);
     this.pausable = new Map(); // table slot -> the same function, called in a way that lets it be paused
   }
   refresh() { const b = this.memory.buffer; this.view = new DataView(b); this.bytes = new Uint8Array(b); this.regs = new BigInt64Array(b, REGS, 16); this.words = new Uint32Array(b); this.cells = new Int32Array(b); }

@@ -15,7 +15,7 @@ export const REGS = BASE + 0x100, ODD = BASE + 0x180, SPARE = BASE + 0x188, XMMS
 // Every module begins with the same functions: six from outside, then helpers() below.
 export const IMPORTS = { resolve: 0, stop: 1, divide: 2, ask: 3, spin: 4, odd: 5 }, HELPERS = { find: 6, back: 7, slot: 8 }, FIRST = 9;
 // Type 0 is every translated function: (stack pointer, rcx, rdx, r8, r9) -> (address it returns to, rax).
-export const TYPES = [[[I64, I64, I64, I64, I64], [I64, I64]], [[I64], [I32]], [[I64, I32], []], [[I64, I32, I32], []], [[I64, I64, I64, I64], []], [[], []], [[I64, I64, I64, I64], [I64, I64]]];
+export const TYPES = [[[I64, I64, I64, I64, I64], [I64, I64]], [[I64], [I32]], [[I64, I32], []], [[I64, I32, I32], []], [[I64, I64, I64, I64], []], [[], []], [[I64, I64, I64, I64], [I64, I64]], [new Array(10).fill(V128), []]];
 const HANDED = [4, 1, 2, 8, 9], PRESERVED = [3, 5, 6, 7, 12, 13, 14, 15, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31]; // PRESERVED: what a function hands back as it was, xmm6 to xmm15 as 22 to 31
 
 const RAX = 0, RCX = 1, RDX = 2, RBX = 3, RSP = 4, RBP = 5, RSI = 6, RDI = 7;
@@ -89,6 +89,14 @@ export function odd() {
   o.br(top).end().end();
   return o;
 }
+// Before a call to a function nobody has looked at yet, every register of our own has to be in memory, and most often that is the whole
+// set: 160 bytes, again at each such call, so that the largest function of 1.10 became twice as large. Where there are several of those
+// calls, these functions store the set instead. There is one of each for all modules, in fixed table slots: [slot, type, registers].
+const KEEPERS = [[2, 4, [3, 5, 6, 7]], [3, 4, [12, 13, 14, 15]], [4, 7, PRESERVED.filter((r) => r > 15)]], WHOLE = 0xf0e8, WHOLE_X = 0xffc00000, SEVERAL = 4;
+export const keepers = () => KEEPERS.map(([, type, list]) => {
+  const c = new Body(list.length); list.forEach((r, k) => { c.i32(0).get(k); if (r > 15) c.mem('v128.store', XMMS + (r - 16) * 16); else c.mem('i64.store', REGS + r * 8); });
+  return { type, body: c };
+});
 // What is in table slot 0, where a call goes whose function has no slot yet: (as every function). Which one it is says the call
 // itself, in front of the address to come back to. So a call costs no question whether its function is there already.
 export function unmet() {
@@ -178,6 +186,7 @@ class Function_ {
     this.F = new Places(c, I32);
     this.pools = new Map();
     const low = depth(f); this.fixed = low <= 0; this.low_ = this.fixed ? low : 0; this.k = this.then = 0; // k: where the stack pointer is now, then: after this instruction
+    let sets = 0; for (const b of f.blocks) for (const i of b.list) if ((i.saves & WHOLE) === WHOLE) sets++; this.several = sets >= SEVERAL;
     if (low < 0) c.get(0).i64(low).op('i64.add').set(0);
     this.load(f.first.loads);
     this.labels = new Map(); this.loops = new Map();
@@ -223,6 +232,11 @@ class Function_ {
   }
   save(mask) {
     const c = this.c;
+    if (this.several) for (const [slot, type, list] of KEEPERS) {
+      const whole = type === 7 ? WHOLE_X : WHOLE; if ((mask & whole) !== (whole | 0)) continue;
+      for (const r of list) if (r > 15) this.wide(r - 16); else c.get(this.R[r]);
+      c.i32(slot).callIndirect(type); if (slot !== 2) mask &= ~whole;
+    }
     for (let r = 0; r < 16; r++) if (mask & (1 << r)) c.i32(0).get(this.R[r]).mem('i64.store', REGS + r * 8);
     for (let x = 0; x < 16; x++) if ((mask >>> 16) & (1 << x)) { c.i32(0); this.wide(x); c.mem('v128.store', XMMS + x * 16); }
   }
