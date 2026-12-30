@@ -86,6 +86,10 @@ describe('version identification', () => {
     assert.deepEqual([s2.id, s2.major, s2.season], ['2.4.2', 2, 2]);
   });
 
+  test('it is also known by the form it uses for plain web pages', () => {
+    assert.equal(identifyVersion({ 'user-agent': 'game=FortniteGame, engine=UE4, version=4.19.0-3790078+++Fortnite+Release-Cert, platform=Windows, osver=10.0.26100.1.768.64bit' }, 7).id, '1.10', 'the form it uses for the news page');
+  });
+
   test('an unlisted changelist is not rounded to a neighbour', () => {
     for (const ua of ['Release-Cert-CL-3790079', 'Release-Live-CL-3240987', 'Release-Live', 'Something-CL-3790078']) {
       const v = identifyVersion({ 'user-agent': `Fortnite/++Fortnite+${ua} Windows/10` }, 7);

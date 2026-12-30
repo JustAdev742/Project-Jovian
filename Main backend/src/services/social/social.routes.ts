@@ -381,7 +381,7 @@ export async function socialRoutes(fastify: FastifyInstance): Promise<void> {
 
     const now = new Date().toISOString();
     // News, notices and the featured mode come from the community layer (admin page + votes).
-    const page = contentPage();
+    const page = contentPage(undefined, (request as any).gameVersion?.major === 1);
     return reply.send({
       _title: 'Fortnite Game',
       _activeDate: now,
@@ -417,7 +417,7 @@ export async function socialRoutes(fastify: FastifyInstance): Promise<void> {
         },
       },
       savetheworldnews: { news: { _type: 'CommonUI Simple Message Base', messages: [] } },
-      loginmessage: { loginmessage: { _type: 'CommonUI Simple Message Base', message: page.login } },
+      ...(page.login && { loginmessage: { loginmessage: { _type: 'CommonUI Simple Message Base', message: page.login } } }),
       survivalmessage: { overrideablemessage: { _type: 'CommonUI Simple Message Base', message: { image: '', _type: 'CommonUI Simple Message', title: '', body: '' } } },
       athenamessage: { overrideablemessage: { _type: 'CommonUI Simple Message Base', message: { image: '', _type: 'CommonUI Simple Message', title: '', body: '' } } },
       tournamentinformation: { tournament_info: { tournaments: [] } },

@@ -5,11 +5,12 @@
 import { RAW, kept, reading } from '../pack.mjs';
 
 const LIST = 0xffffffff, OUT = 'Your Google sign-in has run out. Connect Google Drive again, and it goes on from where it was.', FULL = 'Your Google Drive is full. Free up some space there, then go on.';
+const QUICK = 6; // so many questions at the same time for what the game waits for
 const pause = (ms) => new Promise((r) => setTimeout(r, ms)), order = () => fetch(new URL('./order-1.10.json', import.meta.url)).then((r) => (r.ok ? r.json() : null), () => null);
 
 // Plays from there. say: { game }, { part, ready }, { away }, { back }, { needs }, { complete }, { wrong }, { closed }, as from share.mjs.
 export function draw(place, program, say) {
-  const worker = new Worker(new URL('./stream.mjs', import.meta.url), { type: 'module' }), first = [], later = []; let over = false, linked = false, met = false, busy = 0, turn = 0, keeps = null; worker.postMessage({ program, ahead: place.lines * place.some + place.some, group: place.some });
+  const worker = new Worker(new URL('./stream.mjs', import.meta.url), { type: 'module' }), first = [], later = []; let over = false, linked = false, met = false, busy = 0, soon = 0, turn = 0, keeps = null; worker.postMessage({ program, ahead: place.lines * place.some + place.some, group: place.some });
   const end = (wrong) => { if (over) return; over = true; worker.onmessage = ({ data: m }) => { if (m.left) worker.terminate(); }; worker.postMessage({ leave: true }); setTimeout(() => worker.terminate(), 5000); say(wrong ? { wrong } : { closed: true }); };
   const part = (n, long, bytes) => { const b = new Uint8Array(12 + bytes.length), v = new DataView(b.buffer); v.setUint32(0, n, true); v.setUint32(8, long, true); b.set(bytes, 12); worker.postMessage(b.buffer, [b.buffer]); };
   async function link() {
@@ -20,13 +21,15 @@ export function draw(place, program, say) {
       say({ away: true }); await pause(wait);
     }
   }
-  function pump() { while (linked && !over && busy < place.lines && (first.length || later.length)) void some(first.length ? first.splice(0, 4) : later.splice(0, place.some), turn); }
-  async function some(need, now) {
-    busy++;
+  function pump() { // what the game waits for has lines of its own: it never stands behind what is only fetched ahead
+    while (linked && !over && soon < QUICK && first.length) void some(first.splice(0, 8), turn, true); while (linked && !over && busy < place.lines && later.length) void some(later.splice(0, place.some), turn, false);
+  }
+  async function some(need, now, quick) {
+    if (quick) soon++; else busy++; const left = new Set(need);
     try {
-      const got = await place.read(need), left = new Set(need); if (over || now !== turn) return; for (const { n, long, bytes } of got) { left.delete(n); part(n, long, bytes); }
+      await place.read(need, ({ n, long, bytes }) => { if (over || now !== turn) return; left.delete(n); part(n, long, bytes); }); if (over || now !== turn) return;
       if (left.size) setTimeout(() => { if (now === turn && !over) { first.push(...left); pump(); } }, 3000); // it is still being saved from the computer
-    } catch { if (!over && now === turn && linked) { linked = false; turn++; worker.postMessage({ lost: true }); say({ away: true }); setTimeout(() => void link(), 1000); } } finally { busy--; pump(); }
+    } catch { if (!over && now === turn && linked) { linked = false; turn++; worker.postMessage({ lost: true }); say({ away: true }); setTimeout(() => void link(), 1000); } } finally { if (quick) soon--; else busy--; pump(); }
   }
   worker.onerror = (e) => end(`Something went wrong: ${e.message}`);
   worker.onmessage = ({ data: m }) => {

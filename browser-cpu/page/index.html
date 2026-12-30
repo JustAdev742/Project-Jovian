@@ -223,6 +223,7 @@ import { draw, store } from './vault.mjs';
 import { drive, lentLogin, login as ownLogin, returned, signIn, signOut } from './drive.mjs';
 import { drawn as qr } from './qr.mjs';
 import { Pace } from './pace.mjs';
+import { patient } from './patient.mjs';
 import { KEYS, Touch } from './touch.mjs';
 const $ = (id) => document.getElementById(id), canvas = $('screen'), pen = canvas.getContext('2d', { alpha: false });
 const watching = location.hash.startsWith('#watch'), pretend = +(/memory=([\d.]+)/.exec(location.hash)?.[1] ?? 0) || undefined, phone = watching && location.hash.includes('phone'), lagging = watching && +(/lag=([\d.]+)/.exec(location.hash)?.[1] ?? 0); // pretend: try it as on a device with that many GB. phone: and with a phone's graphics chip. lagging: as if that chip needed so many milliseconds for a full picture
@@ -285,7 +286,7 @@ const SETTINGS = 'nova-settings', settings = () => { try { return JSON.parse(loc
 function start(what) {
   const { name, program, files, args = '', megabytes = 64, big = false, nova, first: begin = {}, level, stream } = what; once = big ? what : null; lacks = [];
   const shared = new SharedArrayBuffer((FIRST + EACH * PLACES) * 4);
-  ring = new Int32Array(shared); hold = dragged = ours = first = opened = loading = false; told = refused = 0; fingers = matchMedia('(pointer: coarse)').matches; drag = fingers; text = ''; arrived = 0;
+  ring = new Int32Array(shared); shown = hold = dragged = ours = first = opened = loading = false; told = refused = 0; fingers = matchMedia('(pointer: coarse)').matches; drag = fingers; text = ''; arrived = 0;
   $('start').hidden = true; $('run').hidden = false; $('log').hidden = true; $('printed').textContent = ''; $('about').textContent = 'What the program printed'; $('stop').textContent = 'Stop'; $('again').hidden = true; $('full').hidden = !document.fullscreenEnabled; $('stage').className = '';
   if (big && fingers) void whole(); $('run').classList.toggle('fingers', big && fingers && !!document.fullscreenEnabled);
   label = name; game = big; $('name').textContent = name; $('hint').textContent = `Starting ${name}…`; $('hint').hidden = false;
@@ -299,6 +300,7 @@ function start(what) {
     if (m.pace !== undefined && game && first) { fit(...m.pace); if (watching) (window.paced ??= []).push([Math.round(performance.now() / 1000), +m.pace[0].toFixed(1), pace?.at ?? 0, +m.pace[1].toFixed(2)]); }
     else if (m.fit) tell(SIZE, ...m.fit);
     else if (m.told) carrier?.postMessage({ how: m.told });
+    else if (m.choose !== undefined) answer(m.choose);
     else if (m.brought !== undefined) { carrier?.postMessage({ match: m.brought }); if (m.brought) report?.add('P1', 'tab-match', `The match server would not start: ${m.brought}`); }
     if (m.drawn) { window.drawn = m.drawn; if (canvas.width !== m.width || canvas.height !== m.height) { canvas.width = m.width; canvas.height = m.height; } if (scene.hidden) { scene.hidden = false; $('stage').className = ''; first = true; loading = false; hint(); } }
     else if (m.team) crew.forEach((w, k) => { if (k) w.postMessage(k === 1 ? { ...m.team, canvas: m.canvas } : m.team, k === 1 && m.canvas ? [m.canvas] : []); });
@@ -422,6 +424,20 @@ const TAP = 70; let tapped = 0;
 function tap(e) {
   const at = spot(e), now = performance.now(); if (e.type === 'pointerdown') { tell(MOVE, ...at, 0, 0); tapped = now + TAP; setTimeout(() => tell(BUTTON, 0, 1, ...at), TAP); return; }
   setTimeout(() => tell(BUTTON, 0, 0, ...at), Math.max(0, tapped + TAP - now));
+}
+// Between Play and the lobby 1.10 wants two answers that are always the same: which of its two games it should be (only one is here), and that
+// its news may go away again. The page gives them. Real news stays, and so does the box when the player opens it. Where to press is a share of the picture.
+const ANSWERS = { SubgameSelectScreen: [.124, .503], AthenaNewsModal: [.712, .834] };
+let choosing = 0, shown = false; // shown: the news of this start was there
+const news = () => fetch('/content/api/pages/fortnite-game').then((r) => r.json()).then((p) => p.battleroyalenews.news.messages.some((m) => m.adspace !== 'NOVA'), () => false);
+async function answer(what) {
+  clearTimeout(choosing); if (!what) return; const mine = choosing = setTimeout(() => {}, 0);
+  if (what === 'AthenaNewsModal') { if (shown) return; shown = true; if (await news() || choosing !== mine) return; }
+  press(ANSWERS[what], 8, 700);
+}
+function press(where, tries, wait) {
+  if (!tries || !game) return;
+  choosing = setTimeout(() => { const at = [Math.round(canvas.width * where[0]), Math.round(canvas.height * where[1])]; tell(MOVE, ...at, 0, 0); setTimeout(() => tell(BUTTON, 0, 1, ...at), TAP); setTimeout(() => tell(BUTTON, 0, 0, ...at), TAP * 2); press(where, tries - 1, 1200); }, wait);
 }
 const button = (e) => {
   if (e.type === 'pointerdown') {
@@ -725,7 +741,7 @@ async function home() {
 }
 
 // ---- who plays. A guest needs nothing, and the server forgets them; signing in is for those who want to keep something
-const post = async (address, what) => { try { return await (await fetch(address, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(what) })).json(); } catch { return {}; } };
+const post = async (address, what) => { try { return await (await patient(address, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(what) })).json(); } catch { return {}; } };
 const NONE = 'Nova’s server didn’t answer. Check your connection and try again.';
 async function asking(button, line, busy, ask) { // one question to the server, which may be asleep
   if (button.getAttribute('aria-disabled')) return null; const was = button.textContent; line.textContent = ''; button.setAttribute('aria-disabled', 'true'); button.textContent = busy;
@@ -762,9 +778,13 @@ async function newest(there) {
   const here = document.querySelector('meta[name="nova-made"]')?.content; if (!there || !here || there === here) return;
   try { if (sessionStorage.getItem('nova-made') === there) return; sessionStorage.setItem('nova-made', there); } catch { return; } location.reload(); await new Promise(() => {});
 }
+// From now on this page opens on this device even while the server sleeps (always.mjs).
+function always(made) { navigator.serviceWorker?.register('./always.mjs', { scope: '/play', updateViaCache: 'none' }).then(async () => (await navigator.serviceWorker.ready).active.postMessage({ made })).catch(() => {}); }
 if (!globalThis.crossOriginIsolated) { view(''); $('say').textContent = 'This page needs a newer browser, or an address that starts with https.'; }
 else try {
-  const l = await (await fetch('../game/')).json(); await newest(l.made); direct = !!l.direct; client = l.drive || null; locked = l.private || null; if (locked) await invited(); offers(); server = direct || l.nova ? location.origin : '';
+  const seek = $('looking').textContent, r = await patient('../game/', {}, () => { $('looking').textContent = 'Nova’s server is waking up. This can take a minute.'; }); $('looking').textContent = seek;
+  if (r.status === 401) { for (const k of await caches.keys()) await caches.delete(k); location.reload(); await new Promise(() => {}); } // this device was removed, and its page came from its own memory
+  const l = await r.json(); await newest(l.made); direct = !!l.direct; client = l.drive || null; locked = l.private || null; if (l.made) always(l.made); if (locked) await invited(); offers(); server = direct || l.nova ? location.origin : '';
   if (l.files?.length) { const g = await look(l.files.map(({ url, size }) => ({ url, size, path: decodeURIComponent(url.slice('/game/'.length)) }))); if (g) { source = g; ready(); } else view(''); }
   else if (direct) { kept = await folder.last(); await home(); await scanned(); if (client) await cameBack(); if (hand && !source && !flowing && bonded()) stream(null, true); } else throw new Error('no game here');
 } catch { // a server that only has the small programs

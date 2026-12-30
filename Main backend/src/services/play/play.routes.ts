@@ -51,6 +51,8 @@ export async function playRoutes(fastify: FastifyInstance): Promise<void> {
   const parts = load(FOLDER), made = /name="nova-made" content="([\w-]+)"/.exec(parts.get('page/index.html')?.body.toString('utf8') ?? '')?.[1];
   if (!parts.has('page/index.html')) return; // a host's agent, which ships without it
 
+  const held = Object.fromEntries([...parts].filter(([name]) => /\.(mjs|woff2)$/.test(name) || name === 'page/index.html').map(([name, p]) => [name === 'page/index.html' ? 'page/' : name, p.tag.slice(1, -1)]));
+
   // The address as it was asked for: this server ignores a slash at the end when it picks a route, but a browser does not
   // when it works out where "../machine.mjs" is.
   const answer = async (request: FastifyRequest, reply: FastifyReply) => {
@@ -60,16 +62,19 @@ export async function playRoutes(fastify: FastifyInstance): Promise<void> {
       return lock ? reply.headers({ 'content-type': lock.type, 'content-security-policy': ONLY_US, 'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer' }).send(lock.body) : reply.send({ error: 'private' });
     }
     if (asked === '' || asked === 'page') return reply.redirect('/play/page/');
+    // What a device keeps so that the page opens while this server sleeps (page/always.mjs): everything the page starts with, with its tags.
+    if (asked === 'files/') return reply.header('cache-control', 'no-store').send({ made, files: held });
     // The page's first question: does its server offer a game? This one never does, and the tab does everything itself.
     if (asked === 'game/') {
+      if (device) stillHere(request, reply, device); // here and not with the page, which a device may have from its own memory
       const mine = device && { private: { owner: device.owner, linked: linked() } };
       return reply.headers({ ...ALONE, 'cache-control': 'no-store' }).send({ direct: true, made, ...(CLIENT && (!closed || canLink()) && { drive: CLIENT }), ...mine });
     }
     const found = parts.get(asked === 'page/' ? 'page/index.html' : asked);
     if (!found) return reply.status(404).send({ error: 'not found' });
     // Always asked again, and almost always answered "you have it": a new version reaches everyone at once.
-    if (device && asked === 'page/') stillHere(request, reply, device);
     reply.headers({ ...ALONE, 'cache-control': closed ? 'private, no-cache' : 'no-cache', etag: found.tag, 'content-type': found.type, 'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer', vary: 'accept-encoding' });
+    if (asked === 'page/always.mjs') reply.header('service-worker-allowed', '/play');
     if (found.type.startsWith('text/html')) reply.header('content-security-policy', ONLY_US);
     if (String(request.headers['if-none-match'] || '').replace(/W\//g, '').includes(found.tag)) return reply.status(304).send();
     if (found.packed !== found.body && /\bgzip\b/.test(String(request.headers['accept-encoding'] || ''))) return reply.header('content-encoding', 'gzip').send(found.packed);

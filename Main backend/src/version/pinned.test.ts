@@ -27,7 +27,7 @@ const PINNED: Record<string, string> = {
   '1.10 campaign': '1fa963e65084',
   '1.10 common_core': '753872fcfd13',
   '1.10 common_public': 'fa46fcc695f9',
-  '1.10 content page': '34924bb36c12',
+  '1.10 content page': '79a0a9858d0b',
   '1.10 profile0': 'aa33e6939680',
   '1.10 settings list': '64c5cccbc1ec',
   '1.10 timeline': 'ef61a7d29a81',

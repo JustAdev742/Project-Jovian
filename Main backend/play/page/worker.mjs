@@ -4,6 +4,7 @@
 // With several processor cores there is one of these workers for each (core.mjs): the first has the program's main thread,
 // its files and windows, the second draws, and the others do what the program gives to threads of its own.
 import { PROBLEM } from '../report.mjs';
+const CHOICE = /(?:panel activated complete|Adding (pop) for panel): (SubgameSelectScreen|AthenaNewsModal)/g; // 1.10 asks which game it should be, or shows its news; pop: it is over
 import { Brush, HEAD } from '../brush.mjs';
 import { doze } from '../common.mjs';
 import { CORE, COUNT, MANY } from '../core.mjs';
@@ -205,7 +206,7 @@ async function run({ files, program, args = '', megabytes = 64, shared, sound, c
     const f = make.call(disk, path, data), write = f.write;
     if (/\\config\\windows[^\\]*\\.*\.ini$/i.test(path)) f.write = (from, bytes) => { write(from, bytes); changed.add(f); };
     else if ((watch || reports) && /\.log$/i.test(path)) f.write = (from, bytes) => { // what the program writes to its log: all of it for finding faults, or only the problems, for the live reports
-      write(from, bytes); const text = words.decode(bytes.slice()); if (watch || PROBLEM.test(text)) postMessage({ log: text });
+      write(from, bytes); const text = words.decode(bytes.slice()); if (watch || PROBLEM.test(text)) postMessage({ log: text }); const asks = [...text.matchAll(CHOICE)].at(-1); if (asks) postMessage({ choose: asks[1] ? '' : asks[2] });
     };
     return f;
   };

@@ -21,6 +21,7 @@ before(async () => {
   await (await import('../../database')).initDatabase();
   s = await import('./store');
   app = Fastify({ logger: false });
+  app.addHook('onRequest', (await import('../../middleware/version-router')).versionRouter);
   await app.register((await import('../cloudstorage/cloudstorage.routes')).cloudstorageRoutes);
   await app.register((await import('../social/social.routes')).socialRoutes);
   await app.ready();
@@ -29,6 +30,14 @@ before(async () => {
 after(async () => { await app?.close(); for (const f of [DB, `${DB}-wal`, `${DB}-shm`]) { try { fs.unlinkSync(f); } catch { /* fine */ } } });
 
 describe('with nothing set up', () => {
+  test('1.10 gets no box to click away when there is nothing to say', async () => {
+    const old = async () => (await app.inject({ url: '/content/api/pages/fortnite-game', headers: { 'user-agent': 'game=FortniteGame, engine=UE4, version=4.19.0-3790078+++Fortnite+Release-Cert, platform=Windows, osver=10.0' } })).json();
+    const { contentPage } = await import('./projections');
+    const quiet = contentPage(undefined, true);
+    assert.deepEqual(quiet.messages, []); assert.equal(quiet.login, null);
+    assert.ok((await page()).loginmessage, 'other versions still get their welcome');
+    const p = await old(); assert.equal(p.loginmessage, undefined); assert.deepEqual(p.battleroyalenews.news.messages, []);
+  });
   test('the hotfix is the file on disk, and the news is the welcome', async () => {
     assert.equal(await ini(), shipped);
     const p = await page();

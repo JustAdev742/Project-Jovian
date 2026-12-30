@@ -57,7 +57,8 @@ export interface GameVersion {
  * and on some agents matches it FIRST.
  */
 const RELEASE_RE = /Release-(\d+)\.(\d+)/;
-const CL_RE = /CL-(\d+)/;
+/** `CL-3790078`, or the engine's own form that the oldest games use for plain web pages: `version=4.19.0-3790078+++Fortnite+Release-Cert`. */
+const CL_RE = /(?:CL-|version=\d+\.\d+\.\d+-)(\d+)/;
 
 /**
  * `++Fortnite+Release-Live-CL-3240987` — a branch name where a version number should be.

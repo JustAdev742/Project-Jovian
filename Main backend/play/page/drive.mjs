@@ -5,9 +5,10 @@
 // In Drive it is a folder with: list (as in pack.mjs), index (which pieces lie in which pack), and packs of about 16 MB, in the
 // order in which the game reads them, so that what is needed next mostly lies side by side and comes with one question.
 import { PIECE, RAW, count } from '../pack.mjs';
+import { patient } from './patient.mjs';
 
 const SCOPE = 'https://www.googleapis.com/auth/drive.file', FILES = 'https://www.googleapis.com/drive/v3/files', UPLOAD = 'https://www.googleapis.com/upload/drive/v3/files', FOLDER = 'application/vnd.google-apps.folder';
-const NAME = 'Project Nova', LOGIN = 'nova-drive', STATE = 'nova-drive-state', GAP = PIECE, RUN = 4 << 20; // GAP: so many bytes between two pieces are read along rather than asked about twice
+const NAME = 'Project Nova', LOGIN = 'nova-drive', STATE = 'nova-drive-state', GAP = PIECE, RUN = 8 << 20, IDLE = 20000; // GAP: so many bytes between two pieces are read along rather than asked about twice
 
 // ---- signing in: Google's own page asks, and comes back here with a login that lasts about an hour
 const store = (kind) => ({ get: (k) => { try { return kind().getItem(k); } catch { return null; } }, set: (k, v) => { try { if (v === null) kind().removeItem(k); else kind().setItem(k, v); } catch { /* then it is asked again */ } } });
@@ -35,7 +36,7 @@ export async function lentLogin(refused = null) {
   if (lent && lent.token !== refused && lent.until > Date.now() + 60000) return lent.token; return asking ??= fetchLogin(refused).finally(() => { asking = null; });
 }
 async function fetchLogin(old) {
-  const r = await (await fetch('/nova/api/play/drive/token', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(old ? { old } : {}), signal: AbortSignal.timeout(90000) })).json();
+  const r = await (await patient('/nova/api/play/drive/token', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(old ? { old } : {}) })).json();
   lent = r.ok ? { token: r.token, until: r.until } : null; if (!r.ok && !r.connect && !r.private) throw new Error('no login'); return lent?.token ?? null;
 }
 
@@ -49,8 +50,8 @@ function renumber(before, now) {
 // ---- the place where a copy lies, as vault.mjs wants it. token: the login, or what gives one
 export function drive(token, { files = FILES, upload = UPLOAD } = {}) {
   let folder = null, list = null, index = null, at = new Map(), looked = 0, writing = null, again = false; // list, index: { id, text } and { id, list, packs: [{ id, n: [...], size: [...] }] }. index.list: the list that its numbers are from; -1 there is a piece that isn't used
-  async function call(url, { late = 30000, headers, ...more } = {}) {
-    const asks = typeof token === 'function', go = async (t) => { if (!t) throw Object.assign(new Error('not connected'), { status: 401, over: true }); return fetch(url, { ...more, headers: { authorization: `Bearer ${t}`, ...headers }, signal: AbortSignal.timeout(late) }); };
+  async function call(url, { late = 30000, headers, signal, ...more } = {}) {
+    const asks = typeof token === 'function', go = async (t) => { if (!t) throw Object.assign(new Error('not connected'), { status: 401, over: true }); return fetch(url, { ...more, headers: { authorization: `Bearer ${t}`, ...headers }, signal: signal ?? AbortSignal.timeout(late) }); };
     const first = asks ? await token() : token; let r = await go(first); if (r.status === 401 && asks) r = await go(await token(first)); if (r.ok) return r;
     const reason = r.status > 401 || r.status === 400 ? (await r.json().catch(() => null))?.error?.errors?.[0]?.reason ?? '' : ''; throw Object.assign(new Error(`${r.status} ${reason}`), { status: r.status, reason, over: r.status === 401, full: /storageQuota/i.test(reason) });
   }
@@ -72,12 +73,22 @@ export function drive(token, { files = FILES, upload = UPLOAD } = {}) {
     writing = call(`${upload}/${index.id}?uploadType=media`, json({ list: index.list, packs: index.packs }, 'PATCH')).finally(() => { writing = null; }); await writing;
   }
   return {
-    lines: 5, some: 16, batch: 16 << 20, most: 128,
+    lines: 6, some: 48, batch: 16 << 20, most: 128, // Google takes about a second before the first byte of every answer, however small it is: so few questions, each for much
     async look() { try { return (await survey()) ? { offered: true, list: list.text, has: (n) => at.has(n) } : { offered: true, list: null }; } catch (e) { return e.over ? { offered: false } : null; } },
-    async read(need) {
+    async read(need, give = () => {}) { // give: gets each piece as soon as it is here, so the first of many doesn't wait for the last
       if (need.some((n) => !at.has(n)) && performance.now() - looked > 4000) await survey(); const by = new Map(), out = []; for (const n of new Set(need)) { const p = at.get(n); if (p) by.set(p.id, [...(by.get(p.id) ?? []), { n, ...p }]); }
       const runs = []; for (const l of by.values()) { l.sort((a, b) => a.from - b.from); let r = null; for (const p of l) { const end = p.from + p.size % RAW; if (r && p.from - r.to <= GAP && end - r.from <= RUN) { r.to = end; r.all.push(p); } else runs.push(r = { id: p.id, from: p.from, to: end, all: [p] }); } }
-      await Promise.all(runs.map(async (r) => { const b = new Uint8Array(await (await call(`${files}/${r.id}?alt=media`, { headers: { range: `bytes=${r.from}-${r.to - 1}` } })).arrayBuffer()); if (b.length !== r.to - r.from) throw new Error('not that part'); for (const p of r.all) out.push({ n: p.n, long: p.size, bytes: b.subarray(p.from - r.from, p.from - r.from + p.size % RAW) }); })); return out;
+      await Promise.all(runs.map(async (r) => { 
+        const b = new Uint8Array(r.to - r.from), stop = new AbortController(); let got = 0, k = 0, idle = setTimeout(() => stop.abort(), IDLE); // however slow the way is: only when nothing comes any more it is over
+        try {
+          const s = (await call(`${files}/${r.id}?alt=media`, { headers: { range: `bytes=${r.from}-${r.to - 1}` }, signal: stop.signal })).body.getReader();
+          for (;;) {
+            const { done, value } = await s.read(); if (done) break; clearTimeout(idle); idle = setTimeout(() => stop.abort(), IDLE); if (got + value.length > b.length) throw new Error('not that part'); b.set(value, got); got += value.length;
+            for (; k < r.all.length && r.all[k].from - r.from + r.all[k].size % RAW <= got; k++) { const p = r.all[k], one = { n: p.n, long: p.size, bytes: b.subarray(p.from - r.from, p.from - r.from + p.size % RAW) }; out.push(one); give(one); }
+          }
+          if (got !== b.length) throw new Error('not that part');
+        } finally { clearTimeout(idle); stop.abort(); }
+      })); return out;
     },
     async begin(what, replace) {
       if (await survey()) { if (list.text === what) return { ok: true, has: (n) => at.has(n) }; const to = replace ? null : renumber(list.text, what); if (to) { // what is there stays. The index names the new list, so both change with one answer

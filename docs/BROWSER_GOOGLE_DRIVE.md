@@ -54,6 +54,12 @@ While the Google project is in testing, Google ends the connection after seven d
 - A half copy of the same game is always continued, also when the folder has a file more or less than before: `index` names the list that
   its numbers belong to, and the pieces get new numbers. Only a copy of another game asks before it is replaced.
 - A refusal by Google (400, 404, 410) is tried four times and then shown with its reason. No answer, or "too many requests", is tried until it works.
+- Google takes about a second before the first byte of every answer, however small it is. So the page asks few questions, each for much
+  (6 at the same time, up to 48 pieces each), hands over every piece as soon as it is there, and keeps separate lines for what the game is waiting for.
+- `browser-cpu/page/always.mjs` keeps the page and its programs on an approved device, so it opens while Nova's server is still waking up. It
+  never keeps the game or a sign-in, and a device that was removed loses it. `patient.mjs` asks again until the server answers. A device that opens
+  the site for the very first time still has to wait for the server.
+- 1.10 asks whether to play Battle Royale or Save the World. The page answers that, and closes the first News box when there is no news in it. The server sends 1.x no welcome box.
 - `/play/game/` tells the page which version the server has. A browser that shows an old page from its memory loads the new one, once.
 - The sign-in lasts about an hour. It is only needed while something is loaded or saved; a device that has the whole game doesn't need it.
 - On a page that isn't private it uses Google's sign-in that returns the login in the address (`response_type=token`), because it works without a secret and without
