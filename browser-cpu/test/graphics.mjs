@@ -1,15 +1,11 @@
 // A worker that runs lanterns.exe --check in the browser and compares its pictures and numbers with what Windows printed.
 // Open the page, then: new Worker('../test/graphics.mjs', { type: 'module' }) and post it {}. It says what it prints on the
 // way, and at the end (done) what differs.
-import { Machine } from '../machine.mjs';
-import { Disk, Windows } from '../windows.mjs';
-import { Card } from '../gpu.mjs';
-import { Brush, HEAD } from '../brush.mjs';
-import { doze } from '../common.mjs';
-import { BELL } from '../page/ring.mjs';
 
 const get = async (f) => { const r = await fetch(f); if (!r.ok) throw new Error('not found: ' + f); return r; };
 self.onmessage = async ({ data: { program = 'lanterns', args = '--check', near = 3, watch = 0, wide, phone = false, beside } }) => { // beside: { brush, shared } of a painter that the page has started (page/painter.mjs)
+  // Loaded only now: the layer waits for the browser once while it loads (jumps.mjs), and what was posted before that is lost to a worker that doesn't listen yet.
+  const [{ Machine }, { Disk, Windows }, { Card }, { Brush, HEAD }, { doze }, { BELL }] = await Promise.all(['../machine.mjs', '../windows.mjs', '../gpu.mjs', '../brush.mjs', '../common.mjs', '../page/ring.mjs'].map((f) => import(f)));
   const complaints = [], idle = new Int32Array(new SharedArrayBuffer(4)); let text = '', error, card;
   try {
     const [bytes, wanted] = await Promise.all([get(`../programs/${program}.exe`).then((r) => r.arrayBuffer()), get(`../programs/${program}-windows.txt`).then((r) => r.text())]);
