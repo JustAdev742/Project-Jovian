@@ -57,7 +57,7 @@ export function forge(text, given = {}) { // -> the bytes of the module. It want
   }
   function round(test, step) { // while and for: what is between the brackets has been read up to `test`
     b.block(); const over = b.depth; b.loop(); const again = b.depth; let last = null; if (test()) { b.op('i32.eqz').brIf(over); }
-    if (step) { const out = b.out; b.out = []; step(); last = b.out; b.out = out; } need(')'); b.block(); loops.push([over, b.depth]); statement(); loops.pop(); b.end(); if (last) for (const x of last) b.out.push(x); b.br(again).end().end();
+    if (step) { const from = b.n; step(); last = b.out.slice(from); b.n = from; } /* cut off again: it comes at the end of the loop */ need(')'); b.block(); loops.push([over, b.depth]); statement(); loops.pop(); b.end(); if (last) b.bytes(last); b.br(again).end().end();
   }
   function statement() {
     if (is('{')) { while (!is('}')) statement(); return; } if (is(';')) return;
