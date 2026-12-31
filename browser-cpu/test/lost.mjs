@@ -1,7 +1,7 @@
 // node test/lost.mjs : one function that the browser refuses does not end the program.
 import assert from 'node:assert/strict';
 import { Machine } from '../machine.mjs';
-import { FAULT, ODD } from '../translate.mjs';
+import { CACHE, FAULT, ODD } from '../translate.mjs';
 
 const make = () => { const m = new Machine({ megabytes: 4 }), room = m.reserve(4096), said = []; m.bytes.set([0xe8, 0x0b, 0, 0, 0, 0x83, 0xc0, 1, 0xc3], room); m.bytes.set([0xb8, 41, 0, 0, 0, 0xc3], room + 16); m.missed = (kind, text) => said.push(text); return { m, room, said, real: m.instantiate }; }; // calls a function that answers 41, and adds 1
 { const { m, room, said } = make(); assert.equal(m.call(room), 42n); assert.deepEqual(said, []); }
@@ -21,4 +21,14 @@ const make = () => { const m = new Machine({ megabytes: 4 }), room = m.reserve(4
   }
   const { m, room } = make(); m.bytes.set([0xe6, 0xa8, 0xc3], room); m.raise = () => { if (m.outdated(0xc0000096)) return; throw new Error('a real one'); }; await assert.rejects(m.go(room, m.reserve(8192) + 8192), /a real one/);
 }
-console.log('one lost function does not end the program, nor does code that was read before it was unpacked');
+{ // a call or a jump through a pointer that is empty: an access violation at that address, however little the layer remembers so far
+  const calls = { 'call rax': [0x31, 0xc0, 0xff, 0xd0, 0xc3], 'call [rcx + 0x98]': [0xff, 0x91, 0x98, 0, 0, 0, 0xc3], 'jmp rax': [0x31, 0xc0, 0xff, 0xe0], 'jmp [rcx + 0x98]': [0xff, 0xa1, 0x98, 0, 0, 0] };
+  for (const [name, code] of Object.entries(calls)) for (const used of [false, true]) for (const to of [0, 8, 0x4000]) {
+    if (to && !name.includes('[')) continue;
+    const { m, room: page } = make(), room = page + 64, data = m.reserve(4096); let met; m.bytes.set(code, room); m.view.setBigUint64(data + 0x98, BigInt(to), true);
+    if (used) m.call(page + 16, 0n), m.view.setUint32(CACHE, page, true), m.view.setUint32(CACHE + 4, m.slots.get(page + 16), true); else assert.equal(m.view.getUint32(CACHE, true), 0); // the first place of the list holds some other function
+    m.raise = () => { met = [0, 8, 16].map((d) => m.view.getBigUint64(FAULT + d, true)); throw new Error('asked the program'); };
+    assert.throws(() => m.call(room, BigInt(data)), /asked the program/, `${name} to ${to}, ${used}`); assert.deepEqual(met, [BigInt(to), BigInt(to), 0xc0000005n], name);
+  }
+}
+console.log('one lost function does not end the program, nor does code that was read before it was unpacked; an empty pointer is an access violation');

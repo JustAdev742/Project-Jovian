@@ -55,9 +55,11 @@ function wanted(c, address, slot) {
 // map: where the program's own functions have their table slots, see slot(address) below.
 export function helpers(map) {
   // find(address) -> table slot: a small cache in memory first, then ask.
+  // A place that is still empty looks like address 0 with slot 0, and slot 0 is no answer: a program that calls through an empty pointer
+  // has to be told so by resolve(), like any other address nobody is at.
   const c = new Body(1), at = c.local(I32);
   c.get(0).op('i32.wrap_i64').i32(4).op('i32.shr_u').i32(1023).op('i32.and').i32(3).op('i32.shl').tee(at).mem('i32.load', CACHE);
-  c.get(0).op('i32.wrap_i64', 'i32.eq').if(I32).get(at).mem('i32.load', CACHE + 4).op('else'); wanted(c, () => c.get(0), at); c.end();
+  c.get(0).op('i32.wrap_i64', 'i32.eq').if().get(at).mem('i32.load', CACHE + 4).tee(at).if().get(at).op('return').end().end(); wanted(c, () => c.get(0), at);
   // back(came back to, rax, next, below) -> (rax, below): after a call that may have ended in an unusual way. `below`: the stack pointer
   // during the call. Every call needs this, so it is written once; a browser that optimizes puts it into its callers by itself.
   const b = new Body(4);

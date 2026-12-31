@@ -332,8 +332,8 @@ function start(what) {
     else if (m.stopped) {
       report?.add('P1', 'tab-stopped', `${label} stopped in a tab after ${Math.round((Date.now() - began) / 1000)} s: ${m.stopped}`);
       if (!worker) return; // another core has said so already
-      trail.step(`stopped: ${m.stopped}`); void tale();
-      const detail = details(m.stopped, m.where), missing = /(?:does not have|know) yet:? (.+)/.exec(m.stopped), why = missing ? `It needs something this page doesn’t have yet: ${missing[1].slice(0, 90)}.` : /memory|graphics card/.test(m.stopped) ? 'The device ran out of memory. Close other tabs and programs, then start again.'
+      trail.step(`stopped: ${m.stopped}`); for (const l of m.scene ?? []) trail.step(l); if (watching) window.stopScene = m.scene; void tale();
+      const detail = details(m.stopped, m.where), missing = /(?:does not have|know) yet:? (.+)/.exec(m.stopped), why = missing ? `It needs something this page doesn’t have yet: ${missing[1].slice(0, 90)}.` : /memory(?! that it does not have)|graphics card/.test(m.stopped) ? 'The device ran out of memory. Close other tabs and programs, then start again.'
         : /another tab/.test(m.stopped) ? 'The game is already open in another tab. Close that one first.' : /saved copy/.test(m.stopped) ? 'The saved copy of the game is damaged. Delete it and save it again.' : /not a 64-bit/.test(m.stopped) ? 'That file isn’t a 64-bit Windows program, or it’s damaged. Choose another one.' : `Reason: ${clean(m.stopped).slice(0, 140)}.`;
       if (game && first) halt(`${label} stopped. ${why}`, detail); else back('The program stopped', why, '', detail);
     }

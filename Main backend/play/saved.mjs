@@ -88,7 +88,7 @@ export class Saved {
     for (let found; (found = this.fitting(a));) {
       const [o, from, to] = found, { m } = this; if (!o.here) { if (o.first !== undefined && ++o.asked < WHOLE ? !this.pick(o, from, to) : !this.bring(o)) { o.bad = true; continue; } }
       for (let n = from; n <= to; n++) {
-        const x = o.address(n), s = o.first + n; this.note(o, n); this.used++; if (m.slots.has(x)) continue;
+        const x = o.address(n), s = o.first + n; this.used++; if (m.slots.has(x)) continue; this.note(o, n); // what callers are told is about the version that they reach
         m.slots.set(x, s); m.aim(x, s); const u = this.units[this.owner[s]]; if (u?.out) u.used[n] = 1;
       }
       return true;

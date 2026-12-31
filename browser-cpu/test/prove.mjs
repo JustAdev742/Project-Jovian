@@ -287,7 +287,8 @@ for (const text of wrong.values()) console.log(text);
 // ---- Several functions that call one another. What the layer leaves out around a call depends on what both sides do, so here they do
 // everything code does: keep to Windows' rules or not, hand registers on, end in a jump, come back through a register, call through
 // pointers. A `neat` one keeps to the rules and can be reached through a pointer; a `near` one hands back what it must but looks at
-// any register its caller happens to have; a `wild` one changes whatever it likes, as code written by hand does.
+// any register its caller happens to have; a `wild` one changes whatever it likes, as code written by hand does. A `winding` one keeps to the
+// rules as a whole, but gets from piece to piece by putting an address on the stack and returning to it, as 1.10's scrambled code does.
 const PART = 0x500, WHOLE_ROOM = 0x3000, PLAIN = ['alu', 'short', 'test', 'mov', 'extend', 'lea', 'one', 'flip', 'times', 'find', 'when', 'float', 'logic', 'carry', 'compare', 'convert', 'packed', 'shuffle', 'slide', 'between'];
 const some = (list, n) => { const from = [...list], out = []; while (out.length < n && from.length) out.push(...from.splice(upTo(from.length), 1)); return out; };
 class Part {
@@ -335,14 +336,15 @@ function middle(p, has, slots, family, self, length, deep = 0) {
   }
   fill(); return bad;
 }
+const hop = (p, self) => { if (self.winding && upTo(2)) p.add([0x4c, 0x8d, 0x1d, 3, 0, 0, 0], [0x41, 0x53], [0xc3]); }; // lea r11, [behind this]; push r11; ret
 function member(self, family) {
-  const p = new Part(self.a), neat = self.kind === 'neat', has = new Set(), home = [];
+  const p = new Part(self.a), neat = self.kind === 'neat', has = new Set(), home = []; self.winding = neat && !upTo(3); self.odd = self.winding; hop(p, self);
   self.rules = self.kind !== 'wild'; self.wide = [0, 1, 2, 3, 4, 5, 6, 7]; self.every = self.rules && !upTo(3); // every: it puts all of them aside and sets them itself
   if (self.kind !== 'neat') for (const r of [...FREE, ...self.wide.map((x) => x + 16)]) has.add(r); else for (const r of [1, 2, 8, 9, 16, 17, 18, 19]) has.add(r);
   if (self.rules && !upTo(3)) for (const [k, r] of some([3, 6, 7], 1 + upTo(2)).entries()) { home.push([r, 8 + k * 8]); p.add(put(at(4, 8 + k * 8), r)); }
   const free = [3, 5, 6, 7, 12, 13].filter((r) => !home.some(([h]) => h === r)), pushed = !self.rules ? some(free, upTo(2)) : some([...free, 14, 15], self.every ? 8 : 1 + upTo(8));
   if (neat) for (const r of [14, 15]) if (!pushed.includes(r)) pushed.push(r);
-  for (const r of pushed) p.add(push(r));
+  for (const r of pushed) p.add(push(r)); hop(p, self);
   const framed = self.rules && pushed.at(-1) === 5 && family.every((f) => f.n <= self.n || f.kind === 'neat'); // the others would see an address on the stack, which is not the same on both sides
   self.frame = framed ? 5 : undefined; if (framed) p.add(enc([0x8b], 5, 4, { s: 8 }));
   const places = 1 + upTo(4), saves = self.rules, room = 0x28 + places * 8 + (saves ? 40 : 0), size = room + ((8 + pushed.length * 8 + room) % 16), x6 = (0x28 + places * 8 + 15) & ~15;
@@ -355,7 +357,7 @@ function member(self, family) {
   if (!self.rules) p.add(known(pick([3, 5, 6, 7, 12, 13].filter((r) => !pushed.includes(r))))); // so it never hands back all of them
   const mine = new Set([...pushed, ...home.map(([r]) => r)]), usable = FREE; if (self.rules) FREE = FREE.filter((r) => mine.has(r) || ![3, 5, 6, 7, 12, 13].includes(r));
   if (upTo(2)) { p.add(mov(pick([0, 10, 11]), at(4, size + pushed.length * 8 + 0x28))); if (neat) for (const r of [0, 10, 11]) p.add(known(r)); } // the fifth thing it was given
-  middle(p, has, slots, family, self, 2 + upTo(9)); FREE = usable;
+  hop(p, self); middle(p, has, slots, family, self, 2 + upTo(9)); FREE = usable; hop(p, self);
   // The end. `back`: a register that was free anyway
   const last = family.filter((f) => f.n > self.n && (f.kind === 'neat' || !neat)), way = upTo(8), to = last.length ? pick(last) : null;
   if (saves) for (const x of [6, 7]) p.add(enc([0x0f, 0x28], x, at(4, x6 + (x - 6) * 16)));
@@ -364,10 +366,11 @@ function member(self, family) {
   else if (upTo(4)) p.add(enc([0x81], 0, 4, { s: 8, imm: le(size, 4) }));
   else p.add(enc([0x8d], 11, at(4, size), { s: 8 }), enc([0x8b], 4, 11, { s: 8 }), known(11));
   for (const r of pushed.reverse()) p.add(pop(r));
-  for (const [r, d] of home) p.add(mov(r, at(4, d)));
-  if (way === 0 && to) p.far([0xe9], to.a), self.vague = to.vague, self.odd = to.odd || to.kind === 'wild';
+  for (const [r, d] of home) p.add(mov(r, at(4, d))); hop(p, self);
+  if (way === 0 && to) p.far([0xe9], to.a), self.vague = to.vague, self.odd ||= to.odd || to.kind === 'wild';
   else if (way === 1 && to?.kind === 'neat') p.far([0xff, 0x25], to.pointer), self.vague = true;
   else if (way === 2 && to?.kind === 'neat' && family.known) p.add(enc([0xc7], 0, 11, { s: 4, imm: le(to.a, 4) }), [0x41, 0xff, 0xe3]), self.vague = to.vague, self.odd = true;
+  else if (way === 5 && self.winding && to) p.add(enc([0xc7], 0, 11, { s: 4, imm: le(to.a, 4) }), [0x41, 0x53], [0xc3]), self.vague = to.vague; // on to another one, in an unusual way
   else if (way === 3 && !neat) p.add([0x41, 0x5b], [0x41, 0xff, 0xe3]), self.odd = true; // takes the address off the stack and jumps there
   else if (way === 4 && !neat) p.add([0x41, 0x5a], [0x41, 0x52], [0xc3]);
   else p.add([0xc3]);

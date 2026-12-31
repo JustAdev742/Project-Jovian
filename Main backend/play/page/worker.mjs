@@ -123,6 +123,24 @@ function weigh(windows, machine) {
   return { passes: over ? passes.slice(0, 40).map(([k, ...v]) => [k, ...v.map((x) => +(x / over).toFixed(1))]) : [], core: CORE, all: mb(machine.memory.buffer.byteLength), blocks: mb(space.held), most: mb(space.most), free: mb(space.free), places: space.starts.size, smallFree: mb(small), files: nears.reduce((n, m) => n + m.size, 0) / 4, modules: machine.stats.modules, functions: machine.stats.functions, code: mb(machine.stats.bytes), loose: machine.many, kept: mb(machine.saved?.end ?? 0), card: cards, forms: gpu ? Object.fromEntries([...gpu.forms].filter((x) => x[1][0]).map(([k, [n, b]]) => [k, [n, mb(b)]])) : null, packed: gpu?.repack?.blocks, reads: { times: reads.times, mb: Math.round(reads.mb), ms: Math.round(reads.ms + (hatch?.slept ?? 0)) }, idle: Math.round(windows.threads.idled), translated: Math.round(machine.stats.ms), now: Math.round(performance.now()) };
 }
 // files: [{ path, size, file } or { path, size, url }] ; program: the path of the one to run
+// Where in the program a thread is: the places its call stack says it goes back to, the nearest first, counted from where the program begins.
+const wayBack = (machine, windows, t, many = 16) => {
+  const { view, bytes } = machine, { base, size } = windows.exe ?? { base: 0, size: 0 }, out = [], from = windows.threads.top(t);
+  for (let p = from - (from % 8); p < Math.min(from + 0x4000, t.stack ?? 0) && out.length < many; p += 8) {
+    const a = Number(view.getBigUint64(p, true)); if (a <= base + 0x1000 || a >= base + size) continue;
+    if (bytes[a - 5] === 0xe8 || bytes[a - 6] === 0xff || (bytes[a - 2] === 0xff && (bytes[a - 1] & 0x38) === 0x10) || (bytes[a - 3] === 0xff && (bytes[a - 2] & 0x38) === 0x10)) out.push((a - base).toString(16));
+  }
+  return out.join(' ');
+};
+// What a stop is noted with, so that a fault on a device nobody can look into can be found: the thread, its way back, and its stack just there.
+const scene = (machine, windows) => {
+  try {
+    const t = windows.threads.now, top = windows.threads.top(t), at = top - (top % 8), l = wayBack(machine, windows, t, 40).split(' '), out = [`thread ${t.id}, stack at ${top.toString(16)} of ${(t.stack ?? 0).toString(16)}, the program at ${windows.exe.base.toString(16)}`];
+    for (let k = 0; k < l.length; k += 16) out.push(`back to ${l.slice(k, k + 16).join(' ')}`);
+    for (let k = -8; k < 8; k += 8) out.push(`${k < 0 ? 'below' : 'above'} ${Array.from({ length: 8 }, (_, n) => machine.view.getBigUint64(at + (k + n) * 8, true).toString(16)).join(' ')}`);
+    return out;
+  } catch { return []; }
+};
 // For finding faults: every few seconds, how often each thread had its turn, what it waits for, and where in the program it is.
 function watchThreads(windows, machine) {
   const threads = windows.threads, before = threads.turn, turns = new Map(), ran = new Map(), told = new Set(); let next = performance.now() + 5000, who = null, since = performance.now(), idled = 0, was = {}, stuck = 0;
@@ -136,14 +154,7 @@ function watchThreads(windows, machine) {
     out.top = l.sort((a, b) => b[2] - a[2]).slice(0, 24).map((x) => x.join(' ')); out.often = l.sort((a, b) => b[1] - a[1]).slice(0, 16).map((x) => x.join(' ')); was = { at: performance.now(), now, calls }; return out;
   };
   setInterval(() => { const n = threads.turns; if (n === stuck && !CORE) postMessage({ note: `nothing has run for a while: thread ${threads.now?.id} ${threads.now?.why || 'waits for something of the browser'}` }); stuck = n; }, 5000);
-  const where = (t) => {
-    const { view, bytes } = machine, { base, size } = windows.exe ?? { base: 0, size: 0 }, out = [], from = threads.top(t);
-    for (let p = from - (from % 8); p < Math.min(from + 0x4000, t.stack ?? 0) && out.length < 16; p += 8) {
-      const a = Number(view.getBigUint64(p, true)); if (a <= base + 0x1000 || a >= base + size) continue;
-      if (bytes[a - 5] === 0xe8 || bytes[a - 6] === 0xff || (bytes[a - 2] === 0xff && (bytes[a - 1] & 0x38) === 0x10) || (bytes[a - 3] === 0xff && (bytes[a - 2] & 0x38) === 0x10)) out.push((a - base).toString(16));
-    }
-    return out.join(' ');
-  };
+  const where = (t) => wayBack(machine, windows, t);
   threads.turn = () => {
     before?.call(threads); const id = threads.now.id, now = performance.now(); turns.set(id, (turns.get(id) ?? 0) + 1); if (who !== null) ran.set(who, (ran.get(who) ?? 0) + now - since - (threads.idled - idled)); who = id; since = now; idled = threads.idled;
     if (now < next) return; next = now + 5000; if (trace?.size) { postMessage({ touched: [...trace].filter((x) => !told.has(x) && told.add(x)) }); trace.clear(); } postMessage({ memory: { ...weigh(windows, machine), spent: spent(), ran: [...ran].map(([k, v]) => [k, Math.round(v)]).filter((x) => x[1]).sort((a, b) => b[1] - a[1]).slice(0, 12) } }); ran.clear();
@@ -159,7 +170,7 @@ const missing = (kind, text, more) => postMessage({ missing: { kind, text, more 
 const short = () => { most = Math.min(most, 32); for (const near of nears) if (near !== hatch) for (const [key, b] of near) { if (near.size <= most) break; near.delete(key); free(b); } }; // the device has no memory left: files can be read again
 // The browser's words for what a program did wrong, in ours.
 const words = (e) => { const s = e.message; if (!(e instanceof WebAssembly.RuntimeError)) return s; return /out of bounds/.test(s) && /memory/.test(s) ? 'the program used memory that it does not have' : /divide|remainder/.test(s) ? 'the program divided by zero' : /null|signature|table/.test(s) ? 'the program called a function that is not there' : `the program went wrong: ${s}`; };
-const failed = (e, machine) => postMessage({ stopped: words(e), where: `core ${CORE}: ${e.message}\n${e.stack}`, stats: machine?.stats });
+const failed = (e, machine, windows) => postMessage({ stopped: words(e), where: `core ${CORE}: ${e.message}\n${e.stack}`, scene: machine && windows ? scene(machine, windows) : [], stats: machine?.stats });
 
 const small = (memory) => memory < 4 || navigator.hardwareConcurrency <= 4; // an old laptop or a phone
 // The screen a program is told about. shape: how much wider than high a phone's is; the game then fills it, without bars.
@@ -179,15 +190,15 @@ const named = (machine, windows) => { machine.naming = (a) => { const l = [windo
 
 // A core that helps: it has no program of its own to start, only the threads that it is given.
 async function help({ memory: given, shared, sound, canvas, brush, name, size, watch, device, phone, shape }) {
-  let file = null, drawn = null, machine;
+  let file = null, drawn = null, machine, windows;
   try {
     file = await shelf(name, size); machine = new Machine({ memory: given }); new Saved(machine, file && box(file));
     const g = CORE === 1 ? await graphics({ canvas, brush, name, size, memory: device, phone }) : { card: null, drawn: null }; drawn = g.drawn;
-    const windows = new Windows(machine, { memory: device, size: screen(device, shape), gpu: g.card, breathe, missing, short, note: (s) => postMessage({ note: s }), fit, sound, bells: bells(shared, brush) }); windows.meter = !!watch && watch !== 'quiet';
+    windows = new Windows(machine, { memory: device, size: screen(device, shape), gpu: g.card, breathe, missing, short, note: (s) => postMessage({ note: s }), fit, sound, bells: bells(shared, brush) }); windows.meter = !!watch && watch !== 'quiet';
     keep(windows, shared, () => { if (file) { if (machine.many >= 64) machine.gather(); file.flush(); } drawn?.flush(); });
     if (watch) watchThreads(windows, machine); if (watch === 'names') named(machine, windows);
     postMessage({ ready: CORE }); await windows.help();
-  } catch (e) { failed(e, machine); }
+  } catch (e) { failed(e, machine, windows); }
 }
 
 async function run({ files, program, args = '', megabytes = 64, shared, sound, canvas, brush, watch, reports, wire, nova, match, settings, phone = false, shape = 0, memory = navigator.deviceMemory ?? 4, stream, noted }) {
@@ -240,6 +251,6 @@ async function run({ files, program, args = '', megabytes = 64, shared, sound, c
     if (noted) { const before = windows.threads.turn; let last = 0; windows.threads.turn = () => { before?.call(windows.threads); const now = performance.now(); if (now - last > (now < 15000 ? 250 : 2000)) { last = now; step(`runs: ${windows.threads.all.filter((t) => !t.over).length} threads, ${machine.stats.functions} functions translated, ${Math.round(machine.stats.bytes / 2 ** 20)} MB of code, ${reads.times} reads, ${Math.round(reads.mb)} MB read, the game holds ${Math.round(windows.common.space.held / 2 ** 20)} MB, cleaned ${tidied.done} of ${tidied.asked}, refused ${tidied.refused}, ${machine.saved.box ? `${Math.round(machine.saved.end / 2 ** 20)} MB saved` : 'nothing is saved'}`); } }; }
     const code = await windows.run(whole, { name, args });
     remember(true); postMessage({ ended: code, stats: machine.stats });
-  } catch (e) { try { remember(true); } catch { /* what stopped it matters more */ } failed(e, machine); }
+  } catch (e) { try { remember(true); } catch { /* what stopped it matters more */ } failed(e, machine, windows); }
   file?.close(); drawn?.close();
 }

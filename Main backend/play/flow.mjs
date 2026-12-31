@@ -456,7 +456,9 @@ export function analyse(f, about, mine) {
   // A function hands the registers of SAVED back as they were, but after any call their copies in memory are rubbish: hardly anybody
   // reads those, and putting them right again was 6 % of all code. A function nobody has looked at yet is not told what such
   // a register held for our caller; one that ends in an unusual way (which `held` is not) must leave all of memory right.
-  const held = f.trusts ? SAVED : 0;
+  // A jump through a pointer may lead to such a function too, and what comes back then is that everything is in memory: `hands` says which
+  // registers of our caller have to be put right there before the jump, because a call from here made rubbish of the copy.
+  const held = f.trusts ? SAVED : 0; let hands = 0;
   f.through = 0;
   for (let again = true; again;) {
     again = false;
@@ -474,9 +476,9 @@ export function analyse(f, about, mine) {
           m = ((m | saves) & ~(saves & i.own)) | (g.writes & ~i.after) | SAVED; e &= ~saves;
           d = (d & ~saves & ~g.writes) | (g.writes & RAXBIT) | SAVED;
         } else if (role & OUT || i.leaves) {
-          const g = i.leaves || i.op === 'jmpr' ? about(i) : UNKNOWN;
+          const g = i.leaves || i.op === 'jmpr' ? about(i) : UNKNOWN; i.hands = 0;
           if (i.op === 'ret' && i.good) i.saves = (d & ~SAVED & ~RAXBIT & (back | m)) >>> 0;
-          else if (i.good && g.ruled) i.saves = ((d & g.reads & ~GIVEN) | (d & ~SAVED & ~g.writes & (back | m))) >>> 0;
+          else if (i.good && g.ruled) { i.saves = ((d & g.reads & ~GIVEN) | (d & ~SAVED & ~g.writes & (back | m))) >>> 0; i.hands = (d & SAVED & ~i.saves) >>> 0; hands |= i.hands; }
           else if (i.good && !g.open) i.saves = ((d & (g.reads | g.writes) & ~GIVEN) | (d & ~SAVED & ~g.writes & (back | m))) >>> 0;
           else i.saves = (d & ~(i.own & held)) >>> 0;
           if (i.good && (!g.open || g.ruled) && i.op !== 'ret') f.through |= g.reads & o & ~d & ~GIVEN;
@@ -489,6 +491,10 @@ export function analyse(f, about, mine) {
       if (d !== b.dirty || m !== b.spoilt || e !== b.early || o !== b.fresh) { b.dirty = d; b.spoilt = m; b.early = e; b.fresh = o; again = true; }
     }
   }
+  // What this function asks of its caller (f.asks) leaves out what is only handed on: a caller that calls it the usual way has those
+  // registers itself, and does not look at the copies. So with something to hand on, all of this is worked out a second time.
+  for (let pass = 0; pass < (hands ? 2 : 1); pass++) {
+  if (pass) for (let n = 0; n < blocks.length; n++) { const b = blocks[n], i = b.list[b.list.length - 1]; b.liveIn = b.flagsIn = 0; if (i.hands) i.saves = (i.saves | i.hands) >>> 0; }
   let keeps = f.trusts ? f.keeps : 0; // registers that are neither stored nor brought back: nobody misses them
   for (let again = true; again;) {
     again = false;
@@ -512,6 +518,8 @@ export function analyse(f, about, mine) {
       b.touch = touch;
       if (live !== b.liveIn || flags !== b.flagsIn) { b.liveIn = live; b.flagsIn = flags; again = true; }
     }
+  }
+  if (!pass) f.asks = first.liveIn;
   }
   return f;
 }

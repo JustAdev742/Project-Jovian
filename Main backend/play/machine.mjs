@@ -281,7 +281,7 @@ export class Machine {
     });
     until((f, old) => {
       analyse(f, f.about, old);
-      const reads = (old.reads | ((f.first.liveIn | f.through) & ~(1 << RSP))) >>> 0;
+      const reads = (old.reads | ((f.asks | f.through) & ~(1 << RSP))) >>> 0;
       if ((old.open && !old.ruled) || reads === old.reads) return false;
       facts.set(f.address, { ...old, reads }); return true;
     });
@@ -368,8 +368,8 @@ export class Machine {
     // In Safari a call during which the program may be paused takes a microsecond even when it is not, and any other a twentieth of
     // that. So every function is called the ordinary way. Infinity says that it gave a promise: the program is paused for that in a
     // call of its own, right after it, and what comes out of the promise is the answer.
-    const pauses = PAUSES && this.waits.has(call), run = pauses ? (a, b, c, d) => { const value = call(a, b, c, d); if (!(value instanceof Promise)) return give(value); this.left = value.then(give); return Infinity; } : (a, b, c, d) => give(call(a, b, c, d));
-    const wait = pauses ? new WebAssembly.Suspending(() => { const { left } = this; this.left = null; return left; }) : null;
+    const pauses = PAUSES && this.waits.has(call), run = pauses ? (a, b, c, d) => { const value = call(a, b, c, d); if (!(value instanceof Promise)) return give(value); this.later = value.then(give); return Infinity; } : (a, b, c, d) => give(call(a, b, c, d));
+    const wait = pauses ? new WebAssembly.Suspending(() => { const { later } = this; this.later = null; return later; }) : null;
     const c = new Body(5), s = this.slot(), quick = this.quick.get(call); quick?.(c); // a quick one may call function 1, the time in milliseconds
     [RSP, ...GIVEN].forEach((r, k) => c.i32(0).get(k).mem('i64.store', REGS + r * 8));
     const answer = c.local(F64); GIVEN.forEach((r, k) => c.get(k + 1).op('f64.convert_i64_s')); c.call(0).set(answer);
